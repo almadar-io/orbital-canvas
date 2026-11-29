@@ -3710,3 +3710,211 @@ fn a_canvas_reports_its_resolved_origins_once_per_change_and_a_canvas_without_th
         "control: no originsEvent, no report"
     );
 }
+
+fn pinned_canvas_page(clip: bool, material: bool, scrolled_part: bool) -> serde_json::Value {
+    let mut ground = serde_json::json!({"type": "draw-shape", "id": "stage:bg", "shape": "rect", "anchor": "top-left",
+        "position": {"x": 0, "y": 0}, "width": 375, "height": 360, "fill": "#0b1020"});
+    if material {
+        ground["material"] = serde_json::json!({"wgsl": "fn shade(px: Pixel) -> vec4<f32> { return px.color; }", "params": [], "live": false});
+    }
+    let mut world = vec![
+        serde_json::json!({"type": "draw-shape", "id": "stage:node", "shape": "rect", "anchor": "top-left",
+        "position": {"x": 40, "y": 40}, "width": 120, "height": 60, "fill": "#182039"}),
+    ];
+    if scrolled_part {
+        world.push(serde_json::json!({"type": "draw-shape", "id": "stage:late", "shape": "rect", "anchor": "top-left",
+            "position": {"x": 200, "y": 40}, "width": 90, "height": 50, "fill": "#182039",
+            "animation": {"clock": "scroll", "from": 100, "to": 400, "keyframes": [{"at": 0, "opacity": 0}, {"at": 1, "opacity": 1}]}}));
+    }
+    let mut inner = serde_json::json!({"type": "draw-group", "id": "stage-clip", "position": {"x": 0, "y": 0},
+        "items": [ground, {"type": "draw-group", "id": "stage-world", "position": {"x": 0, "y": 0}, "items": world}]});
+    if clip {
+        inner["clip"] = serde_json::json!("M0 0H375V360H0Z");
+    }
+    let mut drawables = vec![
+        serde_json::json!({"type": "draw-group", "id": "rasm:in:stage", "position": {"x": 0, "y": 0},
+        "origin": "right", "items": [{"type": "draw-group", "id": "rasm:fixed:stage", "position": {"x": 0, "y": 0},
+        "fixed": true, "items": [inner]}]}),
+    ];
+    for i in 0..30 {
+        drawables.push(serde_json::json!({"type": "draw-shape", "id": format!("p{i}"), "shape": "rect", "anchor": "top-left",
+            "position": {"x": 0, "y": 420 + i * 120}, "width": 340, "height": 80, "fill": "#eef1fa"}));
+    }
+    serde_json::json!({
+        "type": "canvas", "mode": "2d", "projection": "free", "camera": {"zoom": 1}, "width": 375, "height": 812,
+        "origins": {"tour": {"x": 0, "y": 0}, "right": {"x": 0, "y": 0, "origin": "tour"}},
+        "scroll": {"height": 4200},
+        "drawables": drawables
+    })
+}
+
+fn draws_pinned_ground(packet: &GameRenderPacket) -> bool {
+    packet.draw_commands.iter().any(|c| {
+        format!("{c:?}").contains("w: 375.0, h: 360.0") && !format!("{c:?}").contains("y: -")
+    })
+}
+
+#[test]
+fn a_pinned_canvas_in_an_origin_is_still_drawn_after_the_page_scrolls() {
+    for (clip, material, scrolled_part) in [
+        (false, false, false),
+        (true, false, false),
+        (true, true, false),
+        (true, true, true),
+        (false, false, true),
+    ] {
+        let mut r = SceneHost::new();
+        r.set_scene(pinned_canvas_page(clip, material, scrolled_part))
+            .unwrap();
+        assert!(
+            draws_pinned_ground(&r.frame_packet().unwrap()),
+            "drawn at rest: clip {clip} material {material} scrolled part {scrolled_part}"
+        );
+        r.wheel(10.0, 500.0, 0.0, 500.0);
+        assert!(
+            r.page_scroll() > 400.0,
+            "the page scrolled: {}",
+            r.page_scroll()
+        );
+        assert!(
+            draws_pinned_ground(&r.frame_packet().unwrap()),
+            "pinned after the scroll: clip {clip} material {material} scrolled part {scrolled_part}"
+        );
+    }
+}
+
+#[test]
+fn a_pinned_canvas_in_an_origin_is_still_drawn_after_the_page_scrolls_on_the_epoch_clock() {
+    for (clip, material, scrolled_part) in [
+        (false, false, false),
+        (true, true, false),
+        (true, true, true),
+    ] {
+        for scroll_while_live in [true, false] {
+            let mut page = pinned_canvas_page(clip, material, scrolled_part);
+            page["drawables"].as_array_mut().unwrap().push(serde_json::json!({"type": "draw-shape", "id": "entering",
+                "shape": "rect", "anchor": "top-left", "position": {"x": 0, "y": 430}, "width": 300, "height": 40, "fill": "#eef1fa",
+                "animation": {"startMs": 1000, "durationMs": 500, "loop": false,
+                    "keyframes": [{"at": 0, "opacity": 0, "offsetY": 14}, {"at": 1, "opacity": 1, "offsetY": 0}]}}));
+            let mut r = SceneHost::new();
+            r.set_scene(page).unwrap();
+            r.set_epoch_clock(1200.0);
+            assert!(
+                draws_pinned_ground(&r.frame_packet().unwrap()),
+                "drawn while the entry plays"
+            );
+            if !scroll_while_live {
+                r.set_epoch_clock(5000.0);
+                assert!(
+                    draws_pinned_ground(&r.frame_packet().unwrap()),
+                    "drawn once settled"
+                );
+            }
+            r.wheel(10.0, 500.0, 0.0, 500.0);
+            assert!(r.page_scroll() > 400.0);
+            let label = format!("clip {clip} material {material} scrolled part {scrolled_part} scroll while live {scroll_while_live}");
+            assert!(
+                draws_pinned_ground(&r.frame_packet().unwrap()),
+                "pinned right after the scroll: {label}"
+            );
+            r.set_epoch_clock(6000.0);
+            assert!(
+                draws_pinned_ground(&r.frame_packet().unwrap()),
+                "pinned once settled after the scroll: {label}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_pinned_canvas_in_an_origin_is_still_drawn_when_a_scene_sent_as_text_reuses_it_after_a_scroll()
+{
+    for (clip, material, scrolled_part) in [
+        (false, false, false),
+        (true, true, false),
+        (true, true, true),
+    ] {
+        let page = pinned_canvas_page(clip, material, scrolled_part);
+        let mut r = SceneHost::new();
+        r.set_scene_text(&page.to_string()).unwrap();
+        assert!(
+            draws_pinned_ground(&r.frame_packet().unwrap()),
+            "drawn at rest"
+        );
+        r.wheel(10.0, 500.0, 0.0, 500.0);
+        assert!(r.page_scroll() > 400.0);
+        let label = format!("clip {clip} material {material} scrolled part {scrolled_part}");
+        assert!(
+            draws_pinned_ground(&r.frame_packet().unwrap()),
+            "pinned after the scroll: {label}"
+        );
+        let mut again = page.clone();
+        again["drawables"][3]["fill"] = serde_json::json!("#ffffff");
+        r.set_scene_text(&again.to_string()).unwrap();
+        assert!(
+            draws_pinned_ground(&r.frame_packet().unwrap()),
+            "pinned when another drawable changed: {label}"
+        );
+        r.set_scene_text(&again.to_string()).unwrap();
+        assert!(
+            draws_pinned_ground(&r.frame_packet().unwrap()),
+            "pinned when the same scene came again: {label}"
+        );
+    }
+}
+
+fn after_an_empty_pinned_drawable(page: serde_json::Value) -> serde_json::Value {
+    let mut page = page;
+    let empty = serde_json::json!({"type": "draw-group", "id": "rasm:in:code", "position": {"x": 0, "y": 0}, "origin": "right",
+        "items": [{"type": "draw-group", "id": "rasm:fixed:code", "position": {"x": 0, "y": 0}, "fixed": true, "items": []}]});
+    page["drawables"].as_array_mut().unwrap().insert(0, empty);
+    page
+}
+
+#[test]
+fn a_pinned_canvas_right_after_an_empty_pinned_drawable_stays_pinned_when_the_scene_is_mapped_again(
+) {
+    let page = after_an_empty_pinned_drawable(pinned_canvas_page(true, true, false));
+    let mut r = SceneHost::new();
+    r.set_scene_text(&page.to_string()).unwrap();
+    assert!(
+        draws_pinned_ground(&r.frame_packet().unwrap()),
+        "drawn at rest"
+    );
+    let mut again = page.clone();
+    again["drawables"][4]["fill"] = serde_json::json!("#ffffff");
+    r.set_scene_text(&again.to_string()).unwrap();
+    r.wheel(10.0, 500.0, 0.0, 500.0);
+    assert!(r.page_scroll() > 400.0);
+    assert!(
+        draws_pinned_ground(&r.frame_packet().unwrap()),
+        "the canvas, replayed from the last mapping, keeps its pinned range"
+    );
+}
+
+#[test]
+fn control_a_fixed_group_still_folds_the_fixed_groups_nested_in_it_into_one_range() {
+    let mut page = pinned_canvas_page(false, false, false);
+    page["drawables"][0]["items"][0]["items"][0]["items"][1]["fixed"] = serde_json::json!(true);
+    let mut r = SceneHost::new();
+    r.set_scene_text(&page.to_string()).unwrap();
+    let packet = r.frame_packet().unwrap();
+    let ground = packet
+        .draw_commands
+        .iter()
+        .position(|c| format!("{c:?}").contains("w: 375.0, h: 360.0"))
+        .expect("the ground is drawn");
+    let covering: Vec<_> = packet
+        .pinned
+        .iter()
+        .filter(|&&(a, b)| a <= ground && ground < b)
+        .collect();
+    assert_eq!(
+        covering.len(),
+        1,
+        "one range covers the pinned group and what is pinned inside it: {:?}",
+        packet.pinned
+    );
+    r.wheel(10.0, 500.0, 0.0, 500.0);
+    assert!(draws_pinned_ground(&r.frame_packet().unwrap()));
+}

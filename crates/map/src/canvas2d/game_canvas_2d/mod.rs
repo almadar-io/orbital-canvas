@@ -684,6 +684,7 @@ fn walk(
 ) -> Result<(), CanvasSceneError> {
     let (out_start, region_start) = (out.len(), gathered.regions.len());
     let (hit_start, semantic_start) = (gathered.text_hits.len(), gathered.semantic.len());
+    let pinned_start = gathered.pinned.len();
     let epoch = epoch_animation(node, projector, to_screen);
     let at_rest = epoch.as_ref().map(|_| epoch_rest_node(node));
     walk_paint(
@@ -716,7 +717,8 @@ fn walk(
         gathered.semantic[semantic_start..]
             .iter_mut()
             .for_each(|n| n.fixed = true);
-        gathered.pinned.retain(|&(first, _)| first < out_start);
+        // Only the ranges pinned inside this group fold into its own; an earlier drawable's empty range may start here too.
+        gathered.pinned.truncate(pinned_start);
         gathered.pinned.push((out_start, out.len()));
     }
     if let Some(animation) = packet_animation(node, projector, to_screen, zoom, &out[out_start..])?
