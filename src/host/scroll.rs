@@ -247,21 +247,22 @@ impl SceneHost {
 
     /// The wheel turned at a point (logical points): when the canvas declares `wheelEvent` and the topmost region
     /// under the point declared `wheel: true`, queues `wheelEvent` for it and returns true, the host's cue to keep
-    /// the wheel from the page. Anywhere else the wheel is the page's and nothing is sent.
+    /// the wheel from the page. A `zoom` wheel (a trackpad pinch, or Ctrl or Command held) is also taken by a region
+    /// declaring `zoomWheel: true`; the payload says which it was. Anywhere else the wheel is the page's and nothing is sent.
     /// On a canvas that declares `scroll`, a wheel anywhere else scrolls the page (and the host keeps it from the
     /// document).
-    pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32) -> bool {
+    pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32, zoom: bool) -> bool {
         let (x, y) = self.to_packet_units(x, y);
         if self.canvas_event("wheelEvent").is_some() {
             if let Some((target, fixed)) = self
                 .region_at(x, y)
-                .filter(|r| r.wheel)
+                .filter(|r| r.wheel || (zoom && r.zoom_wheel))
                 .map(|r| (r.id.clone(), r.fixed))
             {
                 let y = self.world_y(fixed, y);
                 self.queue_canvas_event(
                     "wheelEvent",
-                    serde_json::json!({ "target": target, "x": x, "y": y, "dx": dx, "dy": dy }),
+                    serde_json::json!({ "target": target, "x": x, "y": y, "dx": dx, "dy": dy, "zoom": zoom }),
                 );
                 return true;
             }

@@ -724,6 +724,7 @@ pub(super) fn paint_sdf_shape(
             rect,
             rotation,
             wheel: takes_wheel(node),
+            zoom_wheel: takes_zoom_wheel(node),
             fixed: false,
             drag: takes_drag(node),
         });
@@ -1151,6 +1152,7 @@ pub(super) fn paint_vector_shape(
                 rect,
                 rotation: 0.0,
                 wheel: takes_wheel(node),
+                zoom_wheel: takes_zoom_wheel(node),
                 fixed: false,
                 drag: takes_drag(node),
             });

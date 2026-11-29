@@ -64,6 +64,8 @@ pub struct Region {
     pub rotation: f32,
     /// The drawable declared `wheel: true`: the wheel over it is the canvas's, not the page's.
     pub wheel: bool,
+    /// The drawable declared `zoomWheel: true`: a pinch or a wheel with Ctrl or Command held over it is the canvas's.
+    pub zoom_wheel: bool,
     /// The drawable, or a group holding it, declared `fixed: true`: it stays put when the page scrolls.
     pub fixed: bool,
     /// The drawable declared `drag: true`: a press on it keeps the pointer's travel, the page does not scroll.
@@ -111,6 +113,10 @@ fn hit_id(node: &Value) -> Option<&str> {
 
 fn takes_wheel(node: &Value) -> bool {
     node.get("wheel").and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn takes_zoom_wheel(node: &Value) -> bool {
+    node.get("zoomWheel").and_then(Value::as_bool).unwrap_or(false)
 }
 
 fn takes_drag(node: &Value) -> bool {

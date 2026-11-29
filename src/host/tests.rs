@@ -244,6 +244,7 @@ fn region(
         },
         origin: None,
         wheel: false,
+        zoom_wheel: false,
         fixed: false,
         drag: false,
     }
@@ -1892,7 +1893,7 @@ fn the_wheel_over_a_region_that_takes_it_sends_its_target_and_deltas() {
     let mut r = SceneHost::new();
     r.set_scene(wheel_scene(true)).unwrap();
     assert!(
-        r.wheel(10.0, 10.0, 3.0, -40.0),
+        r.wheel(10.0, 10.0, 3.0, -40.0, false),
         "a region declaring wheel keeps it from the page"
     );
     let sent = r.take_scene_events();
@@ -1900,7 +1901,7 @@ fn the_wheel_over_a_region_that_takes_it_sends_its_target_and_deltas() {
     assert_eq!(sent[0].event, "WHEEL");
     assert_eq!(
         sent[0].payload,
-        serde_json::json!({"target": "b", "x": 10.0, "y": 10.0, "dx": 3.0, "dy": -40.0})
+        serde_json::json!({"target": "b", "x": 10.0, "y": 10.0, "dx": 3.0, "dy": -40.0, "zoom": false})
     );
 }
 
@@ -1909,7 +1910,7 @@ fn control_the_wheel_over_a_hit_region_without_wheel_is_the_pages() {
     let mut r = SceneHost::new();
     r.set_scene(wheel_scene(true)).unwrap();
     assert!(
-        !r.wheel(10.0, 60.0, 0.0, 40.0),
+        !r.wheel(10.0, 60.0, 0.0, 40.0, false),
         "a plain hit region leaves the wheel to the page"
     );
     assert!(r.take_scene_events().is_empty());
@@ -1920,7 +1921,7 @@ fn control_the_wheel_off_every_region_is_the_pages() {
     let mut r = SceneHost::new();
     r.set_scene(wheel_scene(true)).unwrap();
     assert!(
-        !r.wheel(150.0, 120.0, 0.0, 16.0),
+        !r.wheel(150.0, 120.0, 0.0, 16.0, false),
         "empty canvas leaves the wheel to the page"
     );
     assert!(r.take_scene_events().is_empty());
@@ -1931,10 +1932,59 @@ fn control_a_canvas_without_wheel_event_sends_nothing_and_leaves_the_wheel_alone
     let mut r = SceneHost::new();
     r.set_scene(wheel_scene(false)).unwrap();
     assert!(
-        !r.wheel(10.0, 10.0, 0.0, 40.0),
+        !r.wheel(10.0, 10.0, 0.0, 40.0, false),
         "an undeclared wheel is not the canvas's"
     );
     assert!(events(&mut r).is_empty());
+}
+
+fn zoom_wheel_scene() -> serde_json::Value {
+    let mut scene = wheel_scene(true);
+    scene["drawables"][1]["zoomWheel"] = serde_json::json!(true);
+    scene
+}
+
+#[test]
+fn a_zoom_wheel_over_a_region_that_takes_the_zoom_wheel_is_the_canvass() {
+    let mut r = SceneHost::new();
+    r.set_scene(zoom_wheel_scene()).unwrap();
+    assert!(
+        r.wheel(10.0, 60.0, 0.0, -4.0, true),
+        "a pinch or Ctrl-wheel over a zoomWheel region is kept from the page"
+    );
+    let sent = r.take_scene_events();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].payload,
+        serde_json::json!({"target": "c", "x": 10.0, "y": 60.0, "dx": 0.0, "dy": -4.0, "zoom": true})
+    );
+}
+
+#[test]
+fn control_a_plain_wheel_over_a_zoom_wheel_region_is_the_pages() {
+    let mut r = SceneHost::new();
+    r.set_scene(zoom_wheel_scene()).unwrap();
+    assert!(
+        !r.wheel(10.0, 60.0, 0.0, 40.0, false),
+        "without the zoom modifier the page scrolls"
+    );
+    assert!(r.take_scene_events().is_empty());
+}
+
+#[test]
+fn a_zoom_wheel_over_a_region_that_takes_every_wheel_says_it_is_a_zoom() {
+    let mut r = SceneHost::new();
+    r.set_scene(zoom_wheel_scene()).unwrap();
+    assert!(r.wheel(10.0, 10.0, 0.0, -4.0, true));
+    assert_eq!(r.take_scene_events()[0].payload["zoom"], serde_json::json!(true));
+}
+
+#[test]
+fn control_a_zoom_wheel_over_a_plain_hit_region_is_the_pages() {
+    let mut r = SceneHost::new();
+    r.set_scene(wheel_scene(true)).unwrap();
+    assert!(!r.wheel(10.0, 60.0, 0.0, -4.0, true));
+    assert!(r.take_scene_events().is_empty());
 }
 
 fn scroll_scene(declared: bool) -> serde_json::Value {
@@ -1989,12 +2039,12 @@ fn a_live_material_scrolled_out_of_view_asks_for_no_frames_and_asks_again_in_vie
     let live = serde_json::json!({"wgsl": SHADE, "live": true});
     let mut below = clocked_page(live.clone(), 300.0, serde_json::json!({}), true);
     assert!(!below.wants_frames(), "the art is below the 100-high view");
-    assert!(below.wheel(10.0, 50.0, 0.0, 220.0));
+    assert!(below.wheel(10.0, 50.0, 0.0, 220.0, false));
     assert!(
         below.wants_frames(),
         "scrolled to 220 the art at 300 to 340 is in view"
     );
-    assert!(below.wheel(10.0, 50.0, 0.0, 200.0));
+    assert!(below.wheel(10.0, 50.0, 0.0, 200.0, false));
     assert!(
         !below.wants_frames(),
         "scrolled to 420 it has left through the top"
@@ -2009,12 +2059,12 @@ fn a_live_material_scrolled_out_of_view_asks_for_no_frames_and_asks_again_in_vie
 fn edge_a_live_material_touching_the_view_edge_by_any_amount_is_in_view() {
     let live = serde_json::json!({"wgsl": SHADE, "live": true});
     let mut host = clocked_page(live, 300.0, serde_json::json!({}), true);
-    assert!(host.wheel(10.0, 50.0, 0.0, 201.0));
+    assert!(host.wheel(10.0, 50.0, 0.0, 201.0, false));
     assert!(
         host.wants_frames(),
         "one unit of it shows at the bottom edge"
     );
-    assert!(host.wheel(10.0, 50.0, 0.0, 139.0));
+    assert!(host.wheel(10.0, 50.0, 0.0, 139.0, false));
     assert!(
         !host.wants_frames(),
         "at 340 its bottom edge sits on the view top: nothing shows"
@@ -2070,7 +2120,7 @@ fn an_anchored_material_reads_its_elapsed_time_at_every_frame() {
 fn a_fixed_live_material_keeps_its_frames_however_far_the_page_scrolls() {
     let live = serde_json::json!({"wgsl": SHADE, "live": true});
     let mut host = clocked_page(live, 20.0, serde_json::json!({"fixed": true}), true);
-    assert!(host.wheel(10.0, 50.0, 0.0, 400.0));
+    assert!(host.wheel(10.0, 50.0, 0.0, 400.0, false));
     assert!(host.wants_frames());
 }
 
@@ -2122,7 +2172,7 @@ fn a_scrolling_canvas_takes_the_wheel_and_moves_all_but_its_fixed_drawables() {
     r.set_scene(scroll_scene(true)).unwrap();
     let rest = r.frame_packet().unwrap();
     assert!(
-        r.wheel(10.0, 50.0, 0.0, 120.0),
+        r.wheel(10.0, 50.0, 0.0, 120.0, false),
         "the page's wheel is the canvas's"
     );
     assert_eq!(r.page_scroll(), 120.0);
@@ -2150,7 +2200,7 @@ fn control_a_canvas_without_scroll_leaves_the_wheel_to_the_page() {
     let mut r = SceneHost::new();
     r.set_scene(scroll_scene(false)).unwrap();
     let rest = r.frame_packet().unwrap();
-    assert!(!r.wheel(10.0, 50.0, 0.0, 120.0));
+    assert!(!r.wheel(10.0, 50.0, 0.0, 120.0, false));
     assert_eq!(r.page_scroll(), 0.0);
     assert_eq!(
         command_text(&r.frame_packet().unwrap(), 2),
@@ -2163,9 +2213,9 @@ fn control_a_canvas_without_scroll_leaves_the_wheel_to_the_page() {
 fn the_page_scroll_holds_inside_its_content() {
     let mut r = SceneHost::new();
     r.set_scene(scroll_scene(true)).unwrap();
-    r.wheel(10.0, 50.0, 0.0, 5000.0);
+    r.wheel(10.0, 50.0, 0.0, 5000.0, false);
     assert_eq!(r.page_scroll(), 200.0, "300 tall in a 100 tall canvas");
-    r.wheel(10.0, 50.0, 0.0, -9000.0);
+    r.wheel(10.0, 50.0, 0.0, -9000.0, false);
     assert_eq!(r.page_scroll(), 0.0);
 }
 
@@ -2203,7 +2253,7 @@ fn a_long_page_scrolled_far_draws_only_what_is_near_the_view() {
         .unwrap()
         .draw_commands
         .len();
-    r.wheel(10.0, 50.0, 0.0, 5000.0);
+    r.wheel(10.0, 50.0, 0.0, 5000.0, false);
     let drawn = r.frame_packet().unwrap().draw_commands.len();
     assert!(all >= 101, "every row maps: {all}");
     assert!(
@@ -2216,7 +2266,7 @@ fn a_long_page_scrolled_far_draws_only_what_is_near_the_view() {
 fn a_row_near_the_view_is_drawn_where_the_scroll_puts_it() {
     let mut r = SceneHost::new();
     r.set_scene(rows_scene(100, true)).unwrap();
-    r.wheel(10.0, 50.0, 0.0, 5000.0);
+    r.wheel(10.0, 50.0, 0.0, 5000.0, false);
     let moved = r.frame_packet().unwrap();
     let mut at_top = rows_scene(1, false);
     at_top["drawables"][1]["id"] = serde_json::json!("row50");
@@ -2233,7 +2283,7 @@ fn control_a_fixed_drawable_is_drawn_however_far_the_page_scrolls() {
     let mut r = SceneHost::new();
     r.set_scene(rows_scene(100, true)).unwrap();
     let rest = r.frame_packet().unwrap();
-    r.wheel(10.0, 50.0, 0.0, 9000.0);
+    r.wheel(10.0, 50.0, 0.0, 9000.0, false);
     let moved = r.frame_packet().unwrap();
     let bar = rest
         .draw_commands
@@ -2262,7 +2312,7 @@ fn control_the_contrast_probe_keeps_every_text_however_far_the_page_scrolls() {
     }
     let mut r = SceneHost::new();
     r.set_scene(scene).unwrap();
-    r.wheel(10.0, 50.0, 0.0, 5000.0);
+    r.wheel(10.0, 50.0, 0.0, 5000.0, false);
     let probe = r.contrast_probe().unwrap();
     assert_eq!(
         probe.measure(&[], 1, 1).len(),
@@ -2363,7 +2413,7 @@ fn a_glide_slows_like_a_phone_page_keeping_about_a_seventh_of_its_speed_after_a_
 fn a_press_after_scrolling_hits_what_is_drawn_there_in_scene_coordinates() {
     let mut r = SceneHost::new();
     r.set_scene(scroll_scene(true)).unwrap();
-    r.wheel(10.0, 50.0, 0.0, 120.0);
+    r.wheel(10.0, 50.0, 0.0, 120.0, false);
     r.take_scene_events();
     r.input("touch-down", 10.0, 40.0, 0, None);
     let sent = r.take_scene_events();
@@ -2387,7 +2437,7 @@ fn a_press_after_scrolling_hits_what_is_drawn_there_in_scene_coordinates() {
 fn the_semantic_tree_follows_the_scroll_except_fixed_nodes() {
     let mut r = SceneHost::new();
     r.set_scene(scroll_scene(true)).unwrap();
-    r.wheel(10.0, 50.0, 0.0, 120.0);
+    r.wheel(10.0, 50.0, 0.0, 120.0, false);
     let tree = r.semantic_tree();
     let rect = |id: &str| tree.iter().find(|n| n.id == id).unwrap().rect;
     assert_eq!(rect("low").y, 30.0);
@@ -2399,7 +2449,7 @@ fn the_offset_reaches_the_program_at_most_once_per_report_interval_and_trails_th
     let mut r = SceneHost::new();
     r.set_scene(scroll_scene(true)).unwrap();
     r.set_clock(1000.0);
-    r.wheel(10.0, 50.0, 0.0, 10.0);
+    r.wheel(10.0, 50.0, 0.0, 10.0, false);
     let sent = r.take_scene_events();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].event, "SCROLLED");
@@ -2407,7 +2457,7 @@ fn the_offset_reaches_the_program_at_most_once_per_report_interval_and_trails_th
         sent[0].payload,
         serde_json::json!({"offset": 10.0, "max": 200.0})
     );
-    r.wheel(10.0, 50.0, 0.0, 10.0);
+    r.wheel(10.0, 50.0, 0.0, 10.0, false);
     assert!(r.take_scene_events().is_empty(), "inside the interval");
     assert!(r.wants_frames(), "a pending report keeps the clock running");
     r.set_clock(1050.0);
@@ -2492,7 +2542,7 @@ fn a_scroll_clocked_drawable_plays_at_the_page_scroll_without_a_clock() {
     r.set_scene(scene).unwrap();
     let top = r.frame_packet().unwrap();
     assert!(!r.wants_frames(), "a still page needs no frames");
-    r.wheel(10.0, 50.0, 0.0, 50.0);
+    r.wheel(10.0, 50.0, 0.0, 50.0, false);
     let half = r.frame_packet().unwrap();
     assert_ne!(command_text(&top, 2), command_text(&half, 2));
     assert_eq!(top.animations.len(), 1);
@@ -2529,14 +2579,14 @@ fn a_path_morphs_between_outlines_as_the_page_scrolls() {
     })))
     .unwrap();
     let (x0, y0) = first_point(&r.frame_packet().unwrap());
-    r.wheel(10.0, 50.0, 0.0, 50.0);
+    r.wheel(10.0, 50.0, 0.0, 50.0, false);
     let (xh, yh) = first_point(&r.frame_packet().unwrap());
     assert!(
         (xh - x0 - 20.0).abs() < 0.01,
         "halfway between the outlines: {x0} -> {xh}"
     );
     assert_eq!(yh, y0, "fixed: the hero does not scroll away");
-    r.wheel(10.0, 50.0, 0.0, -50.0);
+    r.wheel(10.0, 50.0, 0.0, -50.0, false);
     assert_eq!(
         first_point(&r.frame_packet().unwrap()).0,
         x0,
@@ -3770,7 +3820,7 @@ fn a_pinned_canvas_in_an_origin_is_still_drawn_after_the_page_scrolls() {
             draws_pinned_ground(&r.frame_packet().unwrap()),
             "drawn at rest: clip {clip} material {material} scrolled part {scrolled_part}"
         );
-        r.wheel(10.0, 500.0, 0.0, 500.0);
+        r.wheel(10.0, 500.0, 0.0, 500.0, false);
         assert!(
             r.page_scroll() > 400.0,
             "the page scrolled: {}",
@@ -3810,7 +3860,7 @@ fn a_pinned_canvas_in_an_origin_is_still_drawn_after_the_page_scrolls_on_the_epo
                     "drawn once settled"
                 );
             }
-            r.wheel(10.0, 500.0, 0.0, 500.0);
+            r.wheel(10.0, 500.0, 0.0, 500.0, false);
             assert!(r.page_scroll() > 400.0);
             let label = format!("clip {clip} material {material} scrolled part {scrolled_part} scroll while live {scroll_while_live}");
             assert!(
@@ -3841,7 +3891,7 @@ fn a_pinned_canvas_in_an_origin_is_still_drawn_when_a_scene_sent_as_text_reuses_
             draws_pinned_ground(&r.frame_packet().unwrap()),
             "drawn at rest"
         );
-        r.wheel(10.0, 500.0, 0.0, 500.0);
+        r.wheel(10.0, 500.0, 0.0, 500.0, false);
         assert!(r.page_scroll() > 400.0);
         let label = format!("clip {clip} material {material} scrolled part {scrolled_part}");
         assert!(
@@ -3884,7 +3934,7 @@ fn a_pinned_canvas_right_after_an_empty_pinned_drawable_stays_pinned_when_the_sc
     let mut again = page.clone();
     again["drawables"][4]["fill"] = serde_json::json!("#ffffff");
     r.set_scene_text(&again.to_string()).unwrap();
-    r.wheel(10.0, 500.0, 0.0, 500.0);
+    r.wheel(10.0, 500.0, 0.0, 500.0, false);
     assert!(r.page_scroll() > 400.0);
     assert!(
         draws_pinned_ground(&r.frame_packet().unwrap()),
@@ -3915,6 +3965,6 @@ fn control_a_fixed_group_still_folds_the_fixed_groups_nested_in_it_into_one_rang
         "one range covers the pinned group and what is pinned inside it: {:?}",
         packet.pinned
     );
-    r.wheel(10.0, 500.0, 0.0, 500.0);
+    r.wheel(10.0, 500.0, 0.0, 500.0, false);
     assert!(draws_pinned_ground(&r.frame_packet().unwrap()));
 }

@@ -367,6 +367,7 @@ pub(super) fn paint_text(
                     },
                     rotation: 0.0,
                     wheel: takes_wheel(node),
+                    zoom_wheel: takes_zoom_wheel(node),
                     fixed: false,
                     drag: takes_drag(node),
                 });
@@ -465,6 +466,7 @@ pub(super) fn paint_text(
                     },
                     rotation: 0.0,
                     wheel: takes_wheel(node),
+                    zoom_wheel: takes_zoom_wheel(node),
                     fixed: false,
                     drag: takes_drag(node),
                 });

@@ -119,6 +119,8 @@ pub struct PointerRegion {
     pub events: PointerEvents,
     /// The drawable declared `wheel: true`.
     pub wheel: bool,
+    /// The drawable declared `zoomWheel: true`: it takes the wheel only as a zoom (a pinch, or Ctrl or Command held).
+    pub zoom_wheel: bool,
     /// The drawable, or a group holding it, declared `fixed: true`: it stays put when the page scrolls.
     pub fixed: bool,
     /// The drawable declared `drag: true`: a press on it keeps the pointer's travel, the page does not scroll.

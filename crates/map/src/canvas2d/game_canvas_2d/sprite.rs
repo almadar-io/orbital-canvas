@@ -38,6 +38,7 @@ pub(super) fn paint_sprite_gathering(
                 rect,
                 rotation,
                 wheel: takes_wheel(node),
+                zoom_wheel: takes_zoom_wheel(node),
                 fixed: false,
                 drag: takes_drag(node),
             });

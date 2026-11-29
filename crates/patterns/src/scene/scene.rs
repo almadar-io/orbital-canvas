@@ -4,8 +4,8 @@ pub use orbital_canvas_map::scene::*;
 
 use crate::{diagram, learning};
 use orbital_canvas_base::packet::GameRenderPacket;
-use orbital_canvas_map::error::CanvasSceneError;
 use orbital_canvas_base::scene_doc::SceneDoc;
+use orbital_canvas_map::error::CanvasSceneError;
 use orbital_canvas_map::game_canvas_2d;
 use serde_json::Value;
 
@@ -50,7 +50,11 @@ pub fn map_scene(
     node: &Value,
     viewport: Option<(f32, f32)>,
 ) -> Result<MappedScene, CanvasSceneError> {
-    map_scene_cached(node, viewport, &mut game_canvas_2d::DrawableCache::default())
+    map_scene_cached(
+        node,
+        viewport,
+        &mut game_canvas_2d::DrawableCache::default(),
+    )
 }
 
 /// [`map_scene`] replaying the unchanged drawables of a game canvas `cache` kept from the last mapping.
@@ -87,8 +91,12 @@ fn map_scene_cached(
     if let Some(pattern) = pattern.filter(|p| diagram::handles(p)) {
         return diagram::map(pattern, &Value::Object(fields.clone()), viewport);
     }
-    let prepared = game_canvas_2d::PreparedDoc { props: game_canvas_2d::prepare_canvas_node(node)?, drawables: None };
-    let (packet, gathered) = game_canvas_2d::from_prepared_doc_cached(&prepared, viewport, 0.0, cache)?;
+    let prepared = game_canvas_2d::PreparedDoc {
+        props: game_canvas_2d::prepare_canvas_node(node)?,
+        drawables: None,
+    };
+    let (packet, gathered) =
+        game_canvas_2d::from_prepared_doc_cached(&prepared, viewport, 0.0, cache)?;
     Ok(game_canvas_scene(fields, packet, gathered, prepared))
 }
 
@@ -101,7 +109,10 @@ pub fn walks_drawables(node: &Value) -> bool {
         Some(Value::Object(nested)) => nested,
         _ => obj,
     };
-    let pattern = obj.get("type").or_else(|| fields.get("type")).and_then(Value::as_str);
+    let pattern = obj
+        .get("type")
+        .or_else(|| fields.get("type"))
+        .and_then(Value::as_str);
     pattern_walks_drawables(pattern, fields.get("mode").and_then(Value::as_str))
 }
 
@@ -109,7 +120,11 @@ pub fn walks_drawables(node: &Value) -> bool {
 pub fn pattern_walks_drawables(pattern: Option<&str>, mode: Option<&str>) -> bool {
     let three_d = mode == Some("3d");
     !(pattern == Some("graph-canvas")
-        || (three_d && matches!(pattern, Some("canvas" | "physics-canvas" | "biology-canvas" | "chemistry-canvas")))
+        || (three_d
+            && matches!(
+                pattern,
+                Some("canvas" | "physics-canvas" | "biology-canvas" | "chemistry-canvas")
+            ))
         || pattern.is_some_and(|p| learning::handles(p) || diagram::handles(p)))
 }
 
@@ -123,13 +138,24 @@ pub fn map_scene_doc_with(
     if doc.drawables.is_none() {
         return map_scene_with(&doc.frame, viewport, memory);
     }
-    let fields = doc.root().as_object().ok_or(CanvasSceneError::NotAnObject)?;
-    let pattern = doc.frame.get("type").or_else(|| fields.get("type")).and_then(Value::as_str);
+    let fields = doc
+        .root()
+        .as_object()
+        .ok_or(CanvasSceneError::NotAnObject)?;
+    let pattern = doc
+        .frame
+        .get("type")
+        .or_else(|| fields.get("type"))
+        .and_then(Value::as_str);
     if memory.pattern.as_deref() != pattern {
-        *memory = SceneMemory { pattern: pattern.map(str::to_string), ..SceneMemory::default() };
+        *memory = SceneMemory {
+            pattern: pattern.map(str::to_string),
+            ..SceneMemory::default()
+        };
     }
     let prepared = game_canvas_2d::prepare_doc(doc, &mut memory.themed)?;
-    let (packet, gathered) = game_canvas_2d::from_prepared_doc_cached(&prepared, viewport, 0.0, &mut memory.drawables)?;
+    let (packet, gathered) =
+        game_canvas_2d::from_prepared_doc_cached(&prepared, viewport, 0.0, &mut memory.drawables)?;
     Ok(game_canvas_scene(fields, packet, gathered, prepared))
 }
 
@@ -157,6 +183,7 @@ fn game_canvas_scene(
                 rotation: region.rotation,
                 events: events.clone(),
                 wheel: region.wheel,
+                zoom_wheel: region.zoom_wheel,
                 fixed: region.fixed,
                 drag: region.drag,
                 origin: region.origin,
@@ -347,9 +374,16 @@ mod tests {
     #[test]
     fn a_host_node_reads_a_whole_float_as_the_int_it_is() {
         let view = Some((600.0, 400.0));
-        let floated = map_scene(&headed_canvas(serde_json::json!(2.0), serde_json::json!(3.0)), view)
-            .expect("a kernel Number(2.0) is the int 2 (EXEC-EVAL-11)");
-        let int = map_scene(&headed_canvas(serde_json::json!(2), serde_json::json!(3)), view).unwrap();
+        let floated = map_scene(
+            &headed_canvas(serde_json::json!(2.0), serde_json::json!(3.0)),
+            view,
+        )
+        .expect("a kernel Number(2.0) is the int 2 (EXEC-EVAL-11)");
+        let int = map_scene(
+            &headed_canvas(serde_json::json!(2), serde_json::json!(3)),
+            view,
+        )
+        .unwrap();
         assert_eq!(floated.semantic_nodes[0].level, Some(2));
         assert_eq!(floated.semantic_nodes, int.semantic_nodes);
         assert_eq!(format!("{:?}", floated.packet), format!("{:?}", int.packet));
@@ -357,7 +391,10 @@ mod tests {
 
     #[test]
     fn control_a_host_node_still_refuses_a_level_that_is_no_int() {
-        let refused = map_scene(&headed_canvas(serde_json::json!(2.5), serde_json::json!(3)), Some((600.0, 400.0)));
+        let refused = map_scene(
+            &headed_canvas(serde_json::json!(2.5), serde_json::json!(3)),
+            Some((600.0, 400.0)),
+        );
         assert!(
             matches!(&refused, Err(CanvasSceneError::InvalidProp { field, .. }) if field == "semantic.level"),
             "{refused:?}"

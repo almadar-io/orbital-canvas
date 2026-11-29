@@ -108,9 +108,9 @@ impl WebSceneCanvas {
     }
 
     /// The wheel at a point in CSS pixels with its pixel deltas; true when the canvas declares `wheelEvent`
-    /// (the page must not take the wheel).
-    pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32) -> bool {
-        self.host.wheel(x, y, dx, dy)
+    /// (the page must not take the wheel). `zoom` is a trackpad pinch or the wheel with Ctrl or Command held.
+    pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32, zoom: bool) -> bool {
+        self.host.wheel(x, y, dx, dy, zoom)
     }
 
     pub fn zoom(&mut self, factor: f32, x: f32, y: f32) -> bool {
