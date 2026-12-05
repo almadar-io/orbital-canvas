@@ -111,7 +111,13 @@ pub struct SharedDeviceRenderer {
     scene3d: Option<crate::scene3d::Renderer3D>,
     /// Why the last packet's 3D scene was not drawn; a host with no log sink reports it ([`Self::take_scene3d_error`]).
     scene3d_error: Option<String>,
+    /// The working format every pipeline and internal texture uses: the host's format without its sRGB view, since
+    /// packet colours are already sRGB-encoded. A frame for an sRGB target is painted here and presented once.
     format: wgpu::TextureFormat,
+    /// The present pass for the last target format a framed packet was written into.
+    present: Option<(wgpu::TextureFormat, crate::backdrop::PresentPass)>,
+    /// The frame an sRGB target's packet is painted into when no backdrop already gave it one.
+    present_frame: Option<wgpu::Texture>,
     particles: Option<crate::particles::ParticlePass>,
     sdf: Option<crate::sdf::SdfPass>,
     glyphs: Option<crate::glyph_atlas::GlyphPass>,
@@ -146,6 +152,7 @@ impl SharedDeviceRenderer {
         queue: Arc<wgpu::Queue>,
         format: wgpu::TextureFormat,
     ) -> Self {
+        let format = format.remove_srgb_suffix();
         let pipeline = build_pipeline(&device, format);
         let (sprite_pipeline, sprite_layout) = build_sprite_pipeline(&device, format);
         let additive_sprite_pipeline = textured_pipeline(
@@ -207,6 +214,8 @@ impl SharedDeviceRenderer {
             scene3d_error: None,
             scene3d: None,
             format,
+            present: None,
+            present_frame: None,
             particles: None,
             sdf: None,
             glyphs: None,
@@ -224,6 +233,41 @@ impl SharedDeviceRenderer {
             glyph_buffers_made: Default::default(),
             glyph_buffers: Default::default(),
         }
+    }
+
+    /// The frame a packet for an sRGB target is painted into, kept while its size holds.
+    fn present_frame(&mut self, size: (u32, u32)) -> wgpu::Texture {
+        if let Some(held) = self.present_frame.as_ref() {
+            if (held.width(), held.height()) == size {
+                return held.clone();
+            }
+        }
+        let frame = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("present frame"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        if let Some(old) = self.present_frame.replace(frame.clone()) {
+            old.destroy();
+        }
+        frame
+    }
+
+    /// The present pass for `target`, made once per target format.
+    fn present_pass(&mut self, target: wgpu::TextureFormat) -> &crate::backdrop::PresentPass {
+        if self.present.as_ref().map(|(format, _)| *format) != Some(target) {
+            self.present = Some((target, crate::backdrop::PresentPass::new(&self.device, target)));
+        }
+        &self.present.as_ref().expect("just made").1
     }
 
     fn keep(&self, buffer: &wgpu::Buffer) {
@@ -343,7 +387,12 @@ impl SharedDeviceRenderer {
                 self.layers
                     .get(&self.device, (target.width(), target.height()), self.format)
             });
-        let frame_texture = layer_set.as_ref().map(|set| set.frame.clone());
+        let presents = final_target.format().is_srgb();
+        let frame_texture = match layer_set.as_ref() {
+            Some(set) => Some(set.frame.clone()),
+            None if presents => Some(self.present_frame((final_target.width(), final_target.height()))),
+            None => None,
+        };
         let target = frame_texture.as_ref().unwrap_or(final_target);
         let width = packet.width.max(1.0) as u32;
         let height = packet.height.max(1.0) as u32;
@@ -903,9 +952,11 @@ impl SharedDeviceRenderer {
             }
             segment_start = segment_end + 1;
         }
-        if let (Some(set), Some(blur)) = (layer_set.as_ref(), self.blur.as_ref()) {
+        if let Some(frame) = frame_texture.as_ref() {
             let out = final_target.create_view(&wgpu::TextureViewDescriptor::default());
-            blur.blit(&self.device, &mut encoder, &set.frame, &out);
+            let device = self.device.clone();
+            self.present_pass(final_target.format())
+                .encode(&device, &mut encoder, frame, &out);
         }
 
         self.queue.submit(std::iter::once(encoder.finish()));
@@ -936,6 +987,9 @@ mod scene3d_canvas_tests;
 
 #[cfg(test)]
 mod svg_sprite_tests;
+
+#[cfg(test)]
+mod present_tests;
 
 #[cfg(test)]
 mod vector_layer_tests;

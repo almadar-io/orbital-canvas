@@ -1454,3 +1454,29 @@ fn a_text_with_an_emoji_goes_to_the_cpu_layer_and_paints_its_colours() {
         "control: plain text still goes through the atlas"
     );
 }
+
+#[test]
+fn a_shadow_blur_layer_is_the_shape_box_plus_its_reach_not_the_surface() {
+    let Some(mut r) = renderer() else { return };
+    let _font = orbital_canvas_paint::vector::FONT_GENERATION_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let surface = GameRenderPacket {
+        pattern: "learning-canvas".into(),
+        width: 1024.0,
+        height: 1024.0,
+        draw_commands: vec![green_shadow()],
+        ..Default::default()
+    };
+    if draw(&mut r, &surface, 1024).is_none() {
+        return;
+    }
+    assert_eq!(r.gpu_blurred_layer_count(), 1, "blurred on the GPU");
+    let bound = 2 * (6 + 2 * (orbital_canvas_paint::vector::BLUR_REACH * 1.5).ceil() as u32);
+    for (w, h) in r.vector_layer_sizes() {
+        assert!(
+            w <= bound && h <= bound,
+            "a 6x6 shadow of sigma 1.5 made a {w}x{h} layer on a 1024x1024 surface"
+        );
+    }
+}
