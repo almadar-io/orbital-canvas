@@ -761,7 +761,6 @@ fn walk(
     let text = |k: &str| semantic.get(k).and_then(Value::as_str).map(str::to_owned);
     let flag = |k: &str| semantic.get(k).and_then(Value::as_bool);
     let index = |k: &str| semantic.get(k).and_then(Value::as_u64).map(|n| n as usize);
-    let paint_order = gathered.semantic.len() as f32;
     if let Some(target) = text("labelledBy") {
         if semantic.get("name").is_some() {
             return Err(invalid(
@@ -833,10 +832,7 @@ fn walk(
         href,
         expanded,
         owner,
-        order: semantic
-            .get("order")
-            .and_then(Value::as_f64)
-            .map_or(paint_order, |o| o as f32),
+        order: semantic.get("order").and_then(Value::as_f64).map(|o| o as f32),
         rect,
         fixed,
     });

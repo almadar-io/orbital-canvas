@@ -153,10 +153,30 @@ pub struct SemanticNode {
     pub expanded: Option<bool>,
     /// The id of the node this one belongs to: an option names its combobox, so a host can group a list under it.
     pub owner: Option<String>,
-    pub order: f32,
+    /// An explicit reading position down the page, in packet units (`semantic.order`); without one the node reads at its top edge.
+    pub order: Option<f32>,
     pub rect: Rect,
     /// The node stays put when the page scrolls.
     pub fixed: bool,
+}
+
+impl SemanticNode {
+    /// Where the node reads down the page: its explicit order, else the top edge of its final rect.
+    pub fn reading_position(&self) -> f32 {
+        self.order.unwrap_or(self.rect.y)
+    }
+
+    /// Reading order: down the page, then along a row from its start (its right end when `rtl`).
+    pub fn reading_cmp(a: &Self, b: &Self, rtl: bool) -> std::cmp::Ordering {
+        let along = if rtl {
+            b.rect.x.total_cmp(&a.rect.x)
+        } else {
+            a.rect.x.total_cmp(&b.rect.x)
+        };
+        a.reading_position()
+            .total_cmp(&b.reading_position())
+            .then(along)
+    }
 }
 
 /// One laid-out line of a hit `draw-text`: its vertical band and the left edge of each caret position, so a press

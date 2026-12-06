@@ -193,7 +193,8 @@ fn game_canvas_scene(
         text_hits: gathered.text_hits,
         semantic_nodes: {
             let mut nodes = gathered.semantic;
-            nodes.sort_by(|a, b| a.order.total_cmp(&b.order));
+            let rtl = fields.get("dir").and_then(Value::as_str) == Some("rtl");
+            nodes.sort_by(|a, b| SemanticNode::reading_cmp(a, b, rtl));
             nodes
         },
         live_scenes3d: gathered.live_scenes3d,
