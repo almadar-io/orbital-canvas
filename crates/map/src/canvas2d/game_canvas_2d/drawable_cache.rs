@@ -68,8 +68,6 @@ struct Segment {
     pinned: Vec<(usize, usize)>,
     animations: Vec<orbital_canvas_base::packet::Animation>,
     live_scenes3d: Vec<LiveScene3d>,
-    /// The semantic count it began at, when a node it made takes its order from its paint position.
-    paint_ordered_at: Option<usize>,
     /// The resolved offset of the origin it was walked at.
     offset: Option<(f32, f32)>,
     /// The clock it was walked at (infinite when the scene had settled), and the instant it stops moving with the
@@ -135,7 +133,7 @@ impl DrawableCache {
             segment.node = node.to_shared();
         }
         let moved = segment.moves_until.is_some_and(|until| segment.walked_at < until);
-        if !same || moved || segment.offset != offset || segment.paint_ordered_at.is_some_and(|at| at != semantic_start) {
+        if !same || moved || segment.offset != offset {
             return false;
         }
         out.extend(segment.commands.iter().cloned());
@@ -203,10 +201,6 @@ impl DrawableCache {
             return Ok(());
         }
         let semantic = gathered.semantic[semantic_start..].to_vec();
-        let paint_ordered = semantic
-            .iter()
-            .enumerate()
-            .any(|(i, n)| n.order == (semantic_start + i) as f32);
         self.segments.insert(
             key,
             Segment {
@@ -229,7 +223,6 @@ impl DrawableCache {
                     })
                     .collect(),
                 live_scenes3d: gathered.live_scenes3d[live_start..].to_vec(),
-                paint_ordered_at: paint_ordered.then_some(semantic_start),
                 offset,
                 walked_at,
                 moves_until,

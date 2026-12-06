@@ -1927,7 +1927,7 @@ fn semantic_drawables_form_the_tree_in_reading_order_at_their_regions() {
     )
     .unwrap();
     let mut nodes = gathered.semantic.clone();
-    nodes.sort_by(|a, b| a.order.total_cmp(&b.order));
+    nodes.sort_by(|a, b| crate::scene::SemanticNode::reading_cmp(a, b, false));
     let ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
     assert_eq!(
         ids,
@@ -4800,4 +4800,67 @@ fn an_unknown_or_circular_origin_is_refused() {
     let shape = rect_shape(json!({"id": "a", "origin": "x"}));
     let err = from_props_mapped(&origin_props(json!([shape]), json!({"x": {"x": 0, "y": 0, "origin": "y"}, "y": {"x": 0, "y": 0, "origin": "x"}})), 0.0).unwrap_err();
     assert!(matches!(&err, CanvasSceneError::InvalidProp { field, .. } if field == "origins"), "{err:?}");
+}
+
+#[test]
+fn semantic_nodes_read_in_page_order_unless_an_order_overrides() {
+    let node = |id: &str, x: i32, y: i32, sem: Value| {
+        json!({"type": "draw-shape", "shape": "rect", "id": id, "hit": true, "anchor": "top-left",
+            "position": {"x": x, "y": y}, "width": 40, "height": 20, "fill": "#000000", "semantic": sem})
+    };
+    let read = |nodes: Value| {
+        let (_, gathered) = from_props_mapped(&free_props(nodes), 0.0).unwrap();
+        let mut nodes = gathered.semantic.clone();
+        nodes.sort_by(|a, b| crate::scene::SemanticNode::reading_cmp(a, b, false));
+        nodes.into_iter().map(|n| n.id).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        read(json!([
+            node("closing", 0, 300, json!({"role": "heading", "name": "Closing"})),
+            node("right", 200, 0, json!({"role": "link", "name": "Sign in"})),
+            node("left", 0, 0, json!({"role": "heading", "name": "Title"})),
+        ])),
+        vec!["left", "right", "closing"],
+        "drawn closing-first, read top to bottom then start to end"
+    );
+    assert_eq!(
+        read(json!([
+            node("a", 0, 0, json!({"role": "button", "name": "A"})),
+            node("late", 0, 300, json!({"role": "button", "name": "Late", "order": 10})),
+            node("b", 0, 100, json!({"role": "button", "name": "B"})),
+        ])),
+        vec!["a", "late", "b"],
+        "an explicit order reads the node as if it sat at that point down the page"
+    );
+    assert_eq!(
+        read(json!([
+            node("second", 0, 0, json!({"role": "button", "name": "Two", "order": 2})),
+            node("first", 50, 0, json!({"role": "button", "name": "One", "order": 1})),
+        ])),
+        vec!["first", "second"],
+        "control: explicit orders on one row keep their authored sequence"
+    );    assert_eq!(
+        read(json!([
+            {"type": "draw-group", "position": {"x": 0, "y": 400}, "items": [
+                node("moved", 0, 0, json!({"role": "heading", "name": "Moved down"}))]},
+            node("above", 0, 100, json!({"role": "heading", "name": "Above"})),
+        ])),
+        vec!["above", "moved"],
+        "edge: a node reads where its group puts it, not where it was drawn"
+    );
+    let (_, gathered) = from_props_mapped(
+        &free_props(json!([
+            node("left", 0, 0, json!({"role": "link", "name": "Left"})),
+            node("right", 200, 0, json!({"role": "heading", "name": "Right"})),
+        ])),
+        0.0,
+    )
+    .unwrap();
+    let mut rtl = gathered.semantic.clone();
+    rtl.sort_by(|a, b| crate::scene::SemanticNode::reading_cmp(a, b, true));
+    assert_eq!(
+        rtl.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+        vec!["right", "left"],
+        "right to left, a row reads from its right end"
+    );
 }

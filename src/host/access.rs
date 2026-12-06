@@ -97,7 +97,7 @@ impl SceneHost {
                 if let Some(w) = &n.owner {
                     o.insert("owner".into(), w.clone().into());
                 }
-                o.insert("order".into(), serde_json::json!(n.order));
+                o.insert("order".into(), serde_json::json!(n.reading_position()));
                 o.insert(
                     "rect".into(),
                     serde_json::json!({
