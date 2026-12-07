@@ -35,5 +35,5 @@ pub use gpu::GpuHost;
 pub use renderer::SharedDeviceRenderer;
 
 pub use host::{
-    AccessAction, Canvas, ContrastFinding, ContrastProbe, InputEvent, KeyMods, SceneHost, TAP_SLOP,
+    AccessAction, Canvas, ContrastFinding, ContrastProbe, InputEvent, KeyMods, PointerKind, SceneHost, TAP_SLOP,
 };

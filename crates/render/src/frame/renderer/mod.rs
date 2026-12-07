@@ -193,6 +193,7 @@ impl SharedDeviceRenderer {
             label: Some("game sprite sampler"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
         tracing::info!(target: "almadar::game_renderer", ?format, "shared-device renderer created");

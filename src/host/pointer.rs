@@ -121,6 +121,23 @@ impl SceneHost {
         key: Option<&str>,
         pointer_id: i64,
     ) -> bool {
+        self.input_pointer_of(event_type, x, y, button, key, pointer_id, PointerKind::Mouse)
+    }
+
+    /// [`Self::input_pointer`] from a pointer of a stated device: every pointer-region payload it causes carries
+    /// `pointerKind` (`mouse` or `touch`), so a program can tell a finger's enter from a mouse's hover.
+    #[allow(clippy::too_many_arguments)]
+    pub fn input_pointer_of(
+        &mut self,
+        event_type: &str,
+        x: f32,
+        y: f32,
+        button: i32,
+        key: Option<&str>,
+        pointer_id: i64,
+        kind: PointerKind,
+    ) -> bool {
+        self.pointer_kind = kind;
         if self.view3d.is_some() {
             return self.input_3d(event_type, x, y, button);
         }
@@ -318,7 +335,7 @@ impl SceneHost {
                 arg: String::new(),
                 // `target`, not `id`: a control payload's `id` seeds the dispatch on that row (client_core extract_entity_id)
                 payload: {
-                    let mut payload = serde_json::json!({ "target": id, "x": x, "y": y });
+                    let mut payload = serde_json::json!({ "target": id, "x": x, "y": y, "pointerKind": self.pointer_kind.as_str() });
                     // the press in the space of the origin its drawable was placed in
                     if let Some((ox, oy)) = origin {
                         payload["originX"] = serde_json::json!(ox);

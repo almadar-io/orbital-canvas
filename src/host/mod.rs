@@ -16,6 +16,23 @@ pub struct InputEvent {
     pub key: Option<String>,
 }
 
+/// The device a pointer event came from, as the host that read it reports it.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
+pub enum PointerKind {
+    #[default]
+    Mouse,
+    Touch,
+}
+
+impl PointerKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Mouse => "mouse",
+            Self::Touch => "touch",
+        }
+    }
+}
+
 /// A scene host: the mapped canvas scene, its tappable/draggable regions, layout memory, clock and
 /// pointer state. [`Canvas`] wraps one for the mobile surfaces; the desktop clients use it directly
 /// and paint [`SceneHost::frame_packet`] on their own device.
@@ -132,6 +149,8 @@ pub struct SceneHost {
     pub(crate) touches: Vec<Touch>,
     pub(crate) primary_pointer: Option<i64>,
     pub(crate) touch_payload: Option<serde_json::Value>,
+    /// The device of the pointer event being dispatched, carried in every pointer-region payload as `pointerKind`.
+    pub(crate) pointer_kind: PointerKind,
     /// The page scroll of a canvas that declares `scroll`.
     pub(crate) page_scroll: PageScroll,
 }
@@ -203,6 +222,7 @@ impl SceneHost {
             touches: Vec::new(),
             primary_pointer: None,
             touch_payload: None,
+            pointer_kind: PointerKind::Mouse,
             page_scroll: PageScroll::default(),
         }
     }

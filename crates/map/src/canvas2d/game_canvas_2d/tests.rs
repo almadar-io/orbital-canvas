@@ -1187,6 +1187,27 @@ fn draw_group_animation_moves_children_on_the_host_clock() {
 }
 
 #[test]
+fn a_packet_animation_offset_in_a_scaled_group_scales_with_the_group() {
+    let keyframe_offset = |scale: f64| {
+        let packet = packet_for(json!({
+            "projection": "free", "scale": 1.0,
+            "drawables": [{"type": "draw-group", "position": {"x": 0, "y": 0}, "scale": scale,
+                "items": [{"type": "draw-shape", "shape": "rect",
+                    "position": {"x": 0, "y": 0}, "width": 1, "height": 1, "fill": "#ff0000",
+                    "animation": {"clock": "scroll", "from": 0, "to": 100,
+                        "keyframes": [{"at": 0, "offsetX": 0}, {"at": 1, "offsetX": 100}]}}]}]
+        }));
+        let [animation] = packet.animations.as_slice() else {
+            panic!("one packet animation: {:?}", packet.animations)
+        };
+        animation.keyframes[1].offset_x.expect("offset_x")
+    };
+    let whole = keyframe_offset(1.0);
+    let scaled = keyframe_offset(0.8);
+    assert!((scaled - whole * 0.8).abs() < 1e-3, "{scaled} vs {whole}");
+}
+
+#[test]
 fn draw_group_clip_scopes_mixed_child_commands() {
     let p = packet_for(json!({
         "projection": "free", "scale": 1.0,
@@ -4910,4 +4931,17 @@ fn a_groups_items_are_painted_in_ascending_position_z() {
         ]}]
     }));
     assert_eq!(text_order(&p), ["low", "top"]);
+}
+
+#[test]
+fn arc_with_anchor_center_is_placed_like_an_ellipse_at_the_same_position() {
+    let rect_of = |node: Value| match sdf_commands(&packet_for(free_props(json!([node])))).as_slice() {
+        [DrawCommand::Sdf { rect, .. }] => *rect,
+        other => panic!("one Sdf: {other:?}"),
+    };
+    let ellipse = rect_of(rect_shape(json!({"shape": "ellipse", "anchor": "center", "radiusX": 20, "radiusY": 20})));
+    let arc = rect_of(rect_shape(json!({"shape": "arc", "anchor": "center", "width": 40, "height": 40, "sweep": 3.0, "thickness": 4})));
+    assert_eq!((arc.x + arc.w / 2.0, arc.y + arc.h / 2.0), (ellipse.x + ellipse.w / 2.0, ellipse.y + ellipse.h / 2.0));
+    let top_left = rect_of(rect_shape(json!({"shape": "arc", "anchor": "top-left", "width": 40, "height": 40, "sweep": 3.0, "thickness": 4})));
+    assert_ne!((top_left.x, top_left.y), (arc.x, arc.y), "control: top-left keeps the box at the position");
 }

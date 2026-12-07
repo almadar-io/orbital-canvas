@@ -107,6 +107,18 @@ impl WebSceneCanvas {
             .input_pointer(kind, x, y, button, None, i64::from(pointer_id));
     }
 
+    /// [`Self::input_pointer`] from a pointer of a stated device (`PointerEvent.pointerType`): `touch` for a finger,
+    /// else `mouse`; pointer-region payloads carry it as `pointerKind`.
+    pub fn input_pointer_kind(&mut self, kind: &str, x: f32, y: f32, button: i32, pointer_id: i32, touch: bool) {
+        let device = if touch {
+            crate::host::PointerKind::Touch
+        } else {
+            crate::host::PointerKind::Mouse
+        };
+        self.host
+            .input_pointer_of(kind, x, y, button, None, i64::from(pointer_id), device);
+    }
+
     /// The wheel at a point in CSS pixels with its pixel deltas; true when the canvas declares `wheelEvent`
     /// (the page must not take the wheel). `zoom` is a trackpad pinch or the wheel with Ctrl or Command held.
     pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32, zoom: bool) -> bool {
@@ -119,6 +131,12 @@ impl WebSceneCanvas {
 
     pub fn double_tap(&mut self, x: f32, y: f32) {
         self.host.double_tap(x, y);
+    }
+
+    /// A number that moves exactly when [`Self::semantic_tree`] would answer differently (nodes replaced or the page
+    /// scrolled): a shell parses the tree again only when it moves.
+    pub fn semantic_revision(&self) -> u32 {
+        self.host.semantic_revision()
     }
 
     /// The semantic tree as a JSON array in reading order, each node's rect in CSS pixels.
