@@ -2,7 +2,7 @@
 name = "orbital-canvas-patterns"
 version = "18.0.0"
 edition = "2021"
-license = "BUSL-1.1"
+license = "FSL-1.1-ALv2"
 repository = "https://github.com/almadar-io/orbital-canvas"
 description = "orbital-canvas layer: patterns (subject families and the scene dispatcher)"
 
