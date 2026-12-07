@@ -658,7 +658,10 @@ impl Renderer3D {
         let clock = self.clock;
         let key = (url.to_string(), nearest);
         if self.maps.contains_key(&key) {
-            let entry = self.maps.get_mut(&key).expect("just checked");
+            let entry = self
+                .maps
+                .get_mut(&key)
+                .ok_or_else(|| Render3DError::Invalid(format!("the map `{url}` vanished from the cache")))?;
             entry.2 = clock;
             return Ok(Some(&entry.0));
         }
@@ -743,16 +746,14 @@ impl Renderer3D {
     }
 
     fn shadow_view(&mut self, size: u32) -> wgpu::TextureView {
-        if self.shadow_map.as_ref().map(|(s, _)| *s) != Some(size) {
-            self.shadow_map = Some((
-                size,
-                depth_texture(&self.device, size, size, 1, true, "scene3d shadow map"),
-            ));
+        if let Some((kept, view)) = &self.shadow_map {
+            if *kept == size {
+                return view.clone();
+            }
         }
-        self.shadow_map
-            .as_ref()
-            .map(|(_, view)| view.clone())
-            .expect("just set")
+        let view = depth_texture(&self.device, size, size, 1, true, "scene3d shadow map");
+        self.shadow_map = Some((size, view.clone()));
+        view
     }
 
     /// Render `scene` into `target` (a texture of this renderer's device, usable as a render attachment), clearing it to
@@ -775,13 +776,11 @@ impl Renderer3D {
 
     fn post_stack(&mut self, format: wgpu::TextureFormat) -> &mut PostStack {
         if self.post.as_ref().map(|p| p.format()) != Some(format) {
-            self.post = Some(PostStack::new(
-                self.device.clone(),
-                self.queue.clone(),
-                format,
-            ));
+            self.post = None;
         }
-        self.post.as_mut().expect("just set")
+        let (device, queue) = (self.device.clone(), self.queue.clone());
+        self.post
+            .get_or_insert_with(|| PostStack::new(device, queue, format))
     }
 
     fn frame_group(
@@ -790,16 +789,16 @@ impl Renderer3D {
         shadow: &wgpu::TextureView,
         with_environment: bool,
         transmission: &wgpu::TextureView,
-    ) -> wgpu::BindGroup {
+    ) -> Result<wgpu::BindGroup, Render3DError> {
         let environment = if with_environment {
-            self.room
-                .as_ref()
-                .expect("the environment is built before the frame")
+            self.room.as_ref().ok_or_else(|| {
+                Render3DError::Invalid("the environment was not built before the frame".into())
+            })?
         } else {
             &self.no_environment
         };
         let [environment_texture, environment_sampler] = environment.bind_entries(3);
-        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        Ok(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("scene3d frame"),
             layout: &self.frame_layout,
             entries: &[
@@ -826,7 +825,7 @@ impl Renderer3D {
                     resource: wgpu::BindingResource::Sampler(self.transmission.sampler()),
                 },
             ],
-        })
+        }))
     }
 
     fn draw_mesh(
@@ -1003,9 +1002,11 @@ impl Renderer3D {
                 .collect();
             let atlas =
                 self.glow
-                    .encode(&self.device, &self.queue, encoder, size, &tiles, &buffers);
+                    .encode(&self.device, &self.queue, encoder, size, &tiles, &buffers)?;
             let group = map_bind_group(&self.device, &self.map_layout, atlas, &self.color_sampler);
-            let atlas_size = self.glow.atlas_size().expect("just drawn");
+            let atlas_size = self.glow.atlas_size().ok_or_else(|| {
+                Render3DError::Invalid("the glow atlas was not drawn before its tiles were placed".into())
+            })?;
             let uv: Vec<[f32; 4]> = tiles.iter().map(|t| t.uv(atlas_size)).collect();
             Some((tiles, uv, quad, group))
         };
@@ -1016,7 +1017,9 @@ impl Renderer3D {
                     let n = glowing
                         .iter()
                         .position(|&(g, _)| g == i)
-                        .expect("a glowing mesh");
+                        .ok_or_else(|| {
+                            Render3DError::Invalid(format!("mesh {i} glows but has no glow tile"))
+                        })?;
                     Some((tiles[n].rect, uv[n]))
                 }
                 _ => None,
@@ -1184,7 +1187,7 @@ impl Renderer3D {
         };
 
         if with_environment && self.room.is_none() {
-            self.room = Some(Environment::room(&self.device, &self.queue));
+            self.room = Some(Environment::room(&self.device, &self.queue)?);
         }
 
         // Opaque front to back, transmissive front to back, then transparent back to front.
@@ -1290,10 +1293,10 @@ impl Renderer3D {
                 &shadow_view,
                 with_environment,
                 self.transmission.placeholder_view(),
-            );
+            )?;
             let mut pass = self
                 .transmission
-                .begin_opaque(encoder, width, height, scene.background);
+                .begin_opaque(encoder, width, height, scene.background)?;
             pass.set_bind_group(0, &opaque_group, &[]);
             for &index in &order {
                 let draw = &draws[index];
@@ -1320,9 +1323,9 @@ impl Renderer3D {
                     &self.linear_frame_buffer,
                     &shadow_view,
                     with_environment,
-                    &self.transmission.opaque_view(),
-                );
-                let mut pass = self.transmission.begin_back_faces(encoder);
+                    &self.transmission.opaque_view()?,
+                )?;
+                let mut pass = self.transmission.begin_back_faces(encoder)?;
                 pass.set_bind_group(0, &back_group, &[]);
                 for &index in &back_faces {
                     let draw = &draws[index];
@@ -1342,7 +1345,7 @@ impl Renderer3D {
                 drop(pass);
                 self.transmission.end_back_faces(encoder)?;
             }
-            Some(self.transmission.view())
+            Some(self.transmission.view()?)
         } else {
             None
         };
@@ -1353,11 +1356,13 @@ impl Renderer3D {
             transmission_view
                 .as_ref()
                 .unwrap_or(self.transmission.placeholder_view()),
-        );
+        )?;
 
         let scene_view = effects.map(|_| self.post_stack(format).scene_target(width, height));
         self.ensure_targets(width, height, lit_format, samples);
-        let targets = self.targets.as_ref().expect("just ensured");
+        let targets = self.targets.as_ref().ok_or_else(|| {
+            Render3DError::Invalid("the lit pass targets were not made for this frame".into())
+        })?;
         let target_view = target.create_view(&Default::default());
         // the clear bypasses the shader, so it takes the same sRGB encode a non-sRGB target gets there, premultiplied;
         // under post it stays linear, as three's setClearColor into the composer's buffer
@@ -1453,7 +1458,7 @@ impl Renderer3D {
                 &target_view,
                 bloom,
                 vignette,
-            );
+            )?;
         }
 
         let clock = self.clock;

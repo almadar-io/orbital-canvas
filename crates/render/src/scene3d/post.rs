@@ -18,6 +18,7 @@
 //!
 //! WebGL2 renders into `HDR_FORMAT` only with `EXT_color_buffer_float` (three's half-float composer needs the same).
 
+use super::render::Render3DError;
 use std::sync::Arc;
 
 pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -255,13 +256,14 @@ impl PostStack {
     /// The half-float view the lit pass resolves into for a `width` x `height` frame (kept until the size changes).
     pub fn scene_target(&mut self, width: u32, height: u32) -> wgpu::TextureView {
         let size = (width, height);
-        if self.scene.as_ref().map(|(s, _)| *s) != Some(size) {
-            self.scene = Some((size, hdr_texture(&self.device, size, "scene3d post scene")));
+        if let Some((kept, view)) = &self.scene {
+            if *kept == size {
+                return view.clone();
+            }
         }
-        self.scene
-            .as_ref()
-            .map(|(_, view)| view.clone())
-            .expect("just set")
+        let view = hdr_texture(&self.device, size, "scene3d post scene");
+        self.scene = Some((size, view.clone()));
+        view
     }
 
     fn group(&self, a: &wgpu::TextureView, b: &wgpu::TextureView, slot: usize) -> wgpu::BindGroup {
@@ -357,12 +359,14 @@ impl PostStack {
         target: &wgpu::TextureView,
         bloom: Option<Bloom>,
         vignette: Option<Vignette>,
-    ) {
+    ) -> Result<(), Render3DError> {
         let texel = |(w, h): (u32, u32)| [1.0 / w as f32, 1.0 / h as f32];
         let mut bloom_view = None;
         if let Some(b) = bloom {
             self.ensure_chain(size);
-            let chain = self.chain.as_ref().expect("just ensured");
+            let chain = self.chain.as_ref().ok_or_else(|| {
+                Render3DError::Invalid("the bloom chain was not made for this frame".into())
+            })?;
             self.write(
                 SLOT_LUMINANCE,
                 [b.threshold, b.smoothing, 0.0, 0.0],
@@ -408,6 +412,7 @@ impl PostStack {
         );
         let group = self.group(scene, bloom_view.as_ref().unwrap_or(scene), SLOT_COMPOSITE);
         run(encoder, target, &self.composite, &group);
+        Ok(())
     }
 }
 
@@ -552,7 +557,8 @@ mod tests {
             &target.create_view(&Default::default()),
             bloom,
             vignette,
-        );
+        )
+        .expect("post apply");
         crate::texture::copy_texture_to_rgba(device, queue, encoder, &target, SIZE, SIZE).ok()
     }
 

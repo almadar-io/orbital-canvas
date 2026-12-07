@@ -323,7 +323,8 @@ fn map_drawables<D: SharedDrawable>(
         font_generation: generations.1,
     });
     let origins = origin::resolve_origins(props)?;
-    for (index, node) in drawables.iter().enumerate() {
+    for index in z_order(drawables.iter().map(|d| d.value())) {
+        let node = &drawables[index];
         let offset = origin::offset_of(node.value(), &origins)?;
         if cache.replay(node, index, offset, &mut gathered, &mut draw_commands) {
             continue;
@@ -911,7 +912,7 @@ fn walk_paint(
             }
         }
         Some("draw-sprite-layer") => {
-            for item in items(node) {
+            for item in items_by_z(node) {
                 paint_sprite_gathering(
                     item,
                     projector,
@@ -924,7 +925,7 @@ fn walk_paint(
             }
         }
         Some("draw-shape-layer") => {
-            for item in items(node) {
+            for item in items_by_z(node) {
                 paint_shape(
                     item,
                     projector,
@@ -937,7 +938,7 @@ fn walk_paint(
             }
         }
         Some("draw-text-layer") => {
-            for item in items(node) {
+            for item in items_by_z(node) {
                 paint_text(
                     item,
                     projector,
@@ -1058,6 +1059,28 @@ pub fn resolve_drawable_colors(node: &Value, resolve: &dyn Fn(&str) -> String) -
         _ => {}
     }
     node
+}
+
+/// A node's draw depth: `position.z`, 0 when it names none.
+fn node_z(node: &Value) -> f64 {
+    node.get("position")
+        .and_then(|p| p.get("z"))
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0)
+}
+
+/// The indexes of a draw list in paint order: ascending `position.z`, list order among equal depths.
+fn z_order<'a>(nodes: impl Iterator<Item = &'a Value>) -> Vec<usize> {
+    let depths: Vec<f64> = nodes.map(node_z).collect();
+    let mut order: Vec<usize> = (0..depths.len()).collect();
+    order.sort_by(|a, b| depths[*a].total_cmp(&depths[*b]));
+    order
+}
+
+/// A node's `items` in paint order.
+fn items_by_z(node: &Value) -> Vec<&Value> {
+    let list = items(node);
+    z_order(list.iter()).into_iter().map(|i| &list[i]).collect()
 }
 
 fn items(node: &Value) -> &[Value] {

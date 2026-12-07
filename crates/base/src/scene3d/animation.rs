@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 pub const TRANSFORM_TRACKS: [&str; 7] = [
     "offsetX", "offsetY", "offsetZ", "rotateX", "rotateY", "rotateZ", "scale",
 ];
-pub const MATERIAL_TRACKS: [&str; 4] = ["opacity", "emissiveIntensity", "color", "emissive"];
+pub const MATERIAL_TRACKS: [&str; 5] = ["opacity", "emissiveIntensity", "color", "emissive", "uniforms"];
 const COLOR_TRACKS: [&str; 2] = ["color", "emissive"];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -50,6 +50,9 @@ pub struct AnimatedState {
     pub emissive_intensity: Option<f64>,
     pub color: Option<String>,
     pub emissive: Option<String>,
+    /// A shader material's `uniforms.a` and `uniforms.b`, each component eased between the keyframes that define it.
+    pub uniform_a: Option<[f64; 4]>,
+    pub uniform_b: Option<[f64; 4]>,
 }
 
 impl Animation {
@@ -128,6 +131,10 @@ fn keyframe(frame: &Value, path: &str) -> Result<(), AnimationError> {
     }
     for (key, value) in fields {
         let field = format!("{path}.{key}");
+        if key == "uniforms" {
+            uniforms(value, &field)?;
+            continue;
+        }
         let is_number = key == "at"
             || TRANSFORM_TRACKS.contains(&key.as_str())
             || matches!(key.as_str(), "opacity" | "emissiveIntensity");
@@ -139,6 +146,26 @@ fn keyframe(frame: &Value, path: &str) -> Result<(), AnimationError> {
             }
         } else {
             return Err(error(field, "not a declared keyframe prop"));
+        }
+    }
+    Ok(())
+}
+
+fn uniforms(value: &Value, field: &str) -> Result<(), AnimationError> {
+    let fields = value
+        .as_object()
+        .ok_or_else(|| error(field.to_owned(), "must be an object of uniforms a and b"))?;
+    for (key, vector) in fields {
+        let at = format!("{field}.{key}");
+        if !matches!(key.as_str(), "a" | "b") {
+            return Err(error(at, "not a declared uniform (a or b)"));
+        }
+        let numbers = vector
+            .as_array()
+            .filter(|list| list.len() == 4)
+            .ok_or_else(|| error(at.clone(), "must be four numbers"))?;
+        for (i, number) in numbers.iter().enumerate() {
+            finite(number, format!("{at}[{i}]"))?;
         }
     }
     Ok(())
@@ -156,6 +183,10 @@ pub fn sample(track: &Animation, elapsed_ms: f64) -> AnimatedState {
     let value = |key: &str| drawable_track(&track.declared, elapsed_ms, key);
     let number = |key: &str| value(key).and_then(|v| v.as_f64());
     let text = |key: &str| value(key).and_then(|v| v.as_str().map(str::to_owned));
+    let vector = |name: &str| -> Option<[f64; 4]> {
+        let at = |i: usize| number(&format!("uniforms.{name}.{i}"));
+        Some([at(0)?, at(1)?, at(2)?, at(3)?])
+    };
     AnimatedState {
         offset: [
             number("offsetX").unwrap_or(0.0),
@@ -172,6 +203,8 @@ pub fn sample(track: &Animation, elapsed_ms: f64) -> AnimatedState {
         emissive_intensity: number("emissiveIntensity"),
         color: text("color"),
         emissive: text("emissive"),
+        uniform_a: vector("a"),
+        uniform_b: vector("b"),
     }
 }
 
@@ -210,6 +243,8 @@ mod tests {
             emissive_intensity: None,
             color: color.map(str::to_owned),
             emissive: None,
+            uniform_a: None,
+            uniform_b: None,
         }
     }
 
@@ -273,6 +308,8 @@ mod tests {
                 emissive_intensity: Some(intensity),
                 color: None,
                 emissive: Some(emissive.to_owned()),
+                uniform_a: None,
+                uniform_b: None,
             };
         let first = at([0.0, 1.0, -2.0], [0.4, -1.0, 2.0], 3.0, "#112233");
         assert_eq!(sample(&a, 0.0), first);
@@ -285,6 +322,42 @@ mod tests {
             at([0.0, 3.0, 2.0], [1.2, 1.0, 0.0], 1.0, "#445566")
         );
         assert_eq!(sample(&a, 500.0), first);
+    }
+
+    #[test]
+    fn a_uniforms_track_eases_each_component_between_its_keyframes() {
+        let a = parse(json!({
+            "durationMs": 1000,
+            "loop": false,
+            "keyframes": [
+                {"at": 0, "uniforms": {"a": [0, 1, 2, 3]}},
+                {"at": 1, "uniforms": {"a": [4, 1, 0, 3], "b": [1, 1, 1, 1]}}
+            ]
+        }));
+        let half = sample(&a, 500.0);
+        assert_eq!(half.uniform_a, Some([2.0, 1.0, 1.0, 3.0]));
+        assert_eq!(half.uniform_b, Some([1.0, 1.0, 1.0, 1.0]));
+        assert!(a.declares("uniforms"));
+    }
+
+    #[test]
+    fn control_a_keyframe_without_uniforms_leaves_them_untouched() {
+        let a = parse(json!({"durationMs": 500, "keyframes": [{"at": 0, "scale": 2}]}));
+        let state = sample(&a, 100.0);
+        assert_eq!((state.uniform_a, state.uniform_b), (None, None));
+    }
+
+    #[test]
+    fn a_malformed_uniforms_track_errors_by_field() {
+        let err = |value: Value| Animation::parse(&value, "a").unwrap_err().to_string();
+        assert_eq!(
+            err(json!({"durationMs": 10, "keyframes": [{"at": 0, "uniforms": {"c": [0, 0, 0, 0]}}]})),
+            "a.keyframes[0].uniforms.c: not a declared uniform (a or b)"
+        );
+        assert_eq!(
+            err(json!({"durationMs": 10, "keyframes": [{"at": 0, "uniforms": {"a": [0, 0]}}]})),
+            "a.keyframes[0].uniforms.a: must be four numbers"
+        );
     }
 
     #[test]

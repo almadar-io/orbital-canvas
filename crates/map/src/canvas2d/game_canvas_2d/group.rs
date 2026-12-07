@@ -49,7 +49,7 @@ pub(super) fn paint_group(
         gathered.text_hits.len(),
     );
     let semantic_start = gathered.semantic.len();
-    for child in items(node) {
+    for child in items_by_z(node) {
         walk(
             child,
             projector,

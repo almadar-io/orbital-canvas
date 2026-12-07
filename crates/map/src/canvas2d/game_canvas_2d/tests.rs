@@ -4864,3 +4864,50 @@ fn semantic_nodes_read_in_page_order_unless_an_order_overrides() {
         "right to left, a row reads from its right end"
     );
 }
+
+fn text_order(p: &GameRenderPacket) -> Vec<String> {
+    p.draw_commands
+        .iter()
+        .filter_map(|c| match c {
+            DrawCommand::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn nodes_are_painted_in_ascending_position_z_not_list_order() {
+    let p = packet_for(json!({
+        "projection": "free", "scale": 1.0,
+        "drawables": [
+            {"type": "draw-text", "text": "top", "position": {"x": 1, "y": 1, "z": 2}, "color": "#ffffff"},
+            {"type": "draw-text", "text": "low", "position": {"x": 1, "y": 1, "z": 1}, "color": "#ffffff"},
+            {"type": "draw-text", "text": "flat", "position": {"x": 1, "y": 1}, "color": "#ffffff"}
+        ]
+    }));
+    assert_eq!(text_order(&p), ["flat", "low", "top"]);
+}
+
+#[test]
+fn control_nodes_of_equal_z_keep_list_order() {
+    let p = packet_for(json!({
+        "projection": "free", "scale": 1.0,
+        "drawables": [
+            {"type": "draw-text", "text": "b", "position": {"x": 1, "y": 1, "z": 1}, "color": "#ffffff"},
+            {"type": "draw-text", "text": "a", "position": {"x": 1, "y": 1, "z": 1}, "color": "#ffffff"}
+        ]
+    }));
+    assert_eq!(text_order(&p), ["b", "a"]);
+}
+
+#[test]
+fn a_groups_items_are_painted_in_ascending_position_z() {
+    let p = packet_for(json!({
+        "projection": "free", "scale": 1.0,
+        "drawables": [{"type": "draw-group", "position": {"x": 0, "y": 0}, "items": [
+            {"type": "draw-text", "text": "top", "position": {"x": 1, "y": 1, "z": 2}, "color": "#ffffff"},
+            {"type": "draw-text", "text": "low", "position": {"x": 1, "y": 1, "z": 1}, "color": "#ffffff"}
+        ]}]
+    }));
+    assert_eq!(text_order(&p), ["low", "top"]);
+}
