@@ -432,7 +432,9 @@ impl Walk<'_> {
             if batches.last().is_none_or(|(m, _)| *m != material) {
                 batches.push((material, MeshData::default()));
             }
-            let (_, mesh) = batches.last_mut().expect("a batch was just pushed");
+            let Some((_, mesh)) = batches.last_mut() else {
+                return Err(bad(path, "the 2D rig has no batch to place a triangle in"));
+            };
             for (i, p) in points.iter().enumerate() {
                 let at = place.world([f64::from(p.x) / unit, f64::from(p.y) / unit, height]);
                 mesh.indices.push(mesh.positions.len() as u32);

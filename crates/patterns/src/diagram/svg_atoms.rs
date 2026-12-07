@@ -906,6 +906,7 @@ mod tests {
         map("svg-pulse", &props, None).unwrap()
     }
 
+    /// Each ring's drawn radius, in command order; a scaled layer (`Faded`) places its geometry outside it, so its scale applies here.
     fn ring_radii(cmds: &[DrawCommand]) -> Vec<f32> {
         cmds.iter()
             .filter_map(|c| match c {
@@ -913,6 +914,9 @@ mod tests {
                     orbital_canvas_base::packet::PathSegment::Arc { rx, .. } => Some(*rx),
                     _ => None,
                 }),
+                DrawCommand::Faded { scale, commands, .. } => {
+                    ring_radii(commands).first().map(|r| r * scale)
+                }
                 _ => None,
             })
             .collect()

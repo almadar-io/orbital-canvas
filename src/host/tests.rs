@@ -1,5 +1,8 @@
 use super::*;
 
+/// Tests that load an image (moving the asset generation) and tests that need `wants_frames()` false take turns.
+static ASSET_GENERATION_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn graph() -> serde_json::Value {
     serde_json::json!({
         "type": "graph-canvas",
@@ -366,7 +369,7 @@ fn a_press_on_a_world_scaled_canvas_hits_the_region_where_it_is_shown_and_report
     );
     assert_eq!(
         got[0].payload,
-        serde_json::json!({ "target": "far", "x": 1050.0, "y": 650.0 })
+        serde_json::json!({ "target": "far", "x": 1050.0, "y": 650.0, "pointerKind": "mouse" })
     );
 }
 
@@ -468,7 +471,7 @@ fn a_press_captures_the_region_and_its_up_arrives_from_outside() {
     assert_eq!(up[0].event, "UP_a");
     assert_eq!(
         up[0].payload,
-        serde_json::json!({ "target": "a", "x": 400.0, "y": 400.0 })
+        serde_json::json!({ "target": "a", "x": 400.0, "y": 400.0, "pointerKind": "mouse" })
     );
     r.input("touch-move", 500.0, 500.0, 0, None);
     assert!(events(&mut r).is_empty(), "released and outside: no move");
@@ -1141,6 +1144,9 @@ fn a_plain_tap_selects_and_a_read_only_plan_does_not_drag() {
 
 #[test]
 fn settling_assets_remaps_a_scene_whose_sprite_sheet_was_still_loading() {
+    let _assets = ASSET_GENERATION_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join("orbital-canvas-settle-test");
     std::fs::create_dir_all(&dir).expect("tempdir");
     image::RgbaImage::from_pixel(32, 32, image::Rgba([10, 200, 90, 255]))
@@ -1407,6 +1413,9 @@ fn shared_device_renderer_golden_packet_is_non_blank() {
 /// upload + draw through the textured pipeline onto the target.
 #[test]
 fn shared_device_renderer_draws_fetched_sprite() {
+    let _assets = ASSET_GENERATION_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
         backends: wgpu::Backends::all(),
         flags: wgpu::InstanceFlags::default(),
@@ -1567,6 +1576,9 @@ fn an_animated_scene_asks_for_frames_and_reduced_motion_stops_them() {
 
 #[test]
 fn a_static_scene_runs_no_frame_loop() {
+    let _assets = ASSET_GENERATION_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut r = Canvas::new_headless().unwrap();
     r.set_scene(serde_json::json!({"type": "svg-ring", "r": 30}))
         .unwrap();
@@ -1651,6 +1663,9 @@ fn wants_frames_while_particles_live_and_not_after() {
 
 #[test]
 fn a_text_reveal_wants_frames_while_it_runs_and_not_after() {
+    let _assets = ASSET_GENERATION_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     assert!(painted_glyphs(&reveal_host(500.0, true)).is_empty());
     assert!(
         reveal_host(500.0, true).wants_frames(),
@@ -2446,6 +2461,9 @@ fn the_semantic_tree_follows_the_scroll_except_fixed_nodes() {
 
 #[test]
 fn the_offset_reaches_the_program_at_most_once_per_report_interval_and_trails_the_last_move() {
+    let _assets = ASSET_GENERATION_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut r = SceneHost::new();
     r.set_scene(scroll_scene(true)).unwrap();
     r.set_clock(1000.0);
@@ -2649,6 +2667,19 @@ fn pairs(touches: &[(i64, f32, f32)]) -> serde_json::Value {
             .map(|(id, x, y)| serde_json::json!({"pointerId": id, "x": x, "y": y}))
             .collect(),
     )
+}
+
+#[test]
+fn a_touch_reports_pointer_kind_touch_and_a_mouse_reports_mouse() {
+    let mut r = pointer_host(vec![region("a", 0.0, 0.0, 100.0, 100.0, 0.0)]);
+    r.input_pointer_of("touch-down", 10.0, 10.0, 0, None, 1, PointerKind::Touch);
+    let finger = r.take_scene_events();
+    assert!(!finger.is_empty());
+    assert!(finger.iter().all(|e| e.payload["pointerKind"] == "touch"));
+    r.input_pointer_of("touch-up", 10.0, 10.0, 0, None, 1, PointerKind::Touch);
+    r.take_scene_events();
+    let mouse = touch(&mut r, "touch-down", 20.0, 20.0, 1);
+    assert!(mouse.iter().all(|e| e.payload["pointerKind"] == "mouse"));
 }
 
 #[test]
@@ -2922,6 +2953,35 @@ mod contrast_audit {
             found[0].ratio.unwrap() < 4.5,
             "control: a faint text is measured and fails"
         );
+    }
+
+    #[test]
+    fn contrast_audit_skips_text_covered_by_an_opaque_fixed_paint() {
+        let strip = DrawCommand::Quad {
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 240.0,
+                h: 100.0,
+            },
+            color: WHITE,
+        };
+        let Some(covered) = all(vec![ground(WHITE), text(GREY_999, 16.0, 400, None), strip.clone()])
+        else {
+            return;
+        };
+        assert_eq!(covered.len(), 1);
+        assert_eq!(covered[0].ratio, None, "{covered:?}");
+        let uncovered = all(vec![ground(WHITE), strip, text(GREY_999, 16.0, 400, None)]).unwrap();
+        assert!(uncovered[0].ratio.unwrap() < 4.5, "control: a text above the paint is measured");
+        let failing = host(vec![
+            ground(WHITE),
+            text(GREY_999, 16.0, 400, None),
+            ground(WHITE),
+        ])
+        .contrast_audit()
+        .unwrap();
+        assert!(failing.is_empty(), "{failing:?}");
     }
 
     #[test]

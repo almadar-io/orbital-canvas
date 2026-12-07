@@ -498,6 +498,14 @@ impl Walk<'_> {
             let anim_path = join(path, "animation");
             animated_colors(declared, &anim_path)?;
             let base_emissive = material_fields.is_some_and(|m| present(m, "emissive").is_some());
+            if let Some((i, _)) = declared.values("uniforms").first().copied() {
+                if material.shader.is_none() {
+                    return Err(bad(
+                        &format!("{anim_path}.keyframes[{i}].uniforms"),
+                        "has no effect without a shader material (the uniforms are a shader's)",
+                    ));
+                }
+            }
             for track in ["emissive", "emissiveIntensity"] {
                 let Some((i, _)) = declared.values(track).first().copied() else {
                     continue;
@@ -533,6 +541,14 @@ impl Walk<'_> {
             }
             if let Some(intensity) = s.emissive_intensity {
                 material.emissive_intensity = intensity as f32;
+            }
+            if let Some(shader) = material.shader.as_mut() {
+                if let Some(a) = s.uniform_a {
+                    shader.a = a.map(|v| v as f32);
+                }
+                if let Some(b) = s.uniform_b {
+                    shader.b = b.map(|v| v as f32);
+                }
             }
         }
         // `Mesh3D`'s hull is a sibling of the mesh in the animated group: it keeps the authored rotation and opacity

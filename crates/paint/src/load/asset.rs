@@ -60,8 +60,8 @@ impl AssetKind {
 enum State {
     InFlight,
     Ready(Arc<[u8]>, AssetKind),
-    /// Fetch failed — the error is logged at fetch time (see `ensure_asset`).
-    Failed,
+    /// Fetch failed — the reason is logged at fetch time (see `ensure_asset`) and kept for [`failed_assets`].
+    Failed(String),
 }
 
 static CACHE: OnceLock<RwLock<HashMap<String, State>>> = OnceLock::new();
@@ -111,7 +111,7 @@ pub fn ensure_asset(url: &str) {
             }
             Err(e) => {
                 tracing::warn!(target: NS, error = %e, "data url rejected");
-                State::Failed
+                State::Failed(e)
             }
         };
         map.insert(url.to_string(), state);
@@ -156,7 +156,7 @@ fn complete_fetch(url: String, outcome: Result<Fetched, String>) {
         }
         Err(error) => {
             tracing::warn!(target: NS, url = %url, %error, "asset fetch failed");
-            State::Failed
+            State::Failed(error)
         }
     };
     cache()
@@ -235,12 +235,28 @@ pub fn image_failed(url: &str) -> bool {
         .is_some_and(Option::is_none)
 }
 
+/// Every asset whose fetch completed in failure, as `(url, reason)` sorted by url: what a render probe reports as
+/// an image that could not paint.
+pub fn failed_assets() -> Vec<(String, String)> {
+    let mut failed: Vec<(String, String)> = cache()
+        .read()
+        .expect("asset cache poisoned")
+        .iter()
+        .filter_map(|(url, state)| match state {
+            State::Failed(reason) => Some((url.clone(), reason.clone())),
+            _ => None,
+        })
+        .collect();
+    failed.sort();
+    failed
+}
+
 /// A completed transport failure, independent of what kind of asset was requested.
 pub fn fetch_failed(url: &str) -> bool {
     ensure_asset(url);
     matches!(
         cache().read().expect("asset cache poisoned").get(url),
-        Some(State::Failed)
+        Some(State::Failed(_))
     )
 }
 
@@ -533,7 +549,7 @@ mod tests {
         ensure_asset(url);
         for _ in 0..200 {
             let map = cache().read().expect("poisoned");
-            if matches!(map.get(url), Some(State::Failed)) {
+            if matches!(map.get(url), Some(State::Failed(_))) {
                 return;
             }
             drop(map);
@@ -559,5 +575,7 @@ mod tests {
         complete_fetch(failed_url.into(), Err("HTTP 404".into()));
         assert!(generation() > after_ready);
         assert!(fetch_failed(failed_url));
+        assert!(failed_assets().contains(&(failed_url.to_string(), "HTTP 404".to_string())));
+        assert!(failed_assets().iter().all(|(url, _)| url != svg_url));
     }
 }

@@ -1314,3 +1314,40 @@ fn a_skinned_polyhedron_outline_follows_the_posed_surface() {
         );
     }
 }
+
+fn animated_shader_mesh(material: Value) -> Value {
+    json!({"drawables": [{"type": "draw-mesh", "shape": "plane", "position": {"x": 0, "y": 0},
+        "material": material,
+        "animation": {"durationMs": 1000, "loop": false, "keyframes": [
+            {"at": 0, "uniforms": {"a": [0, 0, 0, 0]}},
+            {"at": 1, "uniforms": {"a": [2, 4, 6, 8]}}
+        ]}}]})
+}
+
+#[test]
+fn a_uniforms_track_eases_a_shader_materials_vector_on_the_canvas_clock() {
+    let mapped = scene_at(
+        animated_shader_mesh(json!({"kind": "shader", "wgsl": SHADE, "uniforms": {"a": [9, 9, 9, 9]}})),
+        500.0,
+    )
+    .expect("a scene");
+    let shader = mapped.meshes[0].material.shader.as_ref().expect("a shader");
+    assert_eq!(shader.a, [1.0, 2.0, 3.0, 4.0]);
+}
+
+#[test]
+fn control_without_a_uniforms_track_the_authored_vector_stays() {
+    let mapped = scene_at(
+        shader_mesh(json!({"kind": "shader", "wgsl": SHADE, "uniforms": {"a": [9, 9, 9, 9]}})),
+        500.0,
+    )
+    .expect("a scene");
+    let shader = mapped.meshes[0].material.shader.as_ref().expect("a shader");
+    assert_eq!(shader.a, [9.0, 9.0, 9.0, 9.0]);
+}
+
+#[test]
+fn a_uniforms_track_on_a_material_that_is_no_shader_is_refused() {
+    let refused = message(scene_at(animated_shader_mesh(json!({"kind": "standard"})), 500.0));
+    assert!(refused.starts_with("drawables[0].animation.keyframes[0].uniforms: "), "{refused}");
+}

@@ -69,6 +69,11 @@ impl SharedDeviceRenderer {
             }
         };
         let (width, height) = tex;
+        let mip_levels = if key.raster.is_none() && target_scale < 1.0 {
+            crate::texture::full_mip_levels(width, height)
+        } else {
+            1
+        };
         let texture = crate::texture::upload_rgba(
             &self.device,
             &self.queue,
@@ -77,7 +82,7 @@ impl SharedDeviceRenderer {
             width,
             height,
             wgpu::TextureFormat::Rgba8Unorm,
-            1,
+            mip_levels,
             wgpu::TextureUsages::TEXTURE_BINDING,
         );
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());

@@ -24,6 +24,7 @@ impl ContrastFinding {
 }
 
 struct TextProbe {
+    seq: usize,
     index: usize,
     text: String,
     size: f32,
@@ -31,6 +32,50 @@ struct TextProbe {
     colors: Vec<[f32; 4]>,
     halo: Option<[f32; 4]>,
     rect: packet::Rect,
+    covered: bool,
+}
+
+/// The opaque rectangles painted at the top level of the frame, each with its place in draw order.
+#[derive(Default)]
+struct Covers {
+    seq: usize,
+    scissored: bool,
+    rects: Vec<(usize, packet::Rect)>,
+}
+
+impl Covers {
+    fn opaque_rect(command: &DrawCommand) -> Option<packet::Rect> {
+        match command {
+            DrawCommand::Quad { rect, color } if color[3] >= 1.0 => Some(*rect),
+            DrawCommand::Sdf {
+                kind: packet::SdfKind::Rect,
+                rect,
+                corners,
+                rotation,
+                fill,
+                opacity,
+                material: None,
+                ..
+            } if fill[3] >= 1.0
+                && *opacity >= 1.0
+                && *rotation == 0.0
+                && corners.iter().all(|c| *c == 0.0) =>
+            {
+                Some(*rect)
+            }
+            _ => None,
+        }
+    }
+
+    fn covers(&self, after: usize, text: &packet::Rect) -> bool {
+        self.rects.iter().any(|(seq, r)| {
+            *seq > after
+                && r.x <= text.x
+                && r.y <= text.y
+                && r.x + r.w >= text.x + text.w
+                && r.y + r.h >= text.y + text.h
+        })
+    }
 }
 
 /// A packet's texts and the same packet drawn without any of them.
@@ -47,28 +92,47 @@ fn required_ratio(size: f32, weight: u16) -> f32 {
     }
 }
 
-fn bare(commands: &[DrawCommand], texts: &mut Vec<TextProbe>, audited: bool) -> Vec<DrawCommand> {
+fn bare(
+    commands: &[DrawCommand],
+    texts: &mut Vec<TextProbe>,
+    audited: bool,
+    covers: &mut Covers,
+    top: bool,
+) -> Vec<DrawCommand> {
     let mut kept = Vec::with_capacity(commands.len());
     for command in commands {
+        covers.seq += 1;
+        if top {
+            match command {
+                DrawCommand::Scissor { .. } => covers.scissored = true,
+                DrawCommand::ResetScissor => covers.scissored = false,
+                other if !covers.scissored => {
+                    if let Some(rect) = Covers::opaque_rect(other) {
+                        covers.rects.push((covers.seq, rect));
+                    }
+                }
+                _ => {}
+            }
+        }
         match command {
             DrawCommand::Text { .. } => {
                 if audited {
-                    probe_text(command, texts);
+                    probe_text(command, texts, covers.seq);
                 }
             }
             DrawCommand::Blurred { command, .. }
                 if matches!(**command, DrawCommand::Text { .. }) =>
             {
                 if audited {
-                    probe_text(command, texts);
+                    probe_text(command, texts, covers.seq);
                 }
             }
             DrawCommand::ClipGroup { clip, commands } => kept.push(DrawCommand::ClipGroup {
                 clip: clip.clone(),
-                commands: bare(commands, texts, audited),
+                commands: bare(commands, texts, audited, covers, false),
             }),
             DrawCommand::AdditiveGroup { commands } => kept.push(DrawCommand::AdditiveGroup {
-                commands: bare(commands, texts, audited),
+                commands: bare(commands, texts, audited, covers, false),
             }),
             DrawCommand::Faded {
                 opacity,
@@ -81,14 +145,14 @@ fn bare(commands: &[DrawCommand], texts: &mut Vec<TextProbe>, audited: bool) -> 
                 scale: *scale,
                 origin: *origin,
                 offset: *offset,
-                commands: bare(commands, texts, audited),
+                commands: bare(commands, texts, audited, covers, false),
             }),
             DrawCommand::Shadow {
                 commands,
                 color,
                 sigma,
             } => kept.push(DrawCommand::Shadow {
-                commands: bare(commands, texts, audited),
+                commands: bare(commands, texts, audited, covers, false),
                 color: *color,
                 sigma: *sigma,
             }),
@@ -103,7 +167,7 @@ fn bare(commands: &[DrawCommand], texts: &mut Vec<TextProbe>, audited: bool) -> 
                 width: *width,
                 height: *height,
                 live: *live,
-                commands: bare(commands, texts, false),
+                commands: bare(commands, texts, false, covers, false),
             }),
             other => kept.push(other.clone()),
         }
@@ -111,7 +175,7 @@ fn bare(commands: &[DrawCommand], texts: &mut Vec<TextProbe>, audited: bool) -> 
     kept
 }
 
-fn probe_text(command: &DrawCommand, texts: &mut Vec<TextProbe>) {
+fn probe_text(command: &DrawCommand, texts: &mut Vec<TextProbe>, seq: usize) {
     let DrawCommand::Text {
         text,
         size,
@@ -149,6 +213,8 @@ fn probe_text(command: &DrawCommand, texts: &mut Vec<TextProbe>) {
         }
     }
     texts.push(TextProbe {
+        seq,
+        covered: false,
         index: texts.len(),
         text: text.clone(),
         size: *size,
@@ -180,7 +246,11 @@ impl ContrastProbe {
                 text: t.text.clone(),
                 size: t.size,
                 weight: t.weight,
-                ratio: worst_ratio(t, rgba, width, height, scale),
+                ratio: if t.covered {
+                    None
+                } else {
+                    worst_ratio(t, rgba, width, height, scale)
+                },
                 required: required_ratio(t.size, t.weight),
                 rect: t.rect,
             })
@@ -229,7 +299,11 @@ impl SceneHost {
     pub fn contrast_probe(&self) -> Option<ContrastProbe> {
         let mut packet = self.whole_frame_packet()?;
         let mut texts = Vec::new();
-        packet.draw_commands = bare(&packet.draw_commands, &mut texts, true);
+        let mut covers = Covers::default();
+        packet.draw_commands = bare(&packet.draw_commands, &mut texts, true, &mut covers, true);
+        for text in &mut texts {
+            text.covered = covers.covers(text.seq, &text.rect);
+        }
         Some(ContrastProbe { packet, texts })
     }
 

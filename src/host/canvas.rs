@@ -124,8 +124,7 @@ impl Canvas {
             // Use the surface's preferred format when on-screen, fall back to Rgba8Unorm headless.
             let surface_format = match (self.surface.as_ref(), shared.adapter.as_ref()) {
                 (Some(s), Some(adapter)) => {
-                    // Packet colors are already sRGB-encoded (CSS values): an sRGB target would
-                    // encode them a second time and wash every color out.
+                    // A non-sRGB format takes the frame as painted; an sRGB one costs the renderer's present pass.
                     let formats = s.get_capabilities(adapter).formats;
                     formats
                         .iter()

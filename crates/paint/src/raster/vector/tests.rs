@@ -941,6 +941,22 @@ fn rtl_run_is_reversed_and_an_ltr_run_is_not() {
 }
 
 #[test]
+fn a_neutral_char_the_arabic_face_lacks_falls_back_to_a_face_that_carries_it() {
+    let dot = '\u{B7}';
+    let arabic_has = font_for(FontId::ArabicRegular).is_some_and(|f| f.glyph_index(dot).is_some());
+    let latin_has = font_for(FontId::Latin).is_some_and(|f| f.glyph_index(dot).is_some());
+    let font = char_font(dot, Script::Arabic, false, Family::Sans);
+    if arabic_has {
+        assert_eq!(font, FontId::ArabicRegular);
+    } else {
+        assert!(latin_has, "the bundled Latin face carries the middle dot");
+        assert_eq!(font, FontId::Latin);
+    }
+    let fonts = char_fonts(&format!("{MARHABA} \u{B7} {KITAB}"), false, Family::Sans);
+    assert_eq!(fonts[0], FontId::ArabicRegular, "control: Arabic letters keep the Arabic face");
+}
+
+#[test]
 fn mixed_latin_and_arabic_pick_their_own_fonts_in_bidi_order() {
     let ltr_base = format!("abc {MARHABA} def");
     let s = shape(&ltr_base, 14.0, false, Family::Sans);

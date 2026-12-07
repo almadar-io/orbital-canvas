@@ -23,8 +23,13 @@
 //!
 //! WebGL2 renders into [`FORMAT`] only with `EXT_color_buffer_float`; three falls back to 8-bit without it.
 
-use super::mipmap::{mip_level_count, MipmapError, MipmapGenerator};
+use super::mipmap::{mip_level_count, MipmapGenerator};
+use super::render::Render3DError;
 use std::sync::Arc;
+
+fn targets_missing() -> Render3DError {
+    Render3DError::Invalid("the transmission targets are read before begin_opaque made them".into())
+}
 
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub const SAMPLES: u32 = 4;
@@ -162,12 +167,12 @@ impl Transmission {
         width: u32,
         height: u32,
         background: [f32; 4],
-    ) -> wgpu::RenderPass<'e> {
+    ) -> Result<wgpu::RenderPass<'e>, Render3DError> {
         self.ensure(width, height);
         self.with_back_faces = false;
-        let targets = self.targets.as_ref().expect("just ensured");
+        let targets = self.targets.as_ref().ok_or_else(targets_missing)?;
         let resolve = level0(&targets.opaque);
-        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        Ok(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("scene3d transmission opaque"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &targets.msaa,
@@ -188,13 +193,13 @@ impl Transmission {
             }),
             timestamp_writes: None,
             occlusion_query_set: None,
-        })
+        }))
     }
 
     /// After the opaque pass has ended: the resolve's mip chain.
-    pub fn end_opaque(&mut self, encoder: &mut wgpu::CommandEncoder) -> Result<(), MipmapError> {
-        let targets = self.targets.as_ref().expect("begin_opaque first");
-        self.mips.generate(encoder, &targets.opaque)
+    pub fn end_opaque(&mut self, encoder: &mut wgpu::CommandEncoder) -> Result<(), Render3DError> {
+        let targets = self.targets.as_ref().ok_or_else(targets_missing)?;
+        Ok(self.mips.generate(encoder, &targets.opaque)?)
     }
 
     /// Reopens the multisampled target (color and depth kept) for double-sided transmissive meshes' back faces, which
@@ -202,11 +207,11 @@ impl Transmission {
     pub fn begin_back_faces<'e>(
         &mut self,
         encoder: &'e mut wgpu::CommandEncoder,
-    ) -> wgpu::RenderPass<'e> {
+    ) -> Result<wgpu::RenderPass<'e>, Render3DError> {
         self.with_back_faces = true;
-        let targets = self.targets.as_ref().expect("begin_opaque first");
+        let targets = self.targets.as_ref().ok_or_else(targets_missing)?;
         let resolve = level0(&targets.back);
-        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        Ok(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("scene3d transmission back faces"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &targets.msaa,
@@ -227,33 +232,33 @@ impl Transmission {
             }),
             timestamp_writes: None,
             occlusion_query_set: None,
-        })
+        }))
     }
 
     pub fn end_back_faces(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
-    ) -> Result<(), MipmapError> {
-        let targets = self.targets.as_ref().expect("begin_opaque first");
-        self.mips.generate(encoder, &targets.back)
+    ) -> Result<(), Render3DError> {
+        let targets = self.targets.as_ref().ok_or_else(targets_missing)?;
+        Ok(self.mips.generate(encoder, &targets.back)?)
     }
 
     /// The opaque-only resolve, all mips.
-    pub fn opaque_view(&self) -> wgpu::TextureView {
-        let targets = self.targets.as_ref().expect("begin_opaque first");
-        targets.opaque.create_view(&Default::default())
+    pub fn opaque_view(&self) -> Result<wgpu::TextureView, Render3DError> {
+        let targets = self.targets.as_ref().ok_or_else(targets_missing)?;
+        Ok(targets.opaque.create_view(&Default::default()))
     }
 
     /// What this frame's transmissive meshes sample: the back-face resolve when back faces were drawn, else the
     /// opaque one.
-    pub fn view(&self) -> wgpu::TextureView {
-        let targets = self.targets.as_ref().expect("begin_opaque first");
+    pub fn view(&self) -> Result<wgpu::TextureView, Render3DError> {
+        let targets = self.targets.as_ref().ok_or_else(targets_missing)?;
         let texture = if self.with_back_faces {
             &targets.back
         } else {
             &targets.opaque
         };
-        texture.create_view(&Default::default())
+        Ok(texture.create_view(&Default::default()))
     }
 
     /// Bound in place of the target while drawing into it, and when no mesh transmits.

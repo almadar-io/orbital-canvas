@@ -506,12 +506,9 @@ pub(super) fn paint_sdf_shape(
         let x = px + get_f32(node, "offsetX", 0.0) * tw;
         let y = py + get_f32(node, "offsetY", 0.0) * tw;
         let (sx, sy) = to_screen(x, y);
-        Rect {
-            x: sx,
-            y: sy,
-            w: get_f32(node, "width", 0.0) * tw * zoom,
-            h: get_f32(node, "height", 0.0) * tw * zoom,
-        }
+        let (w, h) = (get_f32(node, "width", 0.0) * tw * zoom, get_f32(node, "height", 0.0) * tw * zoom);
+        let (sx, sy) = if kind == SdfKind::Arc && anchor != Anchor::TopLeft { (sx - w / 2.0, sy - h / 2.0) } else { (sx, sy) };
+        Rect { x: sx, y: sy, w, h }
     };
 
     let (corners, corner_kind) = match node.get("corners").filter(|c| !c.is_null()) {

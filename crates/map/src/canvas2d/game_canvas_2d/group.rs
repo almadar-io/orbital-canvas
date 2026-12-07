@@ -49,7 +49,7 @@ pub(super) fn paint_group(
         gathered.text_hits.len(),
     );
     let semantic_start = gathered.semantic.len();
-    for child in items(node) {
+    for child in items_by_z(node) {
         walk(
             child,
             projector,
@@ -280,6 +280,33 @@ pub(super) fn transform_walked(
     for entry in &mut gathered.measured[measured_start..] {
         entry.width *= scale.abs();
         entry.height *= scale.abs();
+    }
+    // a packet animation over what this group moved runs in the group's local units: its offsets scale and turn
+    // with the group, and its origin rides the group's transform
+    let (sin, cos) = radians.sin_cos();
+    for animation in &mut gathered.animations {
+        if *animation.path.first().unwrap_or(&animation.first) < start {
+            continue;
+        }
+        let (dx, dy) = (
+            (animation.origin.x - origin.x) * scale,
+            (animation.origin.y - origin.y) * scale,
+        );
+        animation.origin = Vec2 {
+            x: origin.x + dx * cos - dy * sin + translation.x,
+            y: origin.y + dx * sin + dy * cos + translation.y,
+        };
+        for frame in &mut animation.keyframes {
+            if frame.offset_x.is_none() && frame.offset_y.is_none() {
+                continue;
+            }
+            let (x, y) = (
+                frame.offset_x.unwrap_or(0.0) * scale,
+                frame.offset_y.unwrap_or(0.0) * scale,
+            );
+            frame.offset_x = Some(x * cos - y * sin);
+            frame.offset_y = Some(x * sin + y * cos);
+        }
     }
 }
 

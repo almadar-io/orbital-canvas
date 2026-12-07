@@ -118,9 +118,10 @@ pub fn drawable_track(animation: &Value, time_ms: f64, key: &str) -> Option<Valu
     let mut defined: Vec<_> = frames
         .iter()
         .filter_map(|frame| {
-            let value = key
-                .split('.')
-                .try_fold(frame, |value, part| value.get(part))?;
+            let value = key.split('.').try_fold(frame, |value, part| match part.parse::<usize>() {
+                Ok(index) if value.is_array() => value.get(index),
+                _ => value.get(part),
+            })?;
             Some((frame.get("at")?.as_f64()?, value))
         })
         .collect();

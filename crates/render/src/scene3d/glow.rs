@@ -239,7 +239,7 @@ impl GlowPass {
         size: [u32; 2],
         tiles: &[Tile],
         meshes: &[(&wgpu::Buffer, &wgpu::Buffer, u32)],
-    ) -> &wgpu::Texture {
+    ) -> Result<&wgpu::Texture, super::render::Render3DError> {
         let fits = self
             .atlas
             .as_ref()
@@ -309,7 +309,9 @@ impl GlowPass {
                 }),
             }],
         });
-        let atlas = self.atlas.as_ref().expect("just ensured");
+        let atlas = self.atlas.as_ref().ok_or_else(|| {
+            super::render::Render3DError::Invalid("the glow atlas was not made for this frame".into())
+        })?;
         let result_view = atlas.result.create_view(&Default::default());
         let across_view = atlas.across.create_view(&Default::default());
         let source = |view: &wgpu::TextureView| {
@@ -353,7 +355,7 @@ impl GlowPass {
                 pass.draw(0..3, 0..1);
             }
         }
-        &atlas.result
+        Ok(&atlas.result)
     }
 
     /// The atlas size this frame's glows were drawn at.
