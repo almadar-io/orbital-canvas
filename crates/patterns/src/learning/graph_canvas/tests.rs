@@ -555,3 +555,29 @@ fn scene_width_defaults_to_800_without_a_viewport_and_height_is_the_prop() {
     let s = map(&path_props(), None).unwrap();
     assert_eq!((s.packet.width, s.packet.height), (800.0, 420.0));
 }
+
+#[test]
+fn a_tap_on_empty_space_emits_the_background_click_event_and_a_node_tap_still_wins() {
+    let mut props = path_props();
+    props["backgroundClickEvent"] = json!("MAP_BACKGROUND");
+    let scene = map(&props, Some((390.0, 300.0))).unwrap();
+    let e = scene.emits_at(0.5, 0.5);
+    assert_eq!(e.len(), 1);
+    assert_eq!(e[0].event, "MAP_BACKGROUND");
+    let g = build(&props, Some((390.0, 300.0)));
+    let (vf, ..) = fit(g.width as f32, g.height as f32, Some((390.0, 300.0)));
+    let xf = composed(vf, g.view);
+    let (px, py) = xf.p(g.nodes[1].x as f32, g.nodes[1].y as f32);
+    assert_eq!(
+        scene.emits_at(px, py)[0].event,
+        "GRAPH_NODE_CLICK",
+        "control: a node tap is not a background tap"
+    );
+    assert!(
+        map(&path_props(), Some((390.0, 300.0)))
+            .unwrap()
+            .emits_at(0.5, 0.5)
+            .is_empty(),
+        "control: no background event authored"
+    );
+}
