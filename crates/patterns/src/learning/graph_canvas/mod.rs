@@ -1428,11 +1428,29 @@ pub fn map_with(
     };
     let draggable = prop_bool(props, "draggable", true);
     let tappable = interactive || draggable;
-    let hit_list = if tappable {
+    let mut hit_list = if tappable {
         hits(&g, xf, &handlers)
     } else {
         Vec::new()
     };
+    if let (Some(ev), true) = (get_string(props, "backgroundClickEvent"), tappable) {
+        hit_list.insert(
+            0,
+            Hit {
+                rect: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: pw,
+                    h: ph,
+                },
+                emits: vec![Emit {
+                    event: ev,
+                    arg: String::new(),
+                    payload: json!({}),
+                }],
+            },
+        );
+    }
     let node_rect = |n: &Node| {
         let (x0, y0, x1, y1) = rect_around(xf, n.x, n.y, n.size + 4.0);
         Rect {
