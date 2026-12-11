@@ -3,6 +3,12 @@ use super::*;
 /// Tests that load an image (moving the asset generation) and tests that need `wants_frames()` false take turns.
 static ASSET_GENERATION_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+fn hold_assets() -> std::sync::MutexGuard<'static, ()> {
+    ASSET_GENERATION_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
 fn graph() -> serde_json::Value {
     serde_json::json!({
         "type": "graph-canvas",
@@ -824,6 +830,7 @@ fn shown_width(r: &SceneHost) -> f64 {
 
 #[test]
 fn a_spring_moves_to_the_new_width_and_settles() {
+    let _assets = hold_assets();
     let mut r = SceneHost::new();
     r.set_scene(sprung(100.0, 170.0)).unwrap();
     assert!(
@@ -905,6 +912,7 @@ fn a_colour_springs_through_rgba() {
 
 #[test]
 fn a_live_material_asks_for_frames_and_a_static_one_does_not() {
+    let _assets = hold_assets();
     let scene = |live: bool| {
         serde_json::json!({
             "type": "canvas", "mode": "2d", "projection": "free", "scale": 1.0,
@@ -1565,6 +1573,7 @@ fn ring_alpha(p: &GameRenderPacket) -> f32 {
 
 #[test]
 fn an_animated_scene_asks_for_frames_and_reduced_motion_stops_them() {
+    let _assets = hold_assets();
     let mut r = Canvas::new_headless().unwrap();
     r.set_scene(pulse_scene()).unwrap();
     assert!(r.is_animated() && r.wants_frames());
@@ -1636,6 +1645,7 @@ fn painted_glyphs(renderer: &Canvas) -> Vec<String> {
 
 #[test]
 fn wants_frames_while_particles_live_and_not_after() {
+    let _assets = hold_assets();
     let host = |node: serde_json::Value, at: f64| {
         let mut host = SceneHost::new();
         host.set_epoch_clock(at);
@@ -1681,6 +1691,7 @@ fn a_text_reveal_wants_frames_while_it_runs_and_not_after() {
 
 #[test]
 fn reduced_motion_draws_a_text_reveal_complete_and_asks_for_no_frames() {
+    let _assets = hold_assets();
     let off = reveal_host(1050.0, false);
     assert_eq!(painted_glyphs(&off), ["abcdef"]);
     assert!(!off.wants_frames());
@@ -1722,6 +1733,7 @@ fn text_alpha(renderer: &Canvas) -> f32 {
 
 #[test]
 fn a_start_ms_animation_wants_frames_until_it_ends_and_reduced_motion_shows_its_end() {
+    let _assets = hold_assets();
     assert!(
         started_host(4000.0, true, false).wants_frames(),
         "it has not started"
@@ -1745,6 +1757,7 @@ fn a_start_ms_animation_wants_frames_until_it_ends_and_reduced_motion_shows_its_
 
 #[test]
 fn a_scene_is_read_for_what_keeps_it_moving_once_when_set_not_at_every_frame() {
+    let _assets = hold_assets();
     let mut renderer = started_host(4000.0, true, false);
     let reads = renderer.liveness_reads();
     for (at, moving) in [
@@ -1776,6 +1789,7 @@ fn a_scene_is_read_for_what_keeps_it_moving_once_when_set_not_at_every_frame() {
 
 #[test]
 fn world_fx_remaps_at_the_epoch_clock_without_changing_kernel_ttl() {
+    let _assets = hold_assets();
     let mut renderer = Canvas::new_headless().unwrap();
     renderer
         .set_scene(serde_json::json!({
@@ -2051,6 +2065,7 @@ const SHADE: &str = "fn shade(px: Pixel) -> vec4<f32> { return px.color; }";
 
 #[test]
 fn a_live_material_scrolled_out_of_view_asks_for_no_frames_and_asks_again_in_view() {
+    let _assets = hold_assets();
     let live = serde_json::json!({"wgsl": SHADE, "live": true});
     let mut below = clocked_page(live.clone(), 300.0, serde_json::json!({}), true);
     assert!(!below.wants_frames(), "the art is below the 100-high view");
@@ -2072,6 +2087,7 @@ fn a_live_material_scrolled_out_of_view_asks_for_no_frames_and_asks_again_in_vie
 
 #[test]
 fn edge_a_live_material_touching_the_view_edge_by_any_amount_is_in_view() {
+    let _assets = hold_assets();
     let live = serde_json::json!({"wgsl": SHADE, "live": true});
     let mut host = clocked_page(live, 300.0, serde_json::json!({}), true);
     assert!(host.wheel(10.0, 50.0, 0.0, 201.0, false));
@@ -2088,6 +2104,7 @@ fn edge_a_live_material_touching_the_view_edge_by_any_amount_is_in_view() {
 
 #[test]
 fn an_anchored_material_out_of_view_asks_for_no_frames() {
+    let _assets = hold_assets();
     let anchored = serde_json::json!({"wgsl": SHADE, "live": false, "anchor": 1000.0});
     assert!(!clocked_page(anchored.clone(), 300.0, serde_json::json!({}), true).wants_frames());
     assert!(
@@ -2133,6 +2150,7 @@ fn an_anchored_material_reads_its_elapsed_time_at_every_frame() {
 
 #[test]
 fn a_fixed_live_material_keeps_its_frames_however_far_the_page_scrolls() {
+    let _assets = hold_assets();
     let live = serde_json::json!({"wgsl": SHADE, "live": true});
     let mut host = clocked_page(live, 20.0, serde_json::json!({"fixed": true}), true);
     assert!(host.wheel(10.0, 50.0, 0.0, 400.0, false));
@@ -2141,12 +2159,14 @@ fn a_fixed_live_material_keeps_its_frames_however_far_the_page_scrolls() {
 
 #[test]
 fn control_without_page_scroll_a_live_material_keeps_its_frames_wherever_it_is() {
+    let _assets = hold_assets();
     let live = serde_json::json!({"wgsl": SHADE, "live": true});
     assert!(clocked_page(live, 300.0, serde_json::json!({}), false).wants_frames());
 }
 
 #[test]
 fn control_a_live_material_the_host_cannot_place_keeps_its_frames() {
+    let _assets = hold_assets();
     let live = serde_json::json!({"wgsl": SHADE, "live": true});
     let frames = serde_json::json!([{"at": 0, "offsetY": -400}, {"at": 1, "offsetY": 0}]);
     assert!(
@@ -2491,6 +2511,7 @@ fn the_offset_reaches_the_program_at_most_once_per_report_interval_and_trails_th
 
 #[test]
 fn a_touch_that_travels_scrolls_the_page_glides_on_and_rests() {
+    let _assets = hold_assets();
     let mut r = SceneHost::new();
     r.set_scene(scroll_scene(true)).unwrap();
     r.set_clock(1000.0);
@@ -2551,6 +2572,7 @@ fn control_a_touch_within_the_slop_is_a_tap() {
 
 #[test]
 fn a_scroll_clocked_drawable_plays_at_the_page_scroll_without_a_clock() {
+    let _assets = hold_assets();
     let mut scene = scroll_scene(true);
     scene["drawables"][1]["animation"] = serde_json::json!({
         "clock": "scroll", "from": 0, "to": 100,
@@ -2590,6 +2612,7 @@ fn first_point(p: &GameRenderPacket) -> (f32, f32) {
 
 #[test]
 fn a_path_morphs_between_outlines_as_the_page_scrolls() {
+    let _assets = hold_assets();
     let mut r = SceneHost::new();
     r.set_scene(morph_scene(serde_json::json!({
         "clock": "scroll", "from": 0, "to": 100,
@@ -2617,6 +2640,7 @@ fn a_path_morphs_between_outlines_as_the_page_scrolls() {
 
 #[test]
 fn a_morph_on_the_paint_clock_needs_frames_and_a_duration() {
+    let _assets = hold_assets();
     let mut r = SceneHost::new();
     r.set_scene(morph_scene(serde_json::json!({
         "durationMs": 1000,
@@ -2861,6 +2885,7 @@ fn a_timed_frame_maps_the_props_the_scene_mapping_prepared_without_preparing_aga
 
 #[test]
 fn a_settled_timed_frame_follows_a_new_scene() {
+    let _assets = hold_assets();
     let mut host = started_host(7000.0, true, false);
     assert!((text_alpha(&host) - 0.25).abs() < 1e-3);
     host.set_scene(serde_json::json!({
@@ -3454,6 +3479,7 @@ fn faded_glow(renderer: &Canvas) -> (f32, serde_json::Value) {
 
 #[test]
 fn a_fading_glow_carries_its_opacity_outside_one_unchanging_layer() {
+    let _assets = hold_assets();
     let (a, content_a) = faded_glow(&glow_host(5250.0));
     let (b, content_b) = faded_glow(&glow_host(5750.0));
     assert!(
