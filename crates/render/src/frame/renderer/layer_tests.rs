@@ -62,7 +62,7 @@ fn frame(commands: Vec<DrawCommand>) -> GameRenderPacket {
         pattern: "canvas-2d".into(),
         width: 64.0,
         height: 64.0,
-        draw_commands: commands,
+        draw_commands: commands.into(),
         ..Default::default()
     }
 }

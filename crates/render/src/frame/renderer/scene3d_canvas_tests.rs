@@ -204,7 +204,7 @@ fn a_scene_without_an_embedded_scene_makes_no_target_and_an_embedded_one_reuses_
                 h: 8.0,
             },
             color: [1.0, 0.0, 0.0, 1.0],
-        }],
+        }].into(),
         ..Default::default()
     };
     if super::svg_sprite_tests::draw(&mut r, &plain, 64).is_none() {

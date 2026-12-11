@@ -57,6 +57,39 @@ impl AssetKind {
     }
 }
 
+/// Why raster bytes did not become pixels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RasterRefusal {
+    /// The format is real but this build carries no decoder for it; the host decodes it.
+    HostDecoded(image::ImageFormat),
+    Undecodable(String),
+}
+
+impl std::fmt::Display for RasterRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RasterRefusal::HostDecoded(format) => write!(f, "format decoded by the host: {format:?}"),
+            RasterRefusal::Undecodable(why) => f.write_str(why),
+        }
+    }
+}
+
+/// Decode raster bytes to RGBA; a format this build did not compile in is a declared refusal, never a panic.
+pub fn decode_raster(bytes: &[u8]) -> Result<image::RgbaImage, RasterRefusal> {
+    let reader = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| RasterRefusal::Undecodable(e.to_string()))?;
+    if let Some(format) = reader.format() {
+        if !format.reading_enabled() {
+            return Err(RasterRefusal::HostDecoded(format));
+        }
+    }
+    reader
+        .decode()
+        .map(|img| img.into_rgba8())
+        .map_err(|e| RasterRefusal::Undecodable(e.to_string()))
+}
+
 enum State {
     InFlight,
     Ready(Arc<[u8]>, AssetKind),
@@ -352,6 +385,7 @@ pub fn image_info(url: &str) -> Option<(u32, u32)> {
         AssetKind::Raster => image::ImageReader::new(Cursor::new(&bytes))
             .with_guessed_format()
             .ok()
+            .filter(|r| r.format().is_none_or(|f| f.reading_enabled()))
             .and_then(|r| r.into_dimensions().ok()),
     };
     dims()
@@ -442,6 +476,23 @@ mod tests {
         }
         assert!(!faces_loading(), "a face that landed or failed is final: nothing is loading");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn untrimmed_png_decodes_and_a_format_without_a_decoder_is_refused_by_the_host() {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([1, 2, 3, 255]))
+            .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("png");
+        assert_eq!(decode_raster(&png).expect("png decodes").dimensions(), (2, 2));
+        assert_eq!(image::ImageFormat::Png.reading_enabled(), true);
+        let refused = RasterRefusal::HostDecoded(image::ImageFormat::Tiff);
+        assert_eq!(refused.to_string(), "format decoded by the host: Tiff");
+        if !image::ImageFormat::Tiff.reading_enabled() {
+            let mut tiff = b"II*\0".to_vec();
+            tiff.extend_from_slice(&[8, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            assert_eq!(decode_raster(&tiff), Err(refused));
+        }
     }
 
     /// A file:// fixture round-trips through the cache: encode a 2×2 PNG with

@@ -300,7 +300,7 @@ impl SceneHost {
         let mut packet = self.whole_frame_packet()?;
         let mut texts = Vec::new();
         let mut covers = Covers::default();
-        packet.draw_commands = bare(&packet.draw_commands, &mut texts, true, &mut covers, true);
+        packet.draw_commands = bare(&packet.draw_commands, &mut texts, true, &mut covers, true).into();
         for text in &mut texts {
             text.covered = covers.covers(text.seq, &text.rect);
         }

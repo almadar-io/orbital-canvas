@@ -114,7 +114,7 @@ impl SharedDeviceRenderer {
             pattern: packet.pattern.clone(),
             width: packet.width,
             height: packet.height,
-            draw_commands: commands.to_vec(),
+            draw_commands: commands.to_vec().into(),
             time_ms: packet.time_ms,
             pointer: packet.pointer,
             ..GameRenderPacket::default()

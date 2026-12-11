@@ -946,7 +946,7 @@ fn packet_roundtrips_through_json() {
         height: 600.0,
         draw_commands: vec![packet::DrawCommand::Clear {
             color: [0.0, 0.0, 0.0, 1.0],
-        }],
+        }].into(),
         ..Default::default()
     };
     let json = serde_json::to_string(&packet).unwrap();
@@ -1022,7 +1022,7 @@ fn headless_rgba_golden_packet_is_non_blank() {
                 },
                 color: [1.0, 0.0, 0.0, 1.0],
             },
-        ],
+        ].into(),
         ..Default::default()
     };
 
@@ -1068,7 +1068,7 @@ fn headless_rgba_blank_packet_stays_blank() {
         pattern: "canvas-2d".into(),
         width: 32.0,
         height: 32.0,
-        draw_commands: vec![],
+        draw_commands: vec![].into(),
         ..Default::default()
     };
 
@@ -1366,7 +1366,7 @@ fn shared_device_renderer_golden_packet_is_non_blank() {
                 },
                 color: [1.0, 0.0, 0.0, 1.0],
             },
-        ],
+        ].into(),
         ..Default::default()
     };
 
@@ -1501,7 +1501,7 @@ fn shared_device_renderer_draws_fetched_sprite() {
             flip_x: false,
             flip_y: false,
             tint: None,
-        }],
+        }].into(),
         ..Default::default()
     };
 
@@ -2944,7 +2944,7 @@ mod contrast_audit {
             pattern: "canvas-2d".into(),
             width: 240.0,
             height: 100.0,
-            draw_commands: commands,
+            draw_commands: commands.into(),
             ..Default::default()
         });
         host
@@ -4053,4 +4053,21 @@ fn control_a_fixed_group_still_folds_the_fixed_groups_nested_in_it_into_one_rang
     );
     r.wheel(10.0, 500.0, 0.0, 500.0, false);
     assert!(draws_pinned_ground(&r.frame_packet().unwrap()));
+}
+
+#[test]
+fn a_frame_replaying_an_unchanged_scene_shares_its_commands_with_the_last_frame() {
+    let mut r = SceneHost::new();
+    r.set_scene(serde_json::json!({"type": "svg-ring", "r": 30}))
+        .unwrap();
+    r.set_motion(false);
+    r.set_clock(100.0);
+    let first = r.frame_packet().unwrap();
+    r.set_clock(350.0);
+    let second = r.frame_packet().unwrap();
+    assert!(!first.draw_commands.is_empty());
+    assert!(
+        first.draw_commands.shares_with(&second.draw_commands),
+        "the second frame holds the first frame's command list, not a copy"
+    );
 }

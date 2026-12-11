@@ -354,7 +354,7 @@ fn a_packet_draws_its_3d_scene_first_and_2d_commands_over_it() {
                 },
                 color: [1.0, 0.0, 0.0, 1.0],
             },
-        ],
+        ].into(),
         ..Default::default()
     };
     let target = shared.device.create_texture(&wgpu::TextureDescriptor {

@@ -192,9 +192,15 @@ impl SceneHost {
         }
         let mut packet = self.present(self.packet.as_ref()?, whole);
         if let Some(camera) = self.view3d.as_ref().and_then(scene3d::Scene3DView::camera) {
-            for command in &mut packet.draw_commands {
-                if let DrawCommand::Scene3D { scene } = command {
-                    scene.camera = camera;
+            if packet
+                .draw_commands
+                .iter()
+                .any(|c| matches!(c, DrawCommand::Scene3D { .. }))
+            {
+                for command in &mut packet.draw_commands {
+                    if let DrawCommand::Scene3D { scene } = command {
+                        scene.camera = camera;
+                    }
                 }
             }
         }
@@ -216,7 +222,9 @@ impl SceneHost {
         };
         packet.scroll = offset;
         packet.time_ms = self.scene_time();
-        if self.epoch_clock_ms > 0.0 {
+        if self.epoch_clock_ms > 0.0
+            && crate::targets::stale_since(&packet.draw_commands, self.epoch_clock_ms)
+        {
             crate::targets::stamp_since(&mut packet.draw_commands, self.epoch_clock_ms);
         }
         packet.pointer = self.pointer.map(|(x, y)| packet::Vec2 { x, y });

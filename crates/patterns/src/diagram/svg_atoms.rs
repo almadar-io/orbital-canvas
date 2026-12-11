@@ -624,7 +624,7 @@ mod tests {
     fn cmds(pattern: &str, props: Value) -> Vec<DrawCommand> {
         let mut p = props;
         p["type"] = json!(pattern);
-        map(pattern, &p, None).unwrap().packet.draw_commands
+        map(pattern, &p, None).unwrap().packet.draw_commands.into()
     }
 
     type PathView<'a> = (

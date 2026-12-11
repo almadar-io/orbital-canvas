@@ -235,7 +235,7 @@ fn scene3d_packet(
         height,
         draw_commands: vec![orbital_canvas_base::packet::DrawCommand::Scene3D {
             scene: Box::new(scene),
-        }],
+        }].into(),
         ..Default::default()
     }))
 }

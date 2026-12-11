@@ -350,7 +350,7 @@ impl WebCanvas3D {
             pattern: "canvas".into(),
             width: self.css_size.0,
             height: self.css_size.1,
-            draw_commands,
+            draw_commands: draw_commands.into(),
             ..Default::default()
         };
         let frame = self

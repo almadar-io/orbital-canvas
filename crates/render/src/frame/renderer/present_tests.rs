@@ -22,7 +22,7 @@ fn ground() -> GameRenderPacket {
                 f32::from(GROUND[2]) / 255.0,
                 1.0,
             ],
-        }],
+        }].into(),
         ..Default::default()
     }
 }

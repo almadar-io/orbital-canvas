@@ -8,6 +8,8 @@ description = "orbital-canvas layer: paint (text, CPU rasters, assets)"
 
 [features]
 default = []
+# Every raster decoder the native hosts carry; the browser kernel keeps PNG, JPEG and WebP and answers the rest as host-decoded (G-CROSS-1006).
+image-all = ["image/rayon", "image/bmp", "image/dds", "image/exr", "image/ff", "image/gif", "image/hdr", "image/ico", "image/pnm", "image/qoi", "image/tga", "image/tiff"]
 # HTTP(S) asset fetching (ureq/rustls) — native-only; off on wasm32 and in
 # minimal builds. Local files (`file://`, absolute, relative) work without it.
 http = ["dep:ureq", "ureq/tls"]
@@ -20,7 +22,7 @@ test-support = []
 orbital-canvas-base = { path = "../base" }
 orbital-core-base = { git = "https://github.com/almadar-io/orbital-core", branch = "main" }
 # Every default format but `avif`, which is only the AV1 encoder (rav1e); canvas encodes PNG only.
-image = { version = "0.25", default-features = false, features = ["rayon", "bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 # SVG sprites: rasterized at on-screen size x density (see svg.rs). `text` and
 # system fonts stay off - sprites carry no live text, and the mobile targets
 # have no font db to scan; embedded raster images in an SVG stay on.

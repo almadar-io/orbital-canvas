@@ -359,7 +359,7 @@ impl SharedDeviceRenderer {
         let has_area = packet.width > 0.0 && packet.height > 0.0;
         if !has_area && !packet.draw_commands.is_empty() {
             let blank = GameRenderPacket {
-                draw_commands: Vec::new(),
+                draw_commands: Vec::new().into(),
                 ..packet.clone()
             };
             return self.render_packet_to_texture(&blank, target);

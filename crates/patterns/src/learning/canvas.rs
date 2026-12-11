@@ -560,7 +560,7 @@ pub fn render(
         pattern: spec.pattern.into(),
         width: pw,
         height: ph,
-        draw_commands,
+        draw_commands: draw_commands.into(),
         ..Default::default()
     }
     .into_scene(hits)

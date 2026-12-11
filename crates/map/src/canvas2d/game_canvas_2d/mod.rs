@@ -375,7 +375,7 @@ fn map_drawables<D: SharedDrawable>(
         }),
         asset_base_url: get_string(props, "assetBaseUrl"),
         camera: None, // transform is baked into screen-space commands above
-        draw_commands,
+        draw_commands: draw_commands.into(),
         tick_event: get_string(props, "tickEvent"),
         draw_event: get_string(props, "drawEvent"),
         fps: props.get("fps").and_then(Value::as_u64).map(|f| f as u32),

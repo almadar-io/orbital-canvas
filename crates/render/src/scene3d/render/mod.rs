@@ -686,13 +686,9 @@ impl Renderer3D {
         orbital_canvas_paint::asset::ensure_asset(url);
         let bytes = orbital_canvas_paint::asset::asset_bytes(url)?;
         let rgba = match orbital_canvas_paint::asset::asset_kind(url)? {
-            orbital_canvas_paint::asset::AssetKind::Raster => image::ImageReader::new(std::io::Cursor::new(&bytes))
-                .with_guessed_format()
-                .ok()?
-                .decode()
+            orbital_canvas_paint::asset::AssetKind::Raster => orbital_canvas_paint::asset::decode_raster(&bytes)
                 .map_err(|error| tracing::warn!(target: "almadar::scene3d", url, %error, "map decode failed"))
-                .ok()?
-                .into_rgba8(),
+                .ok()?,
             orbital_canvas_paint::asset::AssetKind::Svg => {
                 let size = orbital_canvas_paint::svg::intrinsic_size(url, &bytes)?;
                 let raster = orbital_canvas_paint::svg::raster_size(size, 2.0, self.device.limits().max_texture_dimension_2d);

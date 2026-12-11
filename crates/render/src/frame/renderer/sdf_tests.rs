@@ -35,7 +35,7 @@ fn packet(commands: Vec<DrawCommand>, time_ms: f64, pointer: Option<Vec2>) -> Ga
         pattern: "canvas-2d".into(),
         width: 64.0,
         height: 64.0,
-        draw_commands: commands,
+        draw_commands: commands.into(),
         time_ms,
         pointer,
         ..Default::default()
