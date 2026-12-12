@@ -9,7 +9,7 @@ Every open gap this repo owns lives here. This file is the source of truth; the 
 
 Next code: `G-ORBITAL-GAME-RENDERER-041`
 
-- **G-ORBITAL-GAME-RENDERER-040** [mechanical] — The canvas semantic node (`semantic` on a drawable, read in map/src/canvas2d/game_canvas_2d) carries `checked` and `expanded` but no `pressed` or `current`. A Rasm toggle button or the current tab of a nav bar therefore can't be announced as pressed or current. std-rasm-pressable's new `selected` state (P-080, 2026-12-12) sets `checked: true` as a stand-in, which assistive technology reads as "checked". Fix: add `pressed : boolean?` and `current : boolean?` (aria-pressed, aria-current) to the semantic node on every host, then switch std-rasm-pressable to them. Kernel/shell freeze: this belongs to the erlang branch, and the workaround stands on main. Rung: (1) the drawable's semantic type.
+- **G-ORBITAL-GAME-RENDERER-040** [mechanical] — The canvas semantic node (`semantic` on a drawable, read in map/src/canvas2d/game_canvas_2d) carries `checked` and `expanded` but no `pressed` or `current`. A Rasm toggle button or the current tab of a nav bar therefore can't be announced as pressed or current. std-rasm-pressable's new `selected` state (P-083, 2026-12-12) sets `checked: true` as a stand-in, which assistive technology reads as "checked". Fix: add `pressed : boolean?` and `current : boolean?` (aria-pressed, aria-current) to the semantic node on every host, then switch std-rasm-pressable to them. Kernel/shell freeze: this belongs to the erlang branch, and the workaround stands on main. Rung: (1) the drawable's semantic type.
   Severity: medium.
   Root cause: one-off.
   Evidence: observed.
