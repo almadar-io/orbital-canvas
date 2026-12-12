@@ -344,7 +344,8 @@ impl SceneHost {
                     if let Some(touches) = &self.touch_payload {
                         payload["touches"] = touches.clone();
                     }
-                    // a press on a hit draw-text carries the caret index nearest it (contract §11)
+                    // a press, move, release or hold on a hit draw-text carries the caret index nearest it (contract §11); a
+                    // release or move past the text clamps to its nearest line and edge
                     if let Some(index) = with_index
                         .then(|| self.text_hits.iter().rev().find(|hit| hit.id == id))
                         .flatten()
@@ -388,7 +389,7 @@ impl SceneHost {
             self.captured.clone().or_else(|| self.hovered.clone())
         };
         if let Some(id) = target {
-            self.emit_pointer(&id, x, y, |e| &e.moved, false);
+            self.emit_pointer(&id, x, y, |e| &e.moved, true);
         }
     }
 
@@ -416,11 +417,17 @@ impl SceneHost {
             "touch-up" => {
                 self.pointer = Some((x, y));
                 if let Some(id) = self.captured.take() {
-                    self.emit_pointer(&id, x, y, |e| &e.up, false);
+                    self.emit_pointer(&id, x, y, |e| &e.up, true);
                 }
                 self.hover_to(x, y);
             }
             "touch-cancel" => self.captured = None,
+            // a press held still: the region that holds capture hears it, with the caret index on a hit text
+            "long-press" => {
+                if let Some(id) = self.captured.clone() {
+                    self.emit_pointer(&id, x, y, |e| &e.hold, true);
+                }
+            }
             _ => {}
         }
     }
