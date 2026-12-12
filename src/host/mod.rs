@@ -85,6 +85,8 @@ pub struct SceneHost {
     pub(crate) active_drag: Option<ActiveDrag>,
     /// Where the pointer last went down (logical points); a tap is a down/up pair that stays near it.
     pub(crate) touch_down: Option<(f32, f32)>,
+    /// The long press the current press may still become.
+    pub(crate) hold: Option<Hold>,
     /// Scene events produced by taps, waiting for the host to take them.
     pub(crate) scene_events: Vec<mappers::scene::Emit>,
     /// The host's frame clock (ms) at the latest frame, and its value at the first one: scene time
@@ -179,6 +181,7 @@ impl SceneHost {
             pan_from: None,
             active_drag: None,
             touch_down: None,
+            hold: None,
             scene_events: Vec::new(),
             clock_ms: 0.0,
             clock_epoch: None,

@@ -4145,3 +4145,34 @@ fn control_a_long_press_with_nothing_held_sends_no_hold() {
     r.input("long-press", 500.0, 500.0, 0, None);
     assert!(r.take_scene_events().iter().all(|e| e.event != "HOLD"));
 }
+
+#[test]
+fn a_held_press_is_recognized_as_a_long_press_once() {
+    let (mut r, _) = selectable_text_host();
+    r.input("touch-down", 10.0, 120.0, 0, None);
+    r.take_scene_events();
+    assert!(!r.poll_hold(1000.0));
+    assert!(!r.poll_hold(1000.0 + HOLD_MS - 1.0));
+    assert!(r.poll_hold(1000.0 + HOLD_MS));
+    assert!(r.take_scene_events().iter().any(|e| e.event == "HOLD"));
+    assert!(!r.poll_hold(5000.0));
+}
+
+#[test]
+fn control_a_moved_released_or_two_finger_press_is_no_long_press() {
+    let (mut r, _) = selectable_text_host();
+    r.input("touch-down", 10.0, 120.0, 0, None);
+    assert!(!r.poll_hold(0.0));
+    r.input("touch-move", 10.0 + TAP_SLOP + 1.0, 120.0, 0, None);
+    r.input("touch-move", 10.0, 120.0, 0, None);
+    assert!(!r.poll_hold(HOLD_MS));
+    r.input("touch-up", 10.0, 120.0, 0, None);
+    r.input("touch-down", 10.0, 120.0, 0, None);
+    assert!(!r.poll_hold(0.0));
+    r.input("touch-up", 10.0, 120.0, 0, None);
+    assert!(!r.poll_hold(HOLD_MS));
+    r.input_pointer("touch-down", 10.0, 120.0, 0, None, 1);
+    assert!(!r.poll_hold(0.0));
+    r.input_pointer("touch-down", 60.0, 120.0, 0, None, 2);
+    assert!(!r.poll_hold(HOLD_MS));
+}
