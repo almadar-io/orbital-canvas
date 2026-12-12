@@ -34,6 +34,7 @@ type ParagraphKey = (
     bool,
     Option<usize>,
     bool,
+    Vec<orbital_canvas_paint::vector::RunKey>,
 );
 
 const PARAGRAPH_CACHE_ENTRIES: usize = 16_384;
@@ -81,12 +82,25 @@ pub(crate) fn paragraph_cache_len() -> usize {
         .len()
 }
 
+#[cfg(test)]
 pub(crate) fn layout_paragraph(
     text: &str,
     size: f32,
     bold: bool,
     family: orbital_canvas_base::packet::TextFamily,
     frame: ParagraphBox,
+) -> Paragraph {
+    layout_paragraph_styled(text, size, bold, family, frame, &[])
+}
+
+/// [`layout_paragraph`] measured with `runs` styling parts of the text (a bold run is wider, so it wraps sooner).
+pub(crate) fn layout_paragraph_styled(
+    text: &str,
+    size: f32,
+    bold: bool,
+    family: orbital_canvas_base::packet::TextFamily,
+    frame: ParagraphBox,
+    runs: &[orbital_canvas_base::packet::TextRun],
 ) -> Paragraph {
     let generations = (
         orbital_canvas_paint::vector::font_generation(),
@@ -101,6 +115,7 @@ pub(crate) fn layout_paragraph(
         frame.wrap,
         frame.max_lines,
         frame.truncate,
+        orbital_canvas_paint::vector::run_keys(runs),
     );
     let cached = paragraph_cache()
         .lock()
@@ -109,7 +124,7 @@ pub(crate) fn layout_paragraph(
     if let Some(paragraph) = cached {
         return paragraph;
     }
-    let paragraph = layout_paragraph_uncached(text, size, bold, family, frame);
+    let paragraph = layout_paragraph_uncached(text, size, bold, family, frame, runs);
     paragraph_cache()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -123,6 +138,7 @@ pub(super) fn layout_paragraph_uncached(
     bold: bool,
     family: orbital_canvas_base::packet::TextFamily,
     frame: ParagraphBox,
+    runs: &[orbital_canvas_base::packet::TextRun],
 ) -> Paragraph {
     let ParagraphBox {
         width,
@@ -130,7 +146,11 @@ pub(super) fn layout_paragraph_uncached(
         max_lines,
         truncate,
     } = frame;
-    let measure = |s: &str| orbital_canvas_paint::vector::shape(s, size, bold, family).width;
+    // the width of `s` when it starts at character `start` of the text, styled by the runs over it
+    let measure_at = |s: &str, start: usize| {
+        let on = super::text::runs_on_line(runs, start, s.chars().count());
+        orbital_canvas_paint::vector::shape_styled(s, size, bold, family, &on).width
+    };
     let mut lines: Vec<String> = Vec::new();
     let mut starts: Vec<usize> = Vec::new();
     let mut hard_start = 0;
@@ -147,11 +167,14 @@ pub(super) fn layout_paragraph_uncached(
         let mut line_start = hard_start;
         let mut segment_start = hard_start;
         let mut pieces: Vec<String> = Vec::new();
+        let mut piece_start = hard_start;
         for segment in break_segments(hard) {
+            let at = piece_start;
+            piece_start += segment.chars().count();
             let split = if truncate {
                 None
             } else {
-                split_wide_word(segment, width, &measure)
+                split_wide_word(segment, width, &|s: &str, offset: usize| measure_at(s, at + offset))
             };
             broken |= split.is_some();
             match split {
@@ -161,7 +184,7 @@ pub(super) fn layout_paragraph_uncached(
         }
         for segment in pieces.iter().map(String::as_str) {
             let candidate = format!("{line}{segment}");
-            if line.is_empty() || measure(candidate.trim_end()) <= width {
+            if line.is_empty() || measure_at(candidate.trim_end(), line_start) <= width {
                 line = candidate;
             } else {
                 lines.push(line.trim_end().to_string());
@@ -186,12 +209,17 @@ pub(super) fn layout_paragraph_uncached(
     if truncate {
         let last = lines.len().saturating_sub(1);
         for (i, line) in lines.iter_mut().enumerate() {
-            if (i == last && cut) || measure(line.as_str()) > width {
-                *line = ellipsize(line, width, &measure);
+            let start = starts[i];
+            if (i == last && cut) || measure_at(line.as_str(), start) > width {
+                *line = ellipsize(line, width, &|s: &str| measure_at(s, start));
             }
         }
     }
-    let widths = lines.iter().map(|line| measure(line.as_str())).collect();
+    let widths = lines
+        .iter()
+        .zip(&starts)
+        .map(|(line, start)| measure_at(line.as_str(), *start))
+        .collect();
     Paragraph {
         lines,
         starts,
@@ -201,20 +229,23 @@ pub(super) fn layout_paragraph_uncached(
 }
 
 /// `segment` cut into pieces that each fit `width` at the last grapheme that does, when it is wider on a line of its own.
+/// `measure` takes a piece and the character offset in `segment` it starts at.
 fn split_wide_word(
     segment: &str,
     width: f32,
-    measure: &dyn Fn(&str) -> f32,
+    measure: &dyn Fn(&str, usize) -> f32,
 ) -> Option<Vec<String>> {
     let word = segment.trim_end();
-    if measure(word) <= width {
+    if measure(word, 0) <= width {
         return None;
     }
     let tail = &segment[word.len()..];
     let mut chunks: Vec<String> = Vec::new();
     let mut current = String::new();
+    let mut current_at = 0;
     for grapheme in word.graphemes(true) {
-        if !current.is_empty() && measure(&format!("{current}{grapheme}")) > width {
+        if !current.is_empty() && measure(&format!("{current}{grapheme}"), current_at) > width {
+            current_at += current.chars().count();
             chunks.push(std::mem::take(&mut current));
         }
         current.push_str(grapheme);

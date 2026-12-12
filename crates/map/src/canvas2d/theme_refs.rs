@@ -106,6 +106,12 @@ fn walk_object(map: &mut Map<String, Value>, theme: &Value, families: &[(&'stati
                     *s = f;
                 }
             }
+            // a text run's `family` keyword (display, body, mono) names the theme's family, as a `font` does
+            Value::String(s) if key == "family" => {
+                if let Some((_, css)) = families.iter().find(|(k, _)| *k == s.as_str()) {
+                    *s = css.clone();
+                }
+            }
             _ => walk(v, theme, families),
         }
     }
@@ -254,5 +260,13 @@ mod tests {
             panic!("the family is not registered")
         };
         assert_eq!(orbital_canvas_base::faces::face_file(id).unwrap().italic_url, None);
+    }
+
+    #[test]
+    fn a_text_run_s_family_keyword_takes_the_theme_s_family() {
+        let mut props = json!({ "drawables": [{ "type": "draw-text", "runs": [{ "from": 0, "to": 1, "family": "display" }, { "from": 1, "to": 2, "family": "monospace" }] }] });
+        apply(props.as_object_mut().unwrap(), &theme());
+        assert_eq!(props["drawables"][0]["runs"][0]["family"], "\"Theme Refs Test Display\"");
+        assert_eq!(props["drawables"][0]["runs"][1]["family"], "monospace", "control: a CSS name stays as given");
     }
 }
