@@ -72,6 +72,8 @@ pub struct Region {
     pub drag: bool,
     /// The resolved offset of the frame origin its top-level drawable named (`origin`), `None` on the page.
     pub origin: Option<(f32, f32)>,
+    /// The text the drawable declared as its press text (`hitText`), resolved where it was painted; a press carries it.
+    pub hit_text: Option<String>,
 }
 
 /// What the drawable walk gathers besides display commands: regions and measured texts, both in paint order.
@@ -113,6 +115,10 @@ fn hit_id(node: &Value) -> Option<&str> {
 
 fn takes_wheel(node: &Value) -> bool {
     node.get("wheel").and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn hit_text(node: &Value) -> Option<String> {
+    node.get("hitText").and_then(Value::as_str).map(str::to_string)
 }
 
 fn takes_zoom_wheel(node: &Value) -> bool {

@@ -134,6 +134,8 @@ pub struct PointerRegion {
     /// The resolved offset of the frame origin its drawable named, `None` on the page: a pointer payload carries it so
     /// the program reads the press in that origin's space.
     pub origin: Option<(f32, f32)>,
+    /// The drawable declared `hitText`: a press on it carries that text as `text`.
+    pub hit_text: Option<String>,
 }
 
 /// One node of a canvas's semantic tree: a drawable with `semantic` and `id`, at its pointer region

@@ -246,6 +246,7 @@ fn region(
             double: name("DOUBLE"),
         },
         origin: None,
+        hit_text: None,
         wheel: false,
         zoom_wheel: false,
         fixed: false,
@@ -4133,4 +4134,38 @@ fn control_a_double_tap_off_every_region_or_without_the_event_fires_nothing() {
     let mut undeclared = double_host(false);
     undeclared.input("double-tap", 10.0, 10.0, 0, None);
     assert!(undeclared.take_scene_events().is_empty());
+}
+
+fn hit_text_host(hit_text: Option<&str>) -> SceneHost {
+    let mut r = SceneHost::new();
+    let mut drawable = serde_json::json!({"type": "draw-shape", "id": "row", "shape": "rect", "anchor": "top-left",
+        "position": {"x": 0, "y": 0}, "width": 100, "height": 40, "fill": "#000000", "hit": true});
+    if let Some(text) = hit_text {
+        drawable["hitText"] = serde_json::json!(text);
+    }
+    r.set_scene(serde_json::json!({
+        "type": "canvas", "mode": "2d", "projection": "free", "camera": {"zoom": 1},
+        "pointerDownEvent": "DOWN",
+        "drawables": [drawable]
+    }))
+    .unwrap();
+    r
+}
+
+#[test]
+fn a_press_on_a_region_that_declared_hit_text_carries_that_text() {
+    let mut r = hit_text_host(Some("Learn Python for data work"));
+    r.input("touch-down", 10.0, 10.0, 0, None);
+    let events = r.take_scene_events();
+    let down = events.iter().find(|e| e.event == "DOWN").expect("a press on the region");
+    assert_eq!(down.payload["text"], serde_json::json!("Learn Python for data work"));
+}
+
+#[test]
+fn control_a_press_on_a_region_without_hit_text_carries_no_text() {
+    let mut r = hit_text_host(None);
+    r.input("touch-down", 10.0, 10.0, 0, None);
+    let events = r.take_scene_events();
+    let down = events.iter().find(|e| e.event == "DOWN").expect("a press on the region");
+    assert!(down.payload.get("text").is_none());
 }

@@ -329,6 +329,7 @@ impl SceneHost {
         let region = self.pointer_regions.iter().rev().find(|r| r.id == id);
         let event = region.and_then(|r| pick(&r.events).clone());
         let origin = region.and_then(|r| r.origin);
+        let hit_text = region.and_then(|r| r.hit_text.clone());
         let y = self.world_y(region.is_some_and(|r| r.fixed), y);
         if let Some(event) = event {
             self.scene_events.push(mappers::scene::Emit {
@@ -341,6 +342,9 @@ impl SceneHost {
                     if let Some((ox, oy)) = origin {
                         payload["originX"] = serde_json::json!(ox);
                         payload["originY"] = serde_json::json!(oy);
+                    }
+                    if let Some(text) = &hit_text {
+                        payload["text"] = serde_json::json!(text);
                     }
                     if let Some(touches) = &self.touch_payload {
                         payload["touches"] = touches.clone();

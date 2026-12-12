@@ -416,6 +416,7 @@ pub(super) fn paint_text(
         if let Some(id) = id {
             if hit_id(node).is_some() {
                 gathered.regions.push(Region {
+                    hit_text: hit_text(node),
                     origin: None,
                     id: id.to_string(),
                     rect: Rect {
@@ -531,6 +532,7 @@ pub(super) fn paint_text(
             };
             if tracked {
                 gathered.regions.push(Region {
+                    hit_text: hit_text(node),
                     origin: None,
                     id: id.to_string(),
                     rect: Rect {
@@ -694,6 +696,7 @@ pub(super) fn push_run_hits(
                     h: line.height,
                 };
                 gathered.regions.push(Region {
+                    hit_text: None,
                     origin: None,
                     id: hit.id.clone(),
                     rect,

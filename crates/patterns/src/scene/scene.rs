@@ -190,6 +190,7 @@ fn game_canvas_scene(
                 fixed: region.fixed,
                 drag: region.drag,
                 origin: region.origin,
+                hit_text: region.hit_text,
             })
             .collect(),
         measured: gathered.measured,

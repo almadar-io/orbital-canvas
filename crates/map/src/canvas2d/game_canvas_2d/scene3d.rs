@@ -45,6 +45,7 @@ pub(super) fn paint_scene3d_gathering(
         });
         if let Some((rect, rotation)) = placed {
             gathered.regions.push(Region {
+                hit_text: hit_text(node),
                 origin: None,
                 id: id.to_string(),
                 rect,
