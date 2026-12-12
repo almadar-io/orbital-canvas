@@ -172,6 +172,7 @@ fn game_canvas_scene(
         enter: event("pointerEnterEvent"),
         leave: event("pointerLeaveEvent"),
         moved: event("pointerMoveEvent"),
+        hold: event("pointerHoldEvent"),
     };
     MappedScene {
         pointer_regions: gathered

@@ -241,6 +241,7 @@ fn region(
             enter: name("ENTER"),
             leave: name("LEAVE"),
             moved: name("MOVE"),
+            hold: name("HOLD"),
         },
         origin: None,
         wheel: false,
@@ -443,6 +444,7 @@ fn a_region_without_events_produces_none() {
         enter: None,
         leave: None,
         moved: None,
+        hold: None,
     };
     let mut r = pointer_host(vec![bare]);
     r.input("hover", 10.0, 10.0, 0, None);
@@ -3967,4 +3969,76 @@ fn control_a_fixed_group_still_folds_the_fixed_groups_nested_in_it_into_one_rang
     );
     r.wheel(10.0, 500.0, 0.0, 500.0, false);
     assert!(draws_pinned_ground(&r.frame_packet().unwrap()));
+}
+
+fn selectable_text_host() -> (SceneHost, mappers::scene::TextHit) {
+    let mut r = SceneHost::new();
+    r.set_scene(serde_json::json!({
+        "type": "canvas", "mode": "2d", "projection": "free", "camera": {"zoom": 1},
+        "pointerDownEvent": "DOWN", "pointerUpEvent": "UP", "pointerMoveEvent": "MOVE", "pointerHoldEvent": "HOLD",
+        "drawables": [
+            {"type": "draw-text", "id": "t", "text": "hello world", "position": {"x": 0, "y": 0}, "anchor": "top-left",
+             "color": "#ffffff", "font": "20px sans-serif", "align": "left", "baseline": "middle", "hit": true},
+            {"type": "draw-shape", "id": "b", "shape": "rect", "anchor": "top-left", "position": {"x": 0, "y": 100},
+             "width": 100, "height": 40, "fill": "#000000", "hit": true}]
+    }))
+    .unwrap();
+    let hit = r.text_hits.iter().find(|h| h.id == "t").expect("caret positions").clone();
+    (r, hit)
+}
+
+#[test]
+fn a_drag_on_a_hit_text_reports_the_index_on_every_move_and_on_release() {
+    let (mut r, hit) = selectable_text_host();
+    let y = hit.lines[0].top + 1.0;
+    r.input("touch-down", hit.lines[0].edges[1] + 0.5, y, 0, None);
+    r.take_scene_events();
+    r.input("touch-move", hit.lines[0].edges[5] + 0.5, y, 0, None);
+    let moved = r.take_scene_events();
+    let mv = moved.iter().find(|e| e.event == "MOVE").expect("a move");
+    assert_eq!(mv.payload["index"], serde_json::json!(5), "{:?}", mv.payload);
+    r.input("touch-up", hit.lines[0].edges[7] + 0.5, y, 0, None);
+    let up = r.take_scene_events();
+    let release = up.iter().find(|e| e.event == "UP").expect("a release");
+    assert_eq!(release.payload["index"], serde_json::json!(7), "{:?}", release.payload);
+}
+
+#[test]
+fn a_release_past_the_text_carries_the_nearest_index_of_the_text_that_holds_capture() {
+    let (mut r, hit) = selectable_text_host();
+    let y = hit.lines[0].top + 1.0;
+    r.input("touch-down", hit.lines[0].edges[1] + 0.5, y, 0, None);
+    r.take_scene_events();
+    r.input("touch-up", 900.0, y + 300.0, 0, None);
+    let up = r.take_scene_events();
+    let release = up.iter().find(|e| e.event == "UP" && e.payload["target"] == "t").expect("released on t");
+    assert_eq!(release.payload["index"], serde_json::json!(11), "clamped to the end: {:?}", release.payload);
+}
+
+#[test]
+fn a_long_press_on_a_hit_text_is_a_hold_with_its_index_and_a_shape_hold_has_none() {
+    let (mut r, hit) = selectable_text_host();
+    let y = hit.lines[0].top + 1.0;
+    r.input("touch-down", hit.lines[0].edges[3] + 0.5, y, 0, None);
+    r.take_scene_events();
+    r.input("long-press", hit.lines[0].edges[3] + 0.5, y, 0, None);
+    let held = r.take_scene_events();
+    let hold = held.iter().find(|e| e.event == "HOLD").expect("a hold");
+    assert_eq!(hold.payload["target"], serde_json::json!("t"));
+    assert_eq!(hold.payload["index"], serde_json::json!(3), "{:?}", hold.payload);
+    r.input("touch-up", hit.lines[0].edges[3] + 0.5, y, 0, None);
+    r.take_scene_events();
+    r.input("touch-down", 10.0, 120.0, 0, None);
+    r.take_scene_events();
+    r.input("long-press", 10.0, 120.0, 0, None);
+    let shape = r.take_scene_events();
+    let hold = shape.iter().find(|e| e.event == "HOLD").expect("a shape hold");
+    assert!(hold.payload.get("index").is_none(), "control: a shape hold carries no index: {:?}", hold.payload);
+}
+
+#[test]
+fn control_a_long_press_with_nothing_held_sends_no_hold() {
+    let (mut r, _) = selectable_text_host();
+    r.input("long-press", 500.0, 500.0, 0, None);
+    assert!(r.take_scene_events().iter().all(|e| e.event != "HOLD"));
 }

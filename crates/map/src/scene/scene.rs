@@ -107,6 +107,8 @@ pub struct PointerEvents {
     pub enter: Option<String>,
     pub leave: Option<String>,
     pub moved: Option<String>,
+    /// A press held still (the host's `long-press` input) on the region that holds capture.
+    pub hold: Option<String>,
 }
 
 /// A drawable with `id` and `hit: true`: its painted bounds in packet coordinates and its rotation in radians about
