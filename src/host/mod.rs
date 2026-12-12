@@ -132,6 +132,8 @@ pub struct SceneHost {
     pub(crate) touches: Vec<Touch>,
     pub(crate) primary_pointer: Option<i64>,
     pub(crate) touch_payload: Option<serde_json::Value>,
+    /// The modifier keys the host reported as held (shift, alt, ctrl, meta), carried on every pointer event.
+    pub(crate) modifiers: [bool; 4],
     /// The page scroll of a canvas that declares `scroll`.
     pub(crate) page_scroll: PageScroll,
 }
@@ -203,6 +205,7 @@ impl SceneHost {
             touches: Vec::new(),
             primary_pointer: None,
             touch_payload: None,
+            modifiers: [false; 4],
             page_scroll: PageScroll::default(),
         }
     }

@@ -115,22 +115,27 @@ pub fn drawable_track(animation: &Value, time_ms: f64, key: &str) -> Option<Valu
             }
         }
     };
+    let easing_of = |value: Option<&Value>| -> Option<Easing> {
+        value.cloned().and_then(|v| serde_json::from_value::<Easing>(v).ok())
+    };
+    let default_easing = easing_of(animation.get("easing")).unwrap_or(Easing::Linear);
     let mut defined: Vec<_> = frames
         .iter()
         .filter_map(|frame| {
             let value = key
                 .split('.')
                 .try_fold(frame, |value, part| value.get(part))?;
-            Some((frame.get("at")?.as_f64()?, value))
+            let easing = easing_of(frame.get("easing")).unwrap_or(default_easing);
+            Some((frame.get("at")?.as_f64()?, value, easing))
         })
         .collect();
     defined.sort_by(|a, b| a.0.total_cmp(&b.0));
     let first = defined.first()?;
-    let previous = defined.iter().rev().find(|(at, _)| *at <= progress);
-    let Some((at, value)) = previous else {
+    let previous = defined.iter().rev().find(|(at, _, _)| *at <= progress);
+    let Some((at, value, easing)) = previous else {
         return Some(first.1.clone());
     };
-    let Some((next_at, next_value)) = defined.iter().find(|(next_at, _)| *next_at > progress)
+    let Some((next_at, next_value, _)) = defined.iter().find(|(next_at, _, _)| *next_at > progress)
     else {
         return Some((*value).clone());
     };
@@ -142,9 +147,29 @@ pub fn drawable_track(animation: &Value, time_ms: f64, key: &str) -> Option<Valu
             } else {
                 1.0
             };
+            // a keyframe's easing shapes the interval it begins (CSS); the animation's easing is the default
+            let fraction = if *easing == Easing::Linear { fraction } else { f64::from(easing.apply(fraction as f32)) };
             serde_json::Number::from_f64(a + (b - a) * fraction).map(Value::Number)
         }
-        _ => Some((*value).clone()),
+        // a list of numbers the same length at both ends moves element by element (a dash that draws on)
+        _ => match (value.as_array(), next_value.as_array()) {
+            (Some(from), Some(to))
+                if from.len() == to.len() && from.iter().chain(to.iter()).all(Value::is_number) =>
+            {
+                let span = next_at - at;
+                let fraction = if span > 0.0 { (progress - at) / span } else { 1.0 };
+                let fraction = if *easing == Easing::Linear { fraction } else { f64::from(easing.apply(fraction as f32)) };
+                from.iter()
+                    .zip(to)
+                    .map(|(a, b)| {
+                        let (a, b) = (a.as_f64()?, b.as_f64()?);
+                        serde_json::Number::from_f64(a + (b - a) * fraction).map(Value::Number)
+                    })
+                    .collect::<Option<Vec<_>>>()
+                    .map(Value::Array)
+            }
+            _ => Some((*value).clone()),
+        },
     }
 }
 

@@ -57,6 +57,7 @@ pub(super) fn animated_shape(node: &Value, epoch_now_ms: f64) -> Option<Value> {
         "height",
         "strokeWidth",
         "strokeDashOffset",
+        "strokeDash",
         "blur",
         "fill",
         "stroke",

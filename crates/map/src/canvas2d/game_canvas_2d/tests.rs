@@ -4978,3 +4978,60 @@ fn the_retired_color_runs_key_is_an_error_not_silently_ignored() {
         "{err:?}"
     );
 }
+
+fn path_dash_at(animation: Value, epoch_ms: f64) -> Vec<f32> {
+    let props = json!({ "projection": "free", "scale": 1.0, "drawables": [{
+        "type": "draw-shape", "shape": "path", "id": "thread", "d": "M0 0 L100 0",
+        "position": {"x": 0, "y": 0}, "anchor": "top-left", "stroke": "#000000", "strokeWidth": 2,
+        "strokeDash": [0, 100], "animation": animation }] });
+    let p = from_props_at(&props, epoch_ms).unwrap();
+    p.draw_commands
+        .iter()
+        .find_map(|cmd| match cmd {
+            DrawCommand::Path { stroke: Some(stroke), .. } => Some(stroke.dash.clone()),
+            _ => None,
+        })
+        .expect("the thread's stroke")
+}
+
+#[test]
+fn an_animated_stroke_dash_draws_a_thread_on_over_time() {
+    let animation = json!({ "durationMs": 1000, "startMs": 1000, "loop": false,
+        "keyframes": [{"at": 0, "strokeDash": [0, 100]}, {"at": 1, "strokeDash": [100, 0]}] });
+    assert_eq!(path_dash_at(animation, 1500.0), vec![50.0, 50.0]);
+}
+
+#[test]
+fn control_a_still_dash_keeps_its_declared_pattern() {
+    let still = json!({ "durationMs": 1000, "startMs": 1000, "loop": false,
+        "keyframes": [{"at": 0, "opacity": 1}, {"at": 1, "opacity": 1}] });
+    assert_eq!(path_dash_at(still, 1500.0), vec![0.0, 100.0]);
+}
+
+fn morph_props(animation: Value) -> Value {
+    json!({ "projection": "free", "scale": 1.0, "drawables": [{
+        "type": "draw-shape", "shape": "path", "id": "fuse", "d": "M0 0 L10 0 L10 10 Z",
+        "position": {"x": 0, "y": 0}, "anchor": "top-left", "fill": "#000000", "animation": animation }] })
+}
+
+#[test]
+fn a_morph_with_a_start_instant_plays_on_the_epoch_clock_from_that_instant() {
+    let props = morph_props(json!({ "durationMs": 600, "startMs": 5000, "loop": false, "keyframes": [
+        {"at": 0, "d": "M0 0 L10 0 L10 10 Z"}, {"at": 1, "d": "M0 0 L20 0 L20 20 Z"}] }));
+    let p = from_props_at(&props, 5100.0).expect("a morph may start at an event instant");
+    let morph = p.animations.iter().find(|a| !a.morph.is_empty()).expect("a morph animation");
+    assert!(
+        matches!(morph.clock, orbital_canvas_base::packet::AnimationClock::Epoch { start_ms } if start_ms == 5000.0),
+        "{:?}",
+        morph.clock
+    );
+}
+
+#[test]
+fn control_a_morph_without_a_start_instant_keeps_the_paint_clock() {
+    let props = morph_props(json!({ "durationMs": 600, "loop": false, "keyframes": [
+        {"at": 0, "d": "M0 0 L10 0 L10 10 Z"}, {"at": 1, "d": "M0 0 L20 0 L20 20 Z"}] }));
+    let p = from_props_at(&props, 5100.0).unwrap();
+    let morph = p.animations.iter().find(|a| !a.morph.is_empty()).expect("a morph animation");
+    assert!(matches!(morph.clock, orbital_canvas_base::packet::AnimationClock::Time));
+}

@@ -242,6 +242,8 @@ fn region(
             leave: name("LEAVE"),
             moved: name("MOVE"),
             hold: name("HOLD"),
+            context: name("CONTEXT"),
+            double: name("DOUBLE"),
         },
         origin: None,
         wheel: false,
@@ -367,7 +369,7 @@ fn a_press_on_a_world_scaled_canvas_hits_the_region_where_it_is_shown_and_report
     );
     assert_eq!(
         got[0].payload,
-        serde_json::json!({ "target": "far", "x": 1050.0, "y": 650.0 })
+        serde_json::json!({ "target": "far", "x": 1050.0, "y": 650.0, "shift": false, "alt": false, "ctrl": false, "meta": false })
     );
 }
 
@@ -445,6 +447,8 @@ fn a_region_without_events_produces_none() {
         leave: None,
         moved: None,
         hold: None,
+        context: None,
+        double: None,
     };
     let mut r = pointer_host(vec![bare]);
     r.input("hover", 10.0, 10.0, 0, None);
@@ -470,7 +474,7 @@ fn a_press_captures_the_region_and_its_up_arrives_from_outside() {
     assert_eq!(up[0].event, "UP_a");
     assert_eq!(
         up[0].payload,
-        serde_json::json!({ "target": "a", "x": 400.0, "y": 400.0 })
+        serde_json::json!({ "target": "a", "x": 400.0, "y": 400.0, "shift": false, "alt": false, "ctrl": false, "meta": false })
     );
     r.input("touch-move", 500.0, 500.0, 0, None);
     assert!(events(&mut r).is_empty(), "released and outside: no move");
@@ -2622,7 +2626,10 @@ fn a_morph_on_the_paint_clock_needs_frames_and_a_duration() {
     );
     assert!(SceneHost::new()
         .set_scene(morph_scene(serde_json::json!({"durationMs": 10, "startMs": 5, "keyframes": [{"at": 0, "d": "M0 0 L1 1"}]})))
-        .is_err(), "control: startMs is refused, not ignored");
+        .is_ok(), "a morph may start at an event instant (startMs), playing on the epoch clock");
+    assert!(SceneHost::new()
+        .set_scene(morph_scene(serde_json::json!({"durationMs": 10, "startMs": -5, "keyframes": [{"at": 0, "d": "M0 0 L1 1"}]})))
+        .is_err(), "control: a negative startMs is refused");
 }
 
 #[test]
@@ -4041,4 +4048,89 @@ fn control_a_long_press_with_nothing_held_sends_no_hold() {
     let (mut r, _) = selectable_text_host();
     r.input("long-press", 500.0, 500.0, 0, None);
     assert!(r.take_scene_events().iter().all(|e| e.event != "HOLD"));
+}
+
+fn modifier_host() -> SceneHost {
+    let mut r = SceneHost::new();
+    r.set_scene(serde_json::json!({
+        "type": "canvas", "mode": "2d", "projection": "free", "camera": {"zoom": 1},
+        "pointerDownEvent": "DOWN", "pointerUpEvent": "UP", "pointerContextEvent": "CONTEXT",
+        "drawables": [{"type": "draw-shape", "id": "b", "shape": "rect", "anchor": "top-left",
+            "position": {"x": 0, "y": 0}, "width": 100, "height": 40, "fill": "#000000", "hit": true}]
+    }))
+    .unwrap();
+    r
+}
+
+#[test]
+fn a_press_carries_the_modifier_keys_the_host_reports() {
+    let mut r = modifier_host();
+    r.set_modifiers(true, false, false, true);
+    r.input("touch-down", 10.0, 10.0, 0, None);
+    let down = r.take_scene_events();
+    let press = down.iter().find(|e| e.event == "DOWN").expect("a press");
+    assert_eq!(press.payload["shift"], serde_json::json!(true));
+    assert_eq!(press.payload["meta"], serde_json::json!(true));
+    assert_eq!(press.payload["alt"], serde_json::json!(false));
+    r.input("touch-up", 10.0, 10.0, 0, None);
+    r.take_scene_events();
+    r.set_modifiers(false, false, false, false);
+    r.input("touch-down", 10.0, 10.0, 0, None);
+    let plain = r.take_scene_events();
+    let press = plain.iter().find(|e| e.event == "DOWN").expect("a press");
+    assert_eq!(press.payload["shift"], serde_json::json!(false), "control: released keys report false");
+}
+
+#[test]
+fn a_right_button_press_is_a_context_event_on_the_region_and_never_a_press() {
+    let mut r = modifier_host();
+    r.input("touch-down", 10.0, 10.0, 2, None);
+    let events = r.take_scene_events();
+    assert!(events.iter().any(|e| e.event == "CONTEXT" && e.payload["target"] == "b"), "{events:?}");
+    assert!(events.iter().all(|e| e.event != "DOWN"), "a right press is not a press: {events:?}");
+    r.input("touch-up", 10.0, 10.0, 2, None);
+    assert!(r.take_scene_events().iter().all(|e| e.event != "UP"), "nor is its release a release");
+}
+
+#[test]
+fn control_a_right_press_on_the_ground_sends_no_context() {
+    let mut r = modifier_host();
+    r.input("touch-down", 500.0, 500.0, 2, None);
+    assert!(r.take_scene_events().iter().all(|e| e.event != "CONTEXT"));
+}
+
+fn double_host(declared: bool) -> SceneHost {
+    let mut r = SceneHost::new();
+    let mut scene = serde_json::json!({
+        "type": "canvas", "mode": "2d", "projection": "free", "camera": {"zoom": 1},
+        "pointerDownEvent": "DOWN",
+        "drawables": [{"type": "draw-shape", "id": "node", "shape": "rect", "anchor": "top-left",
+            "position": {"x": 0, "y": 0}, "width": 100, "height": 40, "fill": "#000000", "hit": true}]
+    });
+    if declared {
+        scene["pointerDoubleEvent"] = serde_json::json!("DOUBLE");
+    }
+    r.set_scene(scene).unwrap();
+    r
+}
+
+#[test]
+fn a_double_tap_on_a_region_is_its_declared_double_event() {
+    let mut r = double_host(true);
+    r.set_modifiers(true, false, false, false);
+    r.input("double-tap", 10.0, 10.0, 0, None);
+    let events = r.take_scene_events();
+    let double = events.iter().find(|e| e.event == "DOUBLE").expect("a double on the region");
+    assert_eq!(double.payload["target"], serde_json::json!("node"));
+    assert_eq!(double.payload["shift"], serde_json::json!(true));
+}
+
+#[test]
+fn control_a_double_tap_off_every_region_or_without_the_event_fires_nothing() {
+    let mut r = double_host(true);
+    r.input("double-tap", 300.0, 300.0, 0, None);
+    assert!(r.take_scene_events().iter().all(|e| e.event != "DOUBLE"));
+    let mut undeclared = double_host(false);
+    undeclared.input("double-tap", 10.0, 10.0, 0, None);
+    assert!(undeclared.take_scene_events().is_empty());
 }

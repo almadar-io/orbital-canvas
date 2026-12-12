@@ -47,9 +47,9 @@ pub(super) fn packet_animation(
             None,
         )
     } else {
-        if animation.get("startMs").is_some_and(|v| !v.is_null()) {
-            return Err(invalid("animation.startMs", "a morphing animation on the paint clock plays from the scene's first frame and takes no startMs"));
-        }
+        // a `startMs` morph plays on the page's epoch clock from that instant (a merge that fuses when it happens);
+        // without one it plays on the paint clock from the scene's first frame
+        let start = orbital_canvas_base::animate::start_ms(animation).map_err(|e| invalid("animation.startMs", e))?;
         let duration = number("durationMs").filter(|d| *d > 0.0).ok_or_else(|| {
             invalid(
                 "animation.durationMs",
@@ -58,7 +58,10 @@ pub(super) fn packet_animation(
         })?;
         let looping = animation.get("loop").and_then(Value::as_bool) != Some(false);
         (
-            orbital_canvas_base::packet::AnimationClock::Time,
+            match start {
+                Some(start_ms) => orbital_canvas_base::packet::AnimationClock::Epoch { start_ms },
+                None => orbital_canvas_base::packet::AnimationClock::Time,
+            },
             duration,
             (!looping).then_some(1),
         )

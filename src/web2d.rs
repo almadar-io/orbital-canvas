@@ -107,6 +107,11 @@ impl WebSceneCanvas {
             .input_pointer(kind, x, y, button, None, i64::from(pointer_id));
     }
 
+    /// The modifier keys held now (shift, alt, ctrl, meta); every later pointer event carries them.
+    pub fn set_modifiers(&mut self, shift: bool, alt: bool, ctrl: bool, meta: bool) {
+        self.host.set_modifiers(shift, alt, ctrl, meta);
+    }
+
     /// The wheel at a point in CSS pixels with its pixel deltas; true when the canvas declares `wheelEvent`
     /// (the page must not take the wheel). `zoom` is a trackpad pinch or the wheel with Ctrl or Command held.
     pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32, zoom: bool) -> bool {

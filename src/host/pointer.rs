@@ -60,6 +60,9 @@ impl SceneHost {
         let (x, y) = self.to_packet_units(x, y);
         let emits = mappers::scene::emits_in(&self.double_hits, x, y).to_vec();
         self.scene_events.extend(emits);
+        if let Some(id) = self.region_at(x, y).map(|r| r.id.clone()) {
+            self.emit_pointer(&id, x, y, |e| &e.double, true);
+        }
     }
 
     /// A zoom-button press (`zoom-in` | `zoom-out` | `reset`) on a pannable scene; an unknown
@@ -98,6 +101,12 @@ impl SceneHost {
     /// `x`/`y` are logical points. A `touch-down` followed by a `touch-up` within [`TAP_SLOP`]
     /// is a tap: the scene's topmost tappable region under it queues its events for
     /// [`Self::take_scene_events`]; a `touch-up` that travelled farther is a drag and emits nothing.
+    /// The modifier keys held now, as the host knows them; every later pointer event carries them as `shift`,
+    /// `alt`, `ctrl` and `meta` until the host reports again.
+    pub fn set_modifiers(&mut self, shift: bool, alt: bool, ctrl: bool, meta: bool) {
+        self.modifiers = [shift, alt, ctrl, meta];
+    }
+
     pub fn input(
         &mut self,
         event_type: &str,
@@ -220,6 +229,15 @@ impl SceneHost {
         button: i32,
         key: Option<&str>,
     ) -> bool {
+        // the secondary button is the context gesture: the region under it hears `context`, and it never presses
+        if button == 2 {
+            if event_type == "touch-down" {
+                if let Some(id) = self.region_at(x, y).map(|r| r.id.clone()) {
+                    self.emit_pointer(&id, x, y, |e| &e.context, true);
+                }
+            }
+            return true;
+        }
         if self.scroll_touch(event_type, x, y) {
             return true;
         }
@@ -327,6 +345,11 @@ impl SceneHost {
                     if let Some(touches) = &self.touch_payload {
                         payload["touches"] = touches.clone();
                     }
+                    let [shift, alt, ctrl, meta] = self.modifiers;
+                    payload["shift"] = serde_json::json!(shift);
+                    payload["alt"] = serde_json::json!(alt);
+                    payload["ctrl"] = serde_json::json!(ctrl);
+                    payload["meta"] = serde_json::json!(meta);
                     // a press, move, release or hold on a hit draw-text carries the caret index nearest it (contract §11); a
                     // release or move past the text clamps to its nearest line and edge
                     if let Some(index) = with_index
