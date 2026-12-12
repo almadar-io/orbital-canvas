@@ -543,7 +543,7 @@ fn rotating_a_circle_keeps_an_arc_and_rotating_an_ellipse_flattens_it() {
 fn text_and_lines_scale_and_fade_with_the_group() {
     let cmds = vec![
         DrawCommand::Text {
-            color_runs: Vec::new(),
+            runs: Vec::new(),
             rotation: 0.0,
             text: "x".into(),
             pos: Vec2 { x: 70.0, y: 40.0 },
@@ -1181,7 +1181,7 @@ fn faded_text_wraps_only_with_a_halo() {
         weight: Default::default(),
         halo,
         family: Default::default(),
-        color_runs: Vec::new(),
+        runs: Vec::new(),
         rotation: 0.0,
     };
     let halo = Some(Halo {

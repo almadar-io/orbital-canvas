@@ -66,7 +66,7 @@ pub(super) fn path_bounds(segments: &[PathSegment], stroke: Option<&Stroke>) -> 
 /// The most text ink bounds the cache holds before it starts over.
 const TEXT_BOUNDS_CACHE_ENTRIES: usize = 16_384;
 
-type TextBoundsKey = (String, u32, u32, u32, u8, bool, Family);
+type TextBoundsKey = (String, u32, u32, u32, u8, bool, Family, Vec<RunKey>);
 
 /// Ink bounds of placed texts by their inputs, valid for one (font generation, asset generation).
 #[derive(Default)]
@@ -117,6 +117,7 @@ pub(super) fn text_ink_bounds(
     align: TextAlign,
     bold: bool,
     family: Family,
+    runs: &[TextRun],
 ) -> Option<[f32; 4]> {
     let generations = (font_generation(), crate::asset::generation());
     let align_code = match align {
@@ -132,6 +133,7 @@ pub(super) fn text_ink_bounds(
         align_code,
         bold,
         family,
+        run_keys(runs),
     );
     let cached = text_bounds_cache()
         .lock()
@@ -140,7 +142,7 @@ pub(super) fn text_ink_bounds(
     if let Some(bounds) = cached {
         return bounds;
     }
-    let bounds = text_path(text, pos, size, align, bold, family)
+    let bounds = text_path(text, pos, size, align, bold, family, runs)
         .and_then(|paths| paths.bounds())
         .map(|b| [b.left(), b.top(), b.right(), b.bottom()]);
     text_bounds_cache()
@@ -182,8 +184,9 @@ pub fn command_bounds(command: &DrawCommand) -> RunBounds {
             halo,
             family,
             rotation,
+            runs,
             ..
-        } => match text_ink_bounds(text, *pos, *size, *align, *weight >= 600, *family) {
+        } => match text_ink_bounds(text, *pos, *size, *align, *weight >= 600, *family, runs) {
             Some([left, top, right, bottom]) => {
                 let reach = halo.as_ref().map(|h| h.width).unwrap_or(0.0) + size * 0.05 + 1.0;
                 let (sin, cos) = rotation.sin_cos();

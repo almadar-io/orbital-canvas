@@ -738,7 +738,7 @@ pub fn paint(shape: &Shape, ctx: &PaintCtx, out: &mut Vec<DrawCommand>) {
             });
             let (tx, ty) = xf.p(x, y);
             out.push(DrawCommand::Text {
-                color_runs: Vec::new(),
+                runs: Vec::new(),
                 rotation: 0.0,
                 text,
                 pos: Vec2 { x: tx, y: ty },

@@ -45,11 +45,11 @@ pub(super) fn read_halo(
 
 /// A `draw-text`'s `colorRuns`: character ranges `[from, to)` of `text`, sorted and apart, each with its own colour
 /// (its alpha scaled by `opacity`, as the node's own colour is).
-pub(super) fn read_color_runs(
+pub(super) fn read_runs(
     node: &Value,
     text: &str,
     opacity: f32,
-) -> Result<Vec<ColorRun>, CanvasSceneError> {
+) -> Result<Vec<TextRun>, CanvasSceneError> {
     let items = match node.get("colorRuns") {
         None | Some(Value::Null) => return Ok(Vec::new()),
         Some(Value::Array(items)) => items,
@@ -61,7 +61,7 @@ pub(super) fn read_color_runs(
         }
     };
     let length = text.chars().count();
-    let mut runs: Vec<ColorRun> = Vec::with_capacity(items.len());
+    let mut runs: Vec<TextRun> = Vec::with_capacity(items.len());
     for (i, item) in items.iter().enumerate() {
         let index = |field: &str| match item.get(field).and_then(Value::as_f64) {
             Some(v) if v.is_finite() && v >= 0.0 && v.fract() == 0.0 => Ok(v as usize),
@@ -108,20 +108,20 @@ pub(super) fn read_color_runs(
             ));
         };
         color[3] *= opacity;
-        runs.push(ColorRun { from, to, color });
+        runs.push(TextRun { from, to, color, weight: None, italic: false, family: None });
     }
     Ok(runs)
 }
 
 /// The runs that fall on the line of `len` characters starting at index `start` of the text, as indices of that line.
-pub(super) fn runs_on_line(runs: &[ColorRun], start: usize, len: usize) -> Vec<ColorRun> {
+pub(super) fn runs_on_line(runs: &[TextRun], start: usize, len: usize) -> Vec<TextRun> {
     runs.iter()
         .filter_map(|run| {
             let (from, to) = (run.from.max(start), run.to.min(start + len));
-            (from < to).then_some(ColorRun {
+            (from < to).then_some(TextRun {
                 from: from - start,
                 to: to - start,
-                color: run.color,
+                ..*run
             })
         })
         .collect()
@@ -186,15 +186,15 @@ pub(super) fn paint_text(
     let bold = weight >= 600;
     let editing = TextEditing::read(node)?;
     let halo = read_halo(node, get_f32(node, "opacity", 1.0))?;
-    let color_runs: Vec<ColorRun> = read_color_runs(node, text, get_f32(node, "opacity", 1.0))?
+    let runs: Vec<TextRun> = read_runs(node, text, get_f32(node, "opacity", 1.0))?
         .into_iter()
-        .map(|run| ColorRun {
+        .map(|run| TextRun {
             from: editing.shown_index(run.from),
             to: editing.shown_index(run.to),
-            color: run.color,
+            ..run
         })
         .collect();
-    if reveal.is_some() && !color_runs.is_empty() {
+    if reveal.is_some() && !runs.is_empty() {
         return Err(invalid(
             "colorRuns",
             "a text with a reveal paints one colour; colorRuns cannot combine with reveal",
@@ -319,8 +319,8 @@ pub(super) fn paint_text(
                     weight,
                     halo,
                     family,
-                    color_runs: runs_on_line(
-                        &color_runs,
+                    runs: runs_on_line(
+                        &runs,
                         paragraph.starts[i],
                         line.chars().count(),
                     ),
@@ -530,7 +530,7 @@ pub(super) fn paint_text(
             weight,
             halo,
             family,
-            color_runs: color_runs.clone(),
+            runs: runs.clone(),
             rotation: 0.0,
         });
     }
