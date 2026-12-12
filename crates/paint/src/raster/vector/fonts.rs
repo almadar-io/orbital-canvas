@@ -143,6 +143,7 @@ pub(super) fn features_for(id: FontId) -> &'static [rustybuzz::Feature] {
 pub(super) struct UrlFace {
     pub(super) url: String,
     pub(super) bold: bool,
+    pub(super) italic: bool,
     pub(super) face: Option<&'static rustybuzz::Face<'static>>,
     pub(super) real_bold: bool,
 }
@@ -158,20 +159,24 @@ pub(super) fn url_faces() -> &'static UrlFaces {
 
 const WGHT: rustybuzz::ttf_parser::Tag = rustybuzz::ttf_parser::Tag::from_bytes(b"wght");
 
-/// The face of the theme family `id` at regular or bold weight once its file has loaded (the fetch starts on first
-/// ask). A face is keyed by its URL, so a family name pointed at a new file never reuses the old file's glyphs.
-pub(super) fn url_font(id: u16, bold: bool) -> Option<FontId> {
+/// The face of the theme family `id` at regular or bold weight, upright or from the italic file the theme declares
+/// (upright when it declares none), once its file has loaded (the fetch starts on first ask). A face is keyed by its URL, so a family name pointed at a new file never reuses the old file's glyphs.
+pub(super) fn url_font(id: u16, bold: bool, italic: bool) -> Option<FontId> {
     let file = orbital_canvas_base::faces::face_file(id)?;
+    let (url, italic) = match (italic, file.italic_url) {
+        (true, Some(italic_url)) => (italic_url, true),
+        _ => (file.url, false),
+    };
     let found = |faces: &[UrlFace]| {
         faces
             .iter()
-            .position(|f| f.url == file.url && f.bold == bold)
+            .position(|f| f.url == url && f.bold == bold && f.italic == italic)
             .map(|i| (i, faces[i].face.is_some()))
     };
     if let Some((i, ok)) = url_faces().read().ok().and_then(|f| found(&f)) {
         return ok.then_some(FontId::Url(i as u16));
     }
-    let bytes = crate::asset::asset_bytes(&file.url)?;
+    let bytes = crate::asset::asset_bytes(&url)?;
     let mut faces = url_faces().write().ok()?;
     if let Some((i, ok)) = found(&faces) {
         return ok.then_some(FontId::Url(i as u16));
@@ -191,11 +196,12 @@ pub(super) fn url_font(id: u16, bold: bool) -> Option<FontId> {
         &*Box::leak(Box::new(f))
     });
     if face.is_none() {
-        tracing::warn!(url = %file.url, "theme font file is not a font face");
+        tracing::warn!(url = %url, "theme font file is not a font face");
     }
     faces.push(UrlFace {
-        url: file.url,
+        url,
         bold,
+        italic,
         face,
         real_bold,
     });

@@ -279,12 +279,19 @@ fn is_zero_angle(angle: &f32) -> bool {
     *angle == 0.0
 }
 
-/// The characters `from..to` (indices into a `Text`'s `text`, half-open) paint in `color`.
+/// The characters `from..to` (indices into a `Text`'s `text`, half-open) paint in `color`, and, when given, in their own
+/// `weight`, in the family's italic face, or in their own `family`; what a run leaves out stays the text's.
 #[derive(Debug, Copy, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ColorRun {
+pub struct TextRun {
     pub from: usize,
     pub to: usize,
     pub color: [f32; 4],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<u16>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub italic: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<TextFamily>,
 }
 
 /// Outline drawn under text.
@@ -563,7 +570,7 @@ pub enum DrawCommand {
         family: TextFamily,
         /// Parts of the line that paint in their own colour, by character index into `text`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        color_runs: Vec<ColorRun>,
+        runs: Vec<TextRun>,
         /// Radians the glyph outlines turn about `pos`; a rotated `draw-group` carries its rotation here.
         #[serde(default, skip_serializing_if = "is_zero_angle")]
         rotation: f32,

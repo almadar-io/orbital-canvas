@@ -7,7 +7,13 @@ Every open gap this repo owns lives here. This file is the source of truth; the 
 - **Codes:** new gaps use this repo's prefix `G-ORBITAL-GAME-RENDERER-`. Take the "Next code" below, then bump it in the same edit. Codes are never reused or renamed.
 - **Close by deleting.** Remove the entry in the same commit as the fix.
 
-Next code: `G-ORBITAL-GAME-RENDERER-040`
+Next code: `G-ORBITAL-GAME-RENDERER-041`
+
+- **G-ORBITAL-GAME-RENDERER-040** [mechanical] — The canvas semantic node (`semantic` on a drawable, read in map/src/canvas2d/game_canvas_2d) carries `checked` and `expanded` but no `pressed` or `current`. A Rasm toggle button or the current tab of a nav bar therefore can't be announced as pressed or current. std-rasm-pressable's new `selected` state (P-080, 2026-12-12) sets `checked: true` as a stand-in, which assistive technology reads as "checked". Fix: add `pressed : boolean?` and `current : boolean?` (aria-pressed, aria-current) to the semantic node on every host, then switch std-rasm-pressable to them. Kernel/shell freeze: this belongs to the erlang branch, and the workaround stands on main. Rung: (1) the drawable's semantic type.
+  Severity: medium.
+  Root cause: one-off.
+  Evidence: observed.
+  Validate-preventable: no.
 
 - **G-ORBITAL-GAME-RENDERER-039** [mechanical] — `diagram::svg_atoms::tests::svg_pulse_frame_at_zero_differs_from_the_frame_at_half_a_period` fails on main (2026-11-29, `crates/patterns/src/diagram/svg_atoms.rs:944`): the svg pulse atom's frame at t=0 equals its frame at half a period, so the pulse does not move. Found in the full `cargo test -p orbital-canvas-patterns` run after the zoom-wheel change, which does not touch svg_atoms (last changed in ff64e73). Reproduce: `cargo test -p orbital-canvas-patterns svg_pulse_frame_at_zero`. Prevention rung: (3) the verifiers (this unit test already catches it). Severity: low. Root cause: one-off.
 

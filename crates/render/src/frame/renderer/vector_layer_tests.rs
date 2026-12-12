@@ -420,7 +420,7 @@ fn text_packet(commands: Vec<DrawCommand>) -> GameRenderPacket {
 
 fn word(text: &str, x: f32, y: f32, size: f32) -> DrawCommand {
     DrawCommand::Text {
-        color_runs: Vec::new(),
+        runs: Vec::new(),
         rotation: 0.0,
         text: text.into(),
         pos: Vec2 { x, y },
@@ -530,7 +530,7 @@ fn atlas_glyph_instances_carry_their_runs_colour() {
         orbital_canvas_paint::vector::Family::Sans,
     )
     .width;
-    let run = |runs: Vec<orbital_canvas_base::packet::ColorRun>| match word("WWW", 4.0, 60.0, 40.0)
+    let run = |runs: Vec<orbital_canvas_base::packet::TextRun>| match word("WWW", 4.0, 60.0, 40.0)
     {
         DrawCommand::Text {
             text,
@@ -551,7 +551,7 @@ fn atlas_glyph_instances_carry_their_runs_colour() {
             weight,
             halo,
             family,
-            color_runs: runs,
+            runs: runs,
             rotation: 0.0,
         },
         other => other,
@@ -567,10 +567,13 @@ fn atlas_glyph_instances_carry_their_runs_colour() {
     };
     let Some(striped) = draw(
         &mut r,
-        &text_packet(vec![run(vec![orbital_canvas_base::packet::ColorRun {
+        &text_packet(vec![run(vec![orbital_canvas_base::packet::TextRun {
             from: 1,
             to: 2,
             color: BLUE,
+            weight: None,
+            italic: false,
+            family: None,
         }])]),
         SIDE,
     ) else {
@@ -823,7 +826,7 @@ fn stroke_and_text_commands_draw() {
         }),
     };
     let text = DrawCommand::Text {
-        color_runs: Vec::new(),
+        runs: Vec::new(),
         rotation: 0.0,
         text: "W".into(),
         pos: Vec2 { x: 8.0, y: 8.0 },

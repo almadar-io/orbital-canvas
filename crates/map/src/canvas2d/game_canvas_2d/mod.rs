@@ -19,7 +19,7 @@
 use crate::error::CanvasSceneError;
 use crate::scene::Measured;
 use orbital_canvas_base::packet::{
-    ColorRun, DrawCommand, FillPattern, GameRenderPacket, Gradient, GradientStop, LineCap,
+    TextRun, DrawCommand, FillPattern, GameRenderPacket, Gradient, GradientStop, LineCap,
     LineJoin, PathSegment, Rect, SdfKind, SdfMaterial, SdfShadow, SdfStroke, Stroke, TextAlign,
     Vec2,
 };

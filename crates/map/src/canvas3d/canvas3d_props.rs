@@ -434,7 +434,7 @@ fn label(
     colors: &OverlayColors,
 ) -> DrawCommand {
     DrawCommand::Text {
-        color_runs: Vec::new(),
+        runs: Vec::new(),
         rotation: 0.0,
         text,
         pos,

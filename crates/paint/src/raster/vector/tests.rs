@@ -100,7 +100,7 @@ fn a_shadow_reaches_three_spreads_past_its_shapes_and_a_run_is_their_union() {
 #[test]
 fn text_is_bounded_by_its_glyph_outlines_and_a_command_of_unknown_reach_spans_anywhere() {
     let word = DrawCommand::Text {
-        color_runs: Vec::new(),
+        runs: Vec::new(),
         rotation: 0.0,
         text: "Orb".into(),
         pos: Vec2 { x: 100.0, y: 50.0 },
@@ -276,7 +276,7 @@ fn a_shadow_paints_the_coverage_in_its_color_blurred_past_the_edge() {
 
 fn bounds_text(s: &str, x: f32, size: f32) -> DrawCommand {
     DrawCommand::Text {
-        color_runs: Vec::new(),
+        runs: Vec::new(),
         rotation: 0.0,
         text: s.into(),
         pos: Vec2 { x, y: 30.0 },
@@ -297,12 +297,12 @@ fn text_bounds_are_the_same_from_the_cache_as_outlined_afresh() {
     let second = command_bounds(&cmd);
     assert_eq!(first, second);
     let pos = Vec2 { x: 12.0, y: 30.0 };
-    let direct = text_path(word, pos, 18.0, TextAlign::Left, false, Family::Sans)
+    let direct = text_path(word, pos, 18.0, TextAlign::Left, false, Family::Sans, &[])
         .and_then(|p| p.bounds())
         .map(|b| [b.left(), b.top(), b.right(), b.bottom()]);
     assert!(direct.is_some());
     assert_eq!(
-        text_ink_bounds(word, pos, 18.0, TextAlign::Left, false, Family::Sans),
+        text_ink_bounds(word, pos, 18.0, TextAlign::Left, false, Family::Sans, &[]),
         direct
     );
     assert!(text_bounds_cache_len() > 0);
@@ -336,14 +336,14 @@ fn edge_text_with_no_outline_has_no_bounds_and_that_is_cached_too() {
     assert_eq!(command_bounds(&empty), RunBounds::Empty);
     let pos = Vec2 { x: 12.0, y: 30.0 };
     assert_eq!(
-        text_ink_bounds("", pos, 18.0, TextAlign::Left, false, Family::Sans),
+        text_ink_bounds("", pos, 18.0, TextAlign::Left, false, Family::Sans, &[]),
         None
     );
 }
 
 fn ink_top(text: &str, weight: u16) -> Option<u32> {
     let cmd = DrawCommand::Text {
-        color_runs: Vec::new(),
+        runs: Vec::new(),
         rotation: 0.0,
         text: text.into(),
         pos: Vec2 { x: 40.0, y: 40.0 },
@@ -593,7 +593,7 @@ fn ink(data: &[u8], w: u32, h: u32) -> Option<(u32, u32, u32, u32)> {
 
 fn text(s: &str, x: f32, align: TextAlign) -> DrawCommand {
     DrawCommand::Text {
-        color_runs: Vec::new(),
+        runs: Vec::new(),
         rotation: 0.0,
         text: s.into(),
         pos: Vec2 { x, y: 20.0 },
@@ -647,7 +647,7 @@ fn text_is_vertically_centered_on_the_anchor() {
 fn halo_adds_ink_around_the_glyph() {
     let plain = text("o", 10.0, TextAlign::Left);
     let haloed = DrawCommand::Text {
-        color_runs: Vec::new(),
+        runs: Vec::new(),
         rotation: 0.0,
         text: "o".into(),
         pos: Vec2 { x: 10.0, y: 20.0 },
@@ -1062,7 +1062,7 @@ fn the_serif_family_draws_its_own_face_and_sans_does_not() {
 #[test]
 fn a_text_command_with_the_serif_family_lays_out_in_the_serif_face() {
     let at = Vec2 { x: 0.0, y: 0.0 };
-    let layout = |family| text_layout("Hg", at, 24.0, TextAlign::Left, false, family).unwrap();
+    let layout = |family| text_layout("Hg", at, 24.0, TextAlign::Left, false, family, &[]).unwrap();
     assert!(layout(Family::Serif)
         .shaped
         .glyphs
@@ -1164,7 +1164,7 @@ fn display_and_body_cover_latin_and_the_arabic_letters() {
 
 const BLUE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
-fn colored(text: &str, runs: Vec<ColorRun>) -> DrawCommand {
+fn colored(text: &str, runs: Vec<TextRun>) -> DrawCommand {
     DrawCommand::Text {
         text: text.into(),
         pos: Vec2 { x: 4.0, y: 30.0 },
@@ -1174,7 +1174,7 @@ fn colored(text: &str, runs: Vec<ColorRun>) -> DrawCommand {
         weight: 400,
         halo: None,
         family: orbital_canvas_base::packet::TextFamily::Sans,
-        color_runs: runs,
+        runs: runs,
         rotation: 0.0,
     }
 }
@@ -1187,10 +1187,13 @@ fn a_run_inside_right_to_left_text_colours_the_glyphs_of_its_characters() {
         text,
         &shaped,
         RED,
-        &[ColorRun {
+        &[TextRun {
             from: 1,
             to: 4,
             color: BLUE,
+            weight: None,
+            italic: false,
+            family: None,
         }],
     );
     let first = shaped.clusters.iter().find(|c| c.bytes.start == 0).unwrap();
@@ -1225,10 +1228,13 @@ fn a_run_inside_right_to_left_text_colours_the_glyphs_of_its_characters() {
         text,
         &shaped,
         RED,
-        &[ColorRun {
+        &[TextRun {
             from: 4,
             to: 5,
             color: BLUE,
+            weight: None,
+            italic: false,
+            family: None,
         }],
     );
     assert_eq!(
@@ -1242,7 +1248,7 @@ fn a_run_inside_right_to_left_text_colours_the_glyphs_of_its_characters() {
 fn the_cpu_text_layer_fills_each_glyph_in_its_runs_colour() {
     let cell = shape("W", 24.0, false, Family::Sans).width;
     let drawn =
-        |runs: Vec<ColorRun>| rasterize(&[&colored("WWW", runs)], 100, 50, 1.0, 1.0).unwrap();
+        |runs: Vec<TextRun>| rasterize(&[&colored("WWW", runs)], 100, 50, 1.0, 1.0).unwrap();
     let inner = |data: &[u8], k: u32| -> Vec<[u8; 4]> {
         let x0 = (4.0 + cell * (k as f32 + 0.25)) as u32;
         let x1 = (4.0 + cell * (k as f32 + 0.75)) as u32;
@@ -1252,10 +1258,13 @@ fn the_cpu_text_layer_fills_each_glyph_in_its_runs_colour() {
             .filter(|p| p[3] == 255)
             .collect()
     };
-    let striped = drawn(vec![ColorRun {
+    let striped = drawn(vec![TextRun {
         from: 1,
         to: 2,
         color: BLUE,
+        weight: None,
+        italic: false,
+        family: None,
     }]);
     for (k, want) in [
         (0, [255, 0, 0, 255]),
@@ -1280,7 +1289,7 @@ fn a_theme_face_draws_from_its_file_once_loaded_and_from_its_generic_face_before
         .unwrap_or_else(|e| e.into_inner());
     let url = "test://fonts/theme-face-mono.ttf";
     let family =
-        orbital_canvas_base::faces::register_face("Theme Face Test", url, Family::Serif).unwrap();
+        orbital_canvas_base::faces::register_face("Theme Face Test", url, None, Family::Serif).unwrap();
     crate::asset::register_asset("test://fonts/theme-face-other.ttf", MONO_BYTES.into(), None);
     let before = shape("Ab", 16.0, false, family);
     assert!(
@@ -1322,7 +1331,7 @@ fn a_theme_face_draws_from_its_file_once_loaded_and_from_its_generic_face_before
 
 fn word_turned(rotation: f32) -> DrawCommand {
     DrawCommand::Text {
-        color_runs: Vec::new(),
+        runs: Vec::new(),
         rotation,
         text: "Orb".into(),
         pos: Vec2 { x: 100.0, y: 50.0 },
@@ -1393,7 +1402,13 @@ fn rotated_text_paints_ink_where_the_turned_glyphs_fall_and_not_where_they_were(
 fn shaping_is_kept_by_its_inputs_until_a_font_or_asset_arrives() {
     let mut cache = shaping::ShapeCache::default();
     let key =
-        |size: f32, bold: bool| ("cache probe".to_owned(), size.to_bits(), bold, Family::Sans);
+        |size: f32, bold: bool| (
+            "cache probe".to_owned(),
+            size.to_bits(),
+            bold,
+            Family::Sans,
+            Vec::new(),
+        );
     let shaped = shape_uncached("cache probe", 23.5, false, Family::Sans);
     assert!(
         cache.get((1, 1), &key(23.5, false)).is_none(),
@@ -1520,7 +1535,7 @@ fn a_scaled_layer_is_bounded_where_its_scale_and_offset_put_it() {
 
 fn emoji_text(s: &str, color: [f32; 4]) -> DrawCommand {
     DrawCommand::Text {
-        color_runs: Vec::new(),
+        runs: Vec::new(),
         rotation: 0.0,
         text: s.into(),
         pos: Vec2 { x: 4.0, y: 24.0 },
@@ -1604,7 +1619,7 @@ fn edge_emoji_in_a_sentence_keeps_the_letters_latin() {
 #[test]
 fn edge_an_emoji_only_text_has_ink_bounds_and_a_halo_does_not_hide_it() {
     let pos = Vec2 { x: 4.0, y: 24.0 };
-    let b = text_ink_bounds("😀", pos, 32.0, TextAlign::Left, false, Family::Sans)
+    let b = text_ink_bounds("😀", pos, 32.0, TextAlign::Left, false, Family::Sans, &[])
         .expect("an emoji has bounds");
     assert!(b[2] > b[0] && b[3] > b[1]);
     let mut haloed = emoji_text("😀", RED);
@@ -1632,7 +1647,7 @@ fn edge_a_faded_emoji_paints_at_the_text_alpha() {
 fn an_emoji_draws_within_its_advance_so_a_following_space_shows() {
     let pos = Vec2 { x: 0.0, y: 24.0 };
     let shaped = shape("😀", 32.0, false, Family::Sans);
-    let ink = text_ink_bounds("😀", pos, 32.0, TextAlign::Left, false, Family::Sans).unwrap();
+    let ink = text_ink_bounds("😀", pos, 32.0, TextAlign::Left, false, Family::Sans, &[]).unwrap();
     assert!(
         ink[0] >= -1.0 && ink[2] <= shaped.width + 1.0,
         "ink {ink:?} advance {}",
@@ -1646,4 +1661,107 @@ fn an_emoji_draws_within_its_advance_so_a_following_space_shows() {
         a.x,
         ink[2]
     );
+}
+
+fn styled(from: usize, to: usize, weight: Option<u16>, italic: bool, family: Option<Family>) -> TextRun {
+    TextRun {
+        from,
+        to,
+        color: [0.0, 0.0, 0.0, 1.0],
+        weight,
+        italic,
+        family,
+    }
+}
+
+#[test]
+fn a_bold_run_marks_only_its_own_glyphs_bold() {
+    let shaped = shape_styled("abcd", 16.0, false, Family::Sans, &[styled(1, 3, Some(700), false, None)]);
+    let bold: Vec<bool> = shaped.glyphs.iter().map(|g| g.bold).collect();
+    assert_eq!(bold, vec![false, true, true, false]);
+    let plain = shape_styled("abcd", 16.0, false, Family::Sans, &[]);
+    assert!(
+        plain.glyphs.iter().all(|g| !g.bold),
+        "control: with no runs no glyph is bold"
+    );
+}
+
+#[test]
+fn a_regular_run_inside_bold_text_takes_its_own_weight() {
+    let shaped = shape_styled("abcd", 16.0, true, Family::Sans, &[styled(0, 2, Some(400), false, None)]);
+    let bold: Vec<bool> = shaped.glyphs.iter().map(|g| g.bold).collect();
+    assert_eq!(bold, vec![false, false, true, true]);
+}
+
+#[test]
+fn a_family_run_shapes_its_characters_in_that_family() {
+    let shaped = shape_styled("ab", 16.0, false, Family::Sans, &[styled(1, 2, None, false, Some(Family::Mono))]);
+    assert_eq!(fonts_of(&shaped), vec![FontId::Latin, FontId::Mono]);
+}
+
+#[test]
+fn a_bold_run_on_a_face_without_real_bold_strokes_only_that_run() {
+    let regular = text_path("abcd", Vec2 { x: 0.0, y: 20.0 }, 16.0, TextAlign::Left, false, Family::Sans, &[])
+        .expect("paths");
+    assert!(regular.faux_bold.is_none(), "control: no bold run, nothing to thicken");
+    let one = text_path(
+        "abcd",
+        Vec2 { x: 0.0, y: 20.0 },
+        16.0,
+        TextAlign::Left,
+        false,
+        Family::Sans,
+        &[styled(1, 2, Some(700), false, None)],
+    )
+    .expect("paths");
+    let faux = one.faux_bold.expect("the bold run is thickened");
+    let all = one.all.expect("all glyphs");
+    assert!(
+        faux.bounds().width() < all.bounds().width() / 2.0,
+        "only the one bold glyph is in the faux-bold path"
+    );
+}
+
+#[test]
+fn an_italic_run_draws_from_the_theme_s_italic_file_and_upright_without_one() {
+    let _font = FONT_GENERATION_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let upright = "test://fonts/italic-test-upright.ttf";
+    let italic = "test://fonts/italic-test-italic.ttf";
+    let family = orbital_canvas_base::faces::register_face(
+        "Italic Run Test",
+        upright,
+        Some(italic),
+        Family::Sans,
+    )
+    .unwrap();
+    crate::asset::register_asset(upright, MONO_BYTES.into(), None);
+    crate::asset::register_asset(italic, SERIF_REGULAR_BYTES.into(), None);
+    let shaped = shape_styled("ab", 16.0, false, family, &[styled(1, 2, None, true, None)]);
+    let (a, b) = (shaped.glyphs[0].font, shaped.glyphs[1].font);
+    assert!(
+        matches!(a, FontId::Url(_)) && matches!(b, FontId::Url(_)) && a != b,
+        "the italic run uses the italic file's face: {a:?} {b:?}"
+    );
+    let none = orbital_canvas_base::faces::register_face(
+        "Italic Run Test No Italic",
+        upright,
+        None,
+        Family::Sans,
+    )
+    .unwrap();
+    let flat = shape_styled("ab", 16.0, false, none, &[styled(1, 2, None, true, None)]);
+    assert_eq!(
+        flat.glyphs[0].font, flat.glyphs[1].font,
+        "control: a family with no italic file paints the italic run upright"
+    );
+}
+
+#[test]
+fn styled_shapes_are_cached_apart_from_plain_shapes_of_the_same_text() {
+    let plain = shape("abcd", 16.0, false, Family::Sans);
+    let bold = shape_styled("abcd", 16.0, false, Family::Sans, &[styled(0, 4, Some(700), false, None)]);
+    assert!(plain.glyphs.iter().all(|g| !g.bold));
+    assert!(bold.glyphs.iter().all(|g| g.bold));
 }

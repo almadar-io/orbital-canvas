@@ -416,14 +416,14 @@ impl GlyphPass {
             weight,
             halo: None,
             family,
-            color_runs,
+            runs,
             rotation: 0.0,
         } = command
         else {
             return None;
         };
         let bold = *weight >= 600;
-        let layout = vector::text_layout(text, *pos, *size, *align, bold, *family)?;
+        let layout = vector::text_layout(text, *pos, *size, *align, bold, *family, runs)?;
         if layout
             .shaped
             .glyphs
@@ -438,7 +438,7 @@ impl GlyphPass {
         }
         let size_q = (px * QUARTERS).round().max(1.0) as u32;
         let clamp = |c: [f32; 4]| c.map(|v| v.clamp(0.0, 1.0));
-        let colors = vector::glyph_colors(text, &layout.shaped, *color, color_runs);
+        let colors = vector::glyph_colors(text, &layout.shaped, *color, runs);
         let (tw, th) = (target.0 as f32, target.1 as f32);
         let quarter = |v: f32| {
             let q = (v * QUARTERS).round() as i64;
@@ -452,7 +452,7 @@ impl GlyphPass {
                 font: g.font,
                 gid: g.gid,
                 size: size_q,
-                faux_bold: bold && g.font.faux_bold(),
+                faux_bold: g.bold && g.font.faux_bold(),
                 qx,
                 qy,
             };

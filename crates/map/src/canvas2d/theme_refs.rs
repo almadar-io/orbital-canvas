@@ -63,7 +63,8 @@ fn register_families(theme: &Value) -> Vec<(&'static str, String)> {
                 .unwrap_or("sans-serif");
             let family = font.get("family").and_then(Value::as_str).unwrap_or("");
             let file = font.get("file").and_then(Value::as_str).unwrap_or("");
-            let named = register_face(family, file, generic_family(generic)).is_some();
+            let italic = font.get("italicFile").and_then(Value::as_str);
+            let named = register_face(family, file, italic, generic_family(generic)).is_some();
             Some((
                 *keyword,
                 if named {
@@ -230,5 +231,28 @@ mod tests {
             orbital_canvas_base::faces::face_named("theme refs test display"),
             Some(TextFamily::Face(_))
         ));
+    }
+
+    #[test]
+    fn a_theme_font_s_italic_file_is_registered_with_its_family() {
+        let theme = json!({ "fonts": { "body": { "family": "Theme Refs Test Italic Body", "file": "https://a/body.ttf", "italicFile": "https://a/body-italic.ttf", "generic": "sans-serif" } } });
+        let mut props = json!({ "drawables": [{ "type": "draw-text", "font": "400 16px body" }] });
+        apply(props.as_object_mut().unwrap(), &theme);
+        let Some(TextFamily::Face(id)) = orbital_canvas_base::faces::face_named("theme refs test italic body") else {
+            panic!("the family is not registered")
+        };
+        let file = orbital_canvas_base::faces::face_file(id).unwrap();
+        assert_eq!(file.italic_url.as_deref(), Some("https://a/body-italic.ttf"));
+    }
+
+    #[test]
+    fn a_theme_font_without_an_italic_file_registers_no_italic() {
+        let theme = json!({ "fonts": { "body": { "family": "Theme Refs Test Upright Body", "file": "https://a/upright.ttf", "generic": "sans-serif" } } });
+        let mut props = json!({ "drawables": [] });
+        apply(props.as_object_mut().unwrap(), &theme);
+        let Some(TextFamily::Face(id)) = orbital_canvas_base::faces::face_named("theme refs test upright body") else {
+            panic!("the family is not registered")
+        };
+        assert_eq!(orbital_canvas_base::faces::face_file(id).unwrap().italic_url, None);
     }
 }

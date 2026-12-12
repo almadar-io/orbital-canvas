@@ -4,7 +4,7 @@
 //! not elapsed and a finished animation all draw it unchanged.
 
 use crate::packet::{
-    Animation, AnimationClock, ColorRun, DrawCommand, Easing, FillPattern, GameRenderPacket,
+    Animation, AnimationClock, TextRun, DrawCommand, Easing, FillPattern, GameRenderPacket,
     Gradient, Halo, PathSegment, Stroke, Vec2,
 };
 use serde_json::Value;
@@ -753,7 +753,7 @@ impl Xform {
                 weight,
                 halo,
                 family,
-                color_runs,
+                runs,
                 rotation,
             } => DrawCommand::Text {
                 text: text.clone(),
@@ -764,9 +764,9 @@ impl Xform {
                 weight: *weight,
                 rotation: *rotation + self.sin.atan2(self.cos),
                 family: *family,
-                color_runs: color_runs
+                runs: runs
                     .iter()
-                    .map(|run| ColorRun {
+                    .map(|run| TextRun {
                         color: self.color(run.color),
                         ..*run
                     })

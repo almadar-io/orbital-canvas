@@ -321,16 +321,16 @@ const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
 const BLUE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
-fn text_commands(p: &GameRenderPacket) -> Vec<(String, [f32; 4], Vec<ColorRun>)> {
+fn text_commands(p: &GameRenderPacket) -> Vec<(String, [f32; 4], Vec<TextRun>)> {
     p.draw_commands
         .iter()
         .filter_map(|c| match c {
             DrawCommand::Text {
                 text,
                 color,
-                color_runs,
+                runs,
                 ..
-            } => Some((text.clone(), *color, color_runs.clone())),
+            } => Some((text.clone(), *color, runs.clone())),
             _ => None,
         })
         .collect()
@@ -356,10 +356,13 @@ fn a_colour_run_colours_exactly_its_characters_and_the_rest_keeps_the_base_colou
     assert_eq!(cmds[0].1, WHITE, "the node's own colour stays the base");
     assert_eq!(
         cmds[0].2,
-        vec![ColorRun {
+        vec![TextRun {
             from: 1,
             to: 3,
             color: RED
+            weight: None,
+            italic: false,
+            family: None,
         }]
     );
     let shaped = orbital_canvas_paint::vector::shape("abcd", 20.0, false, TextFamily::Sans);
@@ -384,7 +387,7 @@ fn control_a_text_without_colour_runs_is_the_packet_it_was_and_serializes_no_run
     );
     assert!(text_commands(&plain)[0].2.is_empty());
     let wire = serde_json::to_value(&plain.draw_commands).unwrap();
-    assert!(!wire.to_string().contains("color_runs"), "{wire}");
+    assert!(!wire.to_string().contains("runs"), "{wire}");
 }
 
 #[test]
@@ -395,15 +398,21 @@ fn adjacent_colour_runs_each_take_their_own_colour() {
     assert_eq!(
         runs,
         &vec![
-            ColorRun {
+            TextRun {
                 from: 0,
                 to: 2,
                 color: RED
+                weight: None,
+                italic: false,
+                family: None,
             },
-            ColorRun {
+            TextRun {
                 from: 2,
                 to: 3,
                 color: BLUE
+                weight: None,
+                italic: false,
+                family: None,
             }
         ]
     );
@@ -428,26 +437,35 @@ fn a_colour_run_across_a_wrapped_line_break_splits_into_each_lines_own_indices()
     assert_eq!(lines, vec!["aaa", "bbb", "ccc"]);
     assert_eq!(
         cmds[0].2,
-        vec![ColorRun {
+        vec![TextRun {
             from: 2,
             to: 3,
             color: RED
+            weight: None,
+            italic: false,
+            family: None,
         }]
     );
     assert_eq!(
         cmds[1].2,
-        vec![ColorRun {
+        vec![TextRun {
             from: 0,
             to: 3,
             color: RED
+            weight: None,
+            italic: false,
+            family: None,
         }]
     );
     assert_eq!(
         cmds[2].2,
-        vec![ColorRun {
+        vec![TextRun {
             from: 0,
             to: 1,
             color: RED
+            weight: None,
+            italic: false,
+            family: None,
         }],
         "the run ends one character into the last line"
     );
@@ -469,10 +487,13 @@ fn a_colour_run_after_a_hard_newline_counts_the_newline_as_a_character() {
     assert_eq!(cmds[1].0, "cd");
     assert_eq!(
         cmds[1].2,
-        vec![ColorRun {
+        vec![TextRun {
             from: 0,
             to: 1,
             color: RED
+            weight: None,
+            italic: false,
+            family: None,
         }]
     );
 }
@@ -504,10 +525,13 @@ fn a_colour_run_stays_on_its_characters_when_a_preedit_is_shown_before_them() {
     assert_eq!(cmd.0, "aXb");
     assert_eq!(
         cmd.2,
-        vec![ColorRun {
+        vec![TextRun {
             from: 2,
             to: 3,
             color: RED
+            weight: None,
+            italic: false,
+            family: None,
         }],
         "the run covers b, not the preedit"
     );

@@ -312,9 +312,10 @@ pub fn text_layout(
     align: TextAlign,
     bold: bool,
     family: Family,
+    runs: &[TextRun],
 ) -> Option<TextLayout> {
     let base = face()?;
-    let shaped = shape(text, size, bold, family);
+    let shaped = shape_styled(text, size, bold, family, runs);
     let x0 = match align {
         TextAlign::Left => pos.x,
         TextAlign::Center => pos.x - shaped.width / 2.0,
@@ -329,7 +330,7 @@ pub fn text_layout(
     })
 }
 
-/// Outline of `text` placed by [`text_layout`]. Bold glyphs from faces without a real bold are
+/// Outline of `text` placed by [`text_layout`], styled by `runs`. Bold glyphs from faces without a real bold are
 /// returned apart so the caller can thicken them.
 pub(super) fn text_path(
     text: &str,
@@ -338,12 +339,13 @@ pub(super) fn text_path(
     align: TextAlign,
     bold: bool,
     family: Family,
+    runs: &[TextRun],
 ) -> Option<TextPaths> {
     let TextLayout {
         shaped,
         x0,
         baseline,
-    } = text_layout(text, pos, size, align, bold, family)?;
+    } = text_layout(text, pos, size, align, bold, family, runs)?;
     let mut all = PathBuilder::new();
     let mut faux = PathBuilder::new();
     let mut color = Vec::new();
@@ -367,7 +369,7 @@ pub(super) fn text_path(
             id,
             &mut GlyphOutline::new(&mut all, x0 + g.x, baseline + g.y, scale),
         );
-        if bold && g.font.faux_bold() {
+        if g.bold && g.font.faux_bold() {
             face.outline_glyph(
                 id,
                 &mut GlyphOutline::new(&mut faux, x0 + g.x, baseline + g.y, scale),
@@ -390,7 +392,7 @@ pub fn glyph_colors(
     text: &str,
     shaped: &Shaped,
     base: [f32; 4],
-    runs: &[ColorRun],
+    runs: &[TextRun],
 ) -> Vec<[f32; 4]> {
     let mut colors = vec![base; shaped.glyphs.len()];
     if runs.is_empty() {
@@ -418,13 +420,13 @@ pub(super) fn text_paths_by_color(
     bold: bool,
     family: Family,
     base: [f32; 4],
-    runs: &[ColorRun],
+    runs: &[TextRun],
 ) -> Option<Vec<([f32; 4], TextPaths)>> {
     let TextLayout {
         shaped,
         x0,
         baseline,
-    } = text_layout(text, pos, size, align, bold, family)?;
+    } = text_layout(text, pos, size, align, bold, family, runs)?;
     let colors = glyph_colors(text, &shaped, base, runs);
     let mut groups: Vec<([f32; 4], PathBuilder, PathBuilder, Vec<ColorGlyph>)> = Vec::new();
     for (g, color) in shaped.glyphs.iter().zip(colors) {
@@ -454,7 +456,7 @@ pub(super) fn text_paths_by_color(
             id,
             &mut GlyphOutline::new(&mut groups[at].1, x0 + g.x, baseline + g.y, scale),
         );
-        if bold && g.font.faux_bold() {
+        if g.bold && g.font.faux_bold() {
             face.outline_glyph(
                 id,
                 &mut GlyphOutline::new(&mut groups[at].2, x0 + g.x, baseline + g.y, scale),

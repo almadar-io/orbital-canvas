@@ -10,6 +10,8 @@ pub struct PlacedGlyph {
     pub gid: u16,
     pub x: f32,
     pub y: f32,
+    /// Shaped at a bold weight: a face without a real bold is thickened by stroking.
+    pub bold: bool,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -33,10 +35,10 @@ pub struct ShapedCluster {
 
 /// The face for `c` in `script`: the mono face when asked and it covers `c`, bundled Arabic, the bundled face when its cmap covers the
 /// char, the emoji face when it covers the char, a host face for the script, else the bundled face (`.notdef`) with the script noted.
-pub(super) fn char_font(c: char, script: Script, bold: bool, family: Family) -> FontId {
+pub(super) fn char_font(c: char, script: Script, bold: bool, italic: bool, family: Family) -> FontId {
     let family = match family {
         Family::Face(id) => {
-            if let Some(url) = url_font(id, bold)
+            if let Some(url) = url_font(id, bold, italic)
                 .filter(|f| font_for(*f).is_some_and(|f| f.glyph_index(c).is_some()))
             {
                 return url;
@@ -113,33 +115,52 @@ fn continues_emoji(c: char) -> bool {
 /// following one when the text opens with them). A char the emoji face covers takes it when the emoji presentation
 /// selector follows, and an emoji sequence stays in one face so its ligature (a family, a skin tone) shapes whole.
 pub(super) fn char_fonts(text: &str, bold: bool, family: Family) -> Vec<FontId> {
+    char_styles(text, bold, family, &[]).into_iter().map(|(font, _)| font).collect()
+}
+
+/// The style a run gives the character at `index`, else the text's own `bold` and `family`, upright.
+fn style_at(index: usize, bold: bool, family: Family, runs: &[TextRun]) -> (bool, bool, Family) {
+    match runs.iter().find(|r| r.from <= index && index < r.to) {
+        Some(run) => (
+            run.weight.map_or(bold, |w| w >= 600),
+            run.italic,
+            run.family.unwrap_or(family),
+        ),
+        None => (bold, false, family),
+    }
+}
+
+/// Face and boldness per char, each char styled by the run over it ([`style_at`]); see [`char_fonts`].
+pub(super) fn char_styles(text: &str, bold: bool, family: Family, runs: &[TextRun]) -> Vec<(FontId, bool)> {
     let chars: Vec<char> = text.chars().collect();
     let scripts: Vec<Script> = chars.iter().map(|c| c.script()).collect();
     let neutral = |s: Script| matches!(s, Script::Common | Script::Inherited);
     let first = scripts.iter().copied().find(|s| !neutral(*s));
     let mut current = first.unwrap_or(Script::Latin);
-    let mut fonts: Vec<FontId> = chars
+    let mut styles: Vec<(FontId, bool)> = chars
         .iter()
         .zip(&scripts)
-        .map(|(c, s)| {
+        .enumerate()
+        .map(|(i, (c, s))| {
             if !neutral(*s) {
                 current = *s;
             }
-            char_font(*c, current, bold, family)
+            let (bold, italic, family) = style_at(i, bold, family, runs);
+            (char_font(*c, current, bold, italic, family), bold)
         })
         .collect();
     for i in 0..chars.len() {
         if chars.get(i + 1) == Some(&'\u{FE0F}') && emoji_covers(chars[i]) {
-            fonts[i] = FontId::Emoji;
+            styles[i].0 = FontId::Emoji;
         }
         if i > 0
-            && fonts[i - 1] == FontId::Emoji
+            && styles[i - 1].0 == FontId::Emoji
             && (continues_emoji(chars[i]) || (chars[i - 1] == '\u{200D}' && emoji_covers(chars[i])))
         {
-            fonts[i] = FontId::Emoji;
+            styles[i].0 = FontId::Emoji;
         }
     }
-    fonts
+    styles
 }
 
 /// Shape `text` at `size` into glyphs laid out left to right in visual order.
@@ -147,10 +168,26 @@ pub fn shape(text: &str, size: f32, bold: bool, family: Family) -> Shaped {
     shape_in(text, size, bold, family)
 }
 
+/// [`shape`] with `runs` giving parts of the text their own weight, italic or family ([`TextRun`]).
+pub fn shape_styled(text: &str, size: f32, bold: bool, family: Family, runs: &[TextRun]) -> Shaped {
+    shape_keyed(text, size, bold, family, runs)
+}
+
 /// The most shaped texts the cache holds before it starts over.
 const SHAPE_CACHE_ENTRIES: usize = 16_384;
 
-pub(crate) type ShapeKey = (String, u32, bool, Family);
+/// A run's style in a cache key: its range, weight, italic and family (its colour does not change the shape).
+pub(crate) type RunKey = (usize, usize, Option<u16>, bool, Option<Family>);
+
+pub(crate) type ShapeKey = (String, u32, bool, Family, Vec<RunKey>);
+
+/// The runs that change how text shapes, as cache-key parts.
+pub(crate) fn run_keys(runs: &[TextRun]) -> Vec<RunKey> {
+    runs.iter()
+        .filter(|r| r.weight.is_some() || r.italic || r.family.is_some())
+        .map(|r| (r.from, r.to, r.weight, r.italic, r.family))
+        .collect()
+}
 
 /// Shaped texts by their inputs, valid for one (font generation, asset generation): a face that loads, or a theme
 /// face's file that arrives, can change how the same text shapes.
@@ -192,8 +229,18 @@ fn shape_cache() -> &'static Mutex<ShapeCache> {
 
 /// [`shape`] in a generic family, kept by its inputs until a font or an asset (a theme face's file) arrives.
 pub fn shape_in(text: &str, size: f32, bold: bool, family: Family) -> Shaped {
+    shape_keyed(text, size, bold, family, &[])
+}
+
+fn shape_keyed(text: &str, size: f32, bold: bool, family: Family, runs: &[TextRun]) -> Shaped {
     let generations = (font_generation(), crate::asset::generation());
-    let key = (text.to_owned(), size.to_bits(), bold, family);
+    let key = (
+        text.to_owned(),
+        size.to_bits(),
+        bold,
+        family,
+        run_keys(runs),
+    );
     let cached = shape_cache()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -201,7 +248,7 @@ pub fn shape_in(text: &str, size: f32, bold: bool, family: Family) -> Shaped {
     if let Some(shaped) = cached {
         return shaped;
     }
-    let shaped = shape_uncached(text, size, bold, family);
+    let shaped = shape_uncached_styled(text, size, bold, family, runs);
     shape_cache()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -210,31 +257,41 @@ pub fn shape_in(text: &str, size: f32, bold: bool, family: Family) -> Shaped {
 }
 
 pub(crate) fn shape_uncached(text: &str, size: f32, bold: bool, family: Family) -> Shaped {
+    shape_uncached_styled(text, size, bold, family, &[])
+}
+
+pub(crate) fn shape_uncached_styled(
+    text: &str,
+    size: f32,
+    bold: bool,
+    family: Family,
+    runs: &[TextRun],
+) -> Shaped {
     let mut out = Shaped::default();
     if text.is_empty() {
         return out;
     }
-    let fonts = char_fonts(text, bold, family);
-    let font_at = |byte: usize| fonts[text[..byte].chars().count()];
+    let styles = char_styles(text, bold, family, runs);
+    let font_at = |byte: usize| styles[text[..byte].chars().count()];
     let info = BidiInfo::new(text, None);
     let mut pen = 0.0f32;
     for para in &info.paragraphs {
         let (levels, runs) = info.visual_runs(para, para.range.clone());
         for run in runs {
             let rtl = levels[run.start].is_rtl();
-            let mut pieces: Vec<(FontId, Range<usize>)> = Vec::new();
+            let mut pieces: Vec<((FontId, bool), Range<usize>)> = Vec::new();
             for (i, c) in text[run.clone()].char_indices() {
                 let at = run.start + i;
-                let font = font_at(at);
+                let style = font_at(at);
                 match pieces.last_mut() {
-                    Some((f, r)) if *f == font => r.end = at + c.len_utf8(),
-                    _ => pieces.push((font, at..at + c.len_utf8())),
+                    Some((s, r)) if *s == style => r.end = at + c.len_utf8(),
+                    _ => pieces.push((style, at..at + c.len_utf8())),
                 }
             }
             if rtl {
                 pieces.reverse();
             }
-            for (font, range) in pieces {
+            for ((font, glyph_bold), range) in pieces {
                 let Some(face) = font_for(font) else { continue };
                 let scale = size / face.units_per_em() as f32;
                 let mut buffer = UnicodeBuffer::new();
@@ -268,6 +325,7 @@ pub(crate) fn shape_uncached(text: &str, size: f32, bold: bool, family: Family) 
                         gid: info.glyph_id as u16,
                         x: pen + pos.x_offset as f32 * scale,
                         y: -(pos.y_offset as f32) * scale,
+                        bold: glyph_bold,
                     });
                     pen += advance;
                 }

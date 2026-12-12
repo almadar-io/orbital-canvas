@@ -402,15 +402,15 @@ mod tests {
         use orbital_canvas_base::faces::register_face;
         use orbital_canvas_base::packet::TextFamily;
 
-        register_face("faces loading test inline", "data:font/ttf;base64,AAAA", TextFamily::Sans).unwrap();
+        register_face("faces loading test inline", "data:font/ttf;base64,AAAA", None, TextFamily::Sans).unwrap();
         assert!(!faces_loading(), "control: a face whose file is already here is not loading");
 
         let held_url = held.display().to_string();
-        register_face("faces loading test held", &held_url, TextFamily::Sans).unwrap();
+        register_face("faces loading test held", &held_url, None, TextFamily::Sans).unwrap();
         assert!(faces_loading(), "a face no text has drawn yet is asked for and loads, like an @font-face");
 
         let gone = dir.join("gone.ttf").display().to_string();
-        register_face("faces loading test gone", &gone, TextFamily::Sans).unwrap();
+        register_face("faces loading test gone", &gone, None, TextFamily::Sans).unwrap();
         std::thread::spawn({
             let held = held.clone();
             move || std::fs::write(held, b"not a font").unwrap()

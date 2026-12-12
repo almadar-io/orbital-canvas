@@ -14,7 +14,7 @@
 //! `.notdef` box.
 
 use orbital_canvas_base::packet::{
-    ColorRun, DrawCommand, FillPattern, Gradient, GradientStop, LineCap, LineJoin, PathSegment,
+    TextRun, DrawCommand, FillPattern, Gradient, GradientStop, LineCap, LineJoin, PathSegment,
     Rect, Stroke, TextAlign, Vec2,
 };
 use rustybuzz::{Direction, UnicodeBuffer};
@@ -154,7 +154,7 @@ fn draw_command(pixmap: &mut Pixmap, command: &DrawCommand, ts: Transform) {
             weight,
             halo,
             family,
-            color_runs,
+            runs,
             rotation,
         } => {
             let ts = if *rotation == 0.0 {
@@ -167,7 +167,7 @@ fn draw_command(pixmap: &mut Pixmap, command: &DrawCommand, ts: Transform) {
                 ))
             };
             let bold = *weight >= 600;
-            let Some(paths) = text_path(text, *pos, *size, *align, bold, *family) else {
+            let Some(paths) = text_path(text, *pos, *size, *align, bold, *family, runs) else {
                 return;
             };
             if let (Some(h), Some(path)) = (halo, &paths.all) {
@@ -181,10 +181,10 @@ fn draw_command(pixmap: &mut Pixmap, command: &DrawCommand, ts: Transform) {
                 };
                 pixmap.stroke_path(path, &paint(h.color), &sk_stroke(&stroke), ts, None);
             }
-            if color_runs.is_empty() {
+            if runs.is_empty() {
                 fill_text(pixmap, &paths, *c, *size, ts);
             } else if let Some(groups) =
-                text_paths_by_color(text, *pos, *size, *align, bold, *family, *c, color_runs)
+                text_paths_by_color(text, *pos, *size, *align, bold, *family, *c, runs)
             {
                 for (color, group) in &groups {
                     fill_text(pixmap, group, *color, *size, ts);
