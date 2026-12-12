@@ -2933,7 +2933,7 @@ mod contrast_audit {
             weight,
             halo,
             family: Default::default(),
-            color_runs: Vec::new(),
+            runs: Vec::new(),
             rotation: 0.0,
         }
     }

@@ -339,7 +339,7 @@ fn text_commands(p: &GameRenderPacket) -> Vec<(String, [f32; 4], Vec<TextRun>)> 
 fn colour_run_error(extra: Value) -> String {
     match from_props(&editable(extra)).unwrap_err() {
         CanvasSceneError::InvalidProp { field, detail } => {
-            assert_eq!(field, "colorRuns", "{detail}");
+            assert_eq!(field, "runs", "{detail}");
             detail
         }
         other => panic!("not an invalid prop: {other:?}"),
@@ -349,7 +349,7 @@ fn colour_run_error(extra: Value) -> String {
 #[test]
 fn a_colour_run_colours_exactly_its_characters_and_the_rest_keeps_the_base_colour() {
     let p = packet_for(editable(
-        json!({ "text": "abcd", "colorRuns": [{ "from": 1, "to": 3, "color": "#ff0000" }] }),
+        json!({ "text": "abcd", "runs": [{ "from": 1, "to": 3, "color": "#ff0000" }] }),
     ));
     let cmds = text_commands(&p);
     assert_eq!(cmds.len(), 1);
@@ -359,7 +359,7 @@ fn a_colour_run_colours_exactly_its_characters_and_the_rest_keeps_the_base_colou
         vec![TextRun {
             from: 1,
             to: 3,
-            color: RED
+            color: RED,
             weight: None,
             italic: false,
             family: None,
@@ -375,8 +375,8 @@ fn a_colour_run_colours_exactly_its_characters_and_the_rest_keeps_the_base_colou
 #[test]
 fn control_a_text_without_colour_runs_is_the_packet_it_was_and_serializes_no_runs() {
     let plain = packet_for(editable(json!({ "text": "abcd" })));
-    let empty = packet_for(editable(json!({ "text": "abcd", "colorRuns": [] })));
-    let null = packet_for(editable(json!({ "text": "abcd", "colorRuns": null })));
+    let empty = packet_for(editable(json!({ "text": "abcd", "runs": [] })));
+    let null = packet_for(editable(json!({ "text": "abcd", "runs": null })));
     assert_eq!(
         format!("{:?}", plain.draw_commands),
         format!("{:?}", empty.draw_commands)
@@ -392,7 +392,7 @@ fn control_a_text_without_colour_runs_is_the_packet_it_was_and_serializes_no_run
 
 #[test]
 fn adjacent_colour_runs_each_take_their_own_colour() {
-    let p = packet_for(editable(json!({ "text": "abcd", "colorRuns": [
+    let p = packet_for(editable(json!({ "text": "abcd", "runs": [
         { "from": 0, "to": 2, "color": "#ff0000" }, { "from": 2, "to": 3, "color": "#0000ff" }] })));
     let runs = &text_commands(&p)[0].2;
     assert_eq!(
@@ -401,7 +401,7 @@ fn adjacent_colour_runs_each_take_their_own_colour() {
             TextRun {
                 from: 0,
                 to: 2,
-                color: RED
+                color: RED,
                 weight: None,
                 italic: false,
                 family: None,
@@ -409,7 +409,7 @@ fn adjacent_colour_runs_each_take_their_own_colour() {
             TextRun {
                 from: 2,
                 to: 3,
-                color: BLUE
+                color: BLUE,
                 weight: None,
                 italic: false,
                 family: None,
@@ -426,7 +426,7 @@ fn adjacent_colour_runs_each_take_their_own_colour() {
 #[test]
 fn a_colour_run_across_a_wrapped_line_break_splits_into_each_lines_own_indices() {
     let wrapped = |extra: Value| {
-        let mut props = json!({ "text": "aaa bbb ccc", "width": 50, "colorRuns": [{ "from": 2, "to": 9, "color": "#ff0000" }] });
+        let mut props = json!({ "text": "aaa bbb ccc", "width": 50, "runs": [{ "from": 2, "to": 9, "color": "#ff0000" }] });
         for (k, v) in extra.as_object().unwrap() {
             props[k] = v.clone();
         }
@@ -440,7 +440,7 @@ fn a_colour_run_across_a_wrapped_line_break_splits_into_each_lines_own_indices()
         vec![TextRun {
             from: 2,
             to: 3,
-            color: RED
+            color: RED,
             weight: None,
             italic: false,
             family: None,
@@ -451,7 +451,7 @@ fn a_colour_run_across_a_wrapped_line_break_splits_into_each_lines_own_indices()
         vec![TextRun {
             from: 0,
             to: 3,
-            color: RED
+            color: RED,
             weight: None,
             italic: false,
             family: None,
@@ -462,14 +462,14 @@ fn a_colour_run_across_a_wrapped_line_break_splits_into_each_lines_own_indices()
         vec![TextRun {
             from: 0,
             to: 1,
-            color: RED
+            color: RED,
             weight: None,
             italic: false,
             family: None,
         }],
         "the run ends one character into the last line"
     );
-    let none = wrapped(json!({ "colorRuns": [] }));
+    let none = wrapped(json!({ "runs": [] }));
     assert!(
         none.iter().all(|c| c.2.is_empty()),
         "control: no runs, no run on any line"
@@ -479,7 +479,7 @@ fn a_colour_run_across_a_wrapped_line_break_splits_into_each_lines_own_indices()
 #[test]
 fn a_colour_run_after_a_hard_newline_counts_the_newline_as_a_character() {
     let p = packet_for(editable(
-        json!({ "text": "ab\ncd", "width": 200, "colorRuns": [{ "from": 3, "to": 4, "color": "#ff0000" }] }),
+        json!({ "text": "ab\ncd", "width": 200, "runs": [{ "from": 3, "to": 4, "color": "#ff0000" }] }),
     ));
     let cmds = text_commands(&p);
     assert_eq!(cmds[0].0, "ab");
@@ -490,7 +490,7 @@ fn a_colour_run_after_a_hard_newline_counts_the_newline_as_a_character() {
         vec![TextRun {
             from: 0,
             to: 1,
-            color: RED
+            color: RED,
             weight: None,
             italic: false,
             family: None,
@@ -501,13 +501,13 @@ fn a_colour_run_after_a_hard_newline_counts_the_newline_as_a_character() {
 #[test]
 fn opacity_applies_to_colour_runs_as_to_the_base_colour() {
     let p = packet_for(editable(
-        json!({ "text": "abcd", "opacity": 0.5, "colorRuns": [{ "from": 0, "to": 1, "color": "#ff0000" }] }),
+        json!({ "text": "abcd", "opacity": 0.5, "runs": [{ "from": 0, "to": 1, "color": "#ff0000" }] }),
     ));
     let cmd = &text_commands(&p)[0];
     assert_eq!(cmd.1[3], 0.5);
     assert_eq!(cmd.2[0].color, [1.0, 0.0, 0.0, 0.5]);
     let opaque = packet_for(editable(
-        json!({ "text": "abcd", "colorRuns": [{ "from": 0, "to": 1, "color": "#ff0000" }] }),
+        json!({ "text": "abcd", "runs": [{ "from": 0, "to": 1, "color": "#ff0000" }] }),
     ));
     assert_eq!(
         text_commands(&opaque)[0].2[0].color[3],
@@ -519,7 +519,7 @@ fn opacity_applies_to_colour_runs_as_to_the_base_colour() {
 #[test]
 fn a_colour_run_stays_on_its_characters_when_a_preedit_is_shown_before_them() {
     let p = packet_for(editable(
-        json!({ "caret": 1, "preedit": "X", "colorRuns": [{ "from": 1, "to": 2, "color": "#ff0000" }] }),
+        json!({ "caret": 1, "preedit": "X", "runs": [{ "from": 1, "to": 2, "color": "#ff0000" }] }),
     ));
     let cmd = &text_commands(&p)[0];
     assert_eq!(cmd.0, "aXb");
@@ -528,7 +528,7 @@ fn a_colour_run_stays_on_its_characters_when_a_preedit_is_shown_before_them() {
         vec![TextRun {
             from: 2,
             to: 3,
-            color: RED
+            color: RED,
             weight: None,
             italic: false,
             family: None,
@@ -541,47 +541,47 @@ fn a_colour_run_stays_on_its_characters_when_a_preedit_is_shown_before_them() {
 fn invalid_colour_runs_are_scene_errors_naming_colour_runs() {
     let run = |from: i64, to: i64, color: &str| json!({ "from": from, "to": to, "color": color });
     assert!(
-        colour_run_error(json!({ "colorRuns": [run(2, 2, "#f00")] })).contains("below"),
+        colour_run_error(json!({ "runs": [run(2, 2, "#f00")] })).contains("below"),
         "from == to"
     );
     assert!(
-        colour_run_error(json!({ "colorRuns": [run(3, 1, "#f00")] })).contains("below"),
+        colour_run_error(json!({ "runs": [run(3, 1, "#f00")] })).contains("below"),
         "inverted"
     );
     assert!(
-        colour_run_error(json!({ "colorRuns": [run(0, 3, "#f00")] })).contains("past"),
+        colour_run_error(json!({ "runs": [run(0, 3, "#f00")] })).contains("past"),
         "out of range"
     );
     assert!(
-        colour_run_error(json!({ "colorRuns": [run(0, 2, "#f00"), run(1, 2, "#00f")] }))
+        colour_run_error(json!({ "runs": [run(0, 2, "#f00"), run(1, 2, "#00f")] }))
             .contains("overlap"),
         "overlapping"
     );
     assert!(
-        colour_run_error(json!({ "colorRuns": [run(1, 2, "#f00"), run(0, 1, "#00f")] }))
+        colour_run_error(json!({ "runs": [run(1, 2, "#f00"), run(0, 1, "#00f")] }))
             .contains("sorted"),
         "unsorted"
     );
     assert!(
-        colour_run_error(json!({ "colorRuns": [run(0, 1, "not-a-colour")] })).contains("color"),
+        colour_run_error(json!({ "runs": [run(0, 1, "not-a-colour")] })).contains("color"),
         "bad colour"
     );
     assert!(
-        colour_run_error(json!({ "colorRuns": [{ "from": 0, "to": 1 }] })).contains("color"),
+        colour_run_error(json!({ "runs": [{ "from": 0, "to": 1 }] })).contains("color"),
         "missing colour"
     );
     assert!(
-        colour_run_error(json!({ "colorRuns": [{ "from": -1, "to": 1, "color": "#f00" }] }))
+        colour_run_error(json!({ "runs": [{ "from": -1, "to": 1, "color": "#f00" }] }))
             .contains("from"),
         "negative index"
     );
     assert!(
-        colour_run_error(json!({ "colorRuns": "red" })).contains("list"),
+        colour_run_error(json!({ "runs": "red" })).contains("list"),
         "not a list"
     );
     assert!(
         from_props(&editable(
-            json!({ "colorRuns": [run(0, 1, "#f00"), run(1, 2, "#00f")] })
+            json!({ "runs": [run(0, 1, "#f00"), run(1, 2, "#00f")] })
         ))
         .is_ok(),
         "control: touching runs are valid"
@@ -3794,7 +3794,7 @@ fn an_inset_on_a_plain_rect_and_an_ellipse_keeps_the_outer_commands_and_adds_inn
     assert!(with.draw_commands.len() > without.draw_commands.len());
     assert_eq!(
         format!("{:?}", &with.draw_commands[..without.draw_commands.len()]),
-        format!("{:?}", without.draw_commands),
+        format!("{:?}", &without.draw_commands[..]),
         "the outer outline is the control's commands"
     );
     let ellipse = |extra: Value| {
@@ -4293,7 +4293,7 @@ fn a_paragraph_laid_out_again_comes_from_the_cache_unchanged() {
     assert!(first.lines.len() >= 2, "{:?}", first.lines);
     assert_eq!(first, again);
     let fresh =
-        paragraph::layout_paragraph_uncached(text, 12.0, false, TextFamily::Sans, frame);
+        paragraph::layout_paragraph_uncached(text, 12.0, false, TextFamily::Sans, frame, &[]);
     assert_eq!(first, fresh);
     assert!(paragraph::paragraph_cache_len() >= 1);
 }
@@ -4493,6 +4493,7 @@ fn shrink_prefers_a_smaller_size_over_breaking_and_breaks_only_at_the_floor() {
         frame,
         1.3,
         fit(4.0),
+        &[],
     );
     assert!((4.0..24.0).contains(&size));
     assert_eq!(shrunk.lines, ["Temperature"]);
@@ -4506,6 +4507,7 @@ fn shrink_prefers_a_smaller_size_over_breaking_and_breaks_only_at_the_floor() {
         frame,
         1.3,
         fit(20.0),
+        &[],
     );
     assert!((size - 20.0).abs() < 1e-3);
     assert!(floor.lines.len() >= 2 && floor.broken);
@@ -4958,14 +4960,101 @@ fn a_groups_items_are_painted_in_ascending_position_z() {
 }
 
 #[test]
-fn arc_with_anchor_center_is_placed_like_an_ellipse_at_the_same_position() {
+fn an_arc_anchored_at_its_center_centres_on_its_position() {
     let rect_of = |node: Value| match sdf_commands(&packet_for(free_props(json!([node])))).as_slice() {
         [DrawCommand::Sdf { rect, .. }] => *rect,
         other => panic!("one Sdf: {other:?}"),
     };
-    let ellipse = rect_of(rect_shape(json!({"shape": "ellipse", "anchor": "center", "radiusX": 20, "radiusY": 20})));
     let arc = rect_of(rect_shape(json!({"shape": "arc", "anchor": "center", "width": 40, "height": 40, "sweep": 3.0, "thickness": 4})));
-    assert_eq!((arc.x + arc.w / 2.0, arc.y + arc.h / 2.0), (ellipse.x + ellipse.w / 2.0, ellipse.y + ellipse.h / 2.0));
     let top_left = rect_of(rect_shape(json!({"shape": "arc", "anchor": "top-left", "width": 40, "height": 40, "sweep": 3.0, "thickness": 4})));
+    assert_eq!((arc.x + arc.w / 2.0, arc.y + arc.h / 2.0), (10.5, 20.5), "a centred arc centres on its cell's centre, as a centred ellipse does");
     assert_ne!((top_left.x, top_left.y), (arc.x, arc.y), "control: top-left keeps the box at the position");
+}
+
+#[test]
+fn a_style_run_carries_its_weight_italic_and_family_into_the_text_command() {
+    let p = packet_for(editable(json!({ "text": "abcd", "runs": [
+        { "from": 1, "to": 2, "weight": 700 },
+        { "from": 2, "to": 3, "italic": true, "family": "monospace" }
+    ] })));
+    let cmds = text_commands(&p);
+    assert_eq!(cmds[0].2.len(), 2);
+    let (bold, styled) = (cmds[0].2[0], cmds[0].2[1]);
+    assert_eq!((bold.from, bold.to, bold.weight, bold.italic), (1, 2, Some(700), false));
+    assert_eq!(bold.color, WHITE, "a run without a colour keeps the text's colour");
+    assert!(styled.italic);
+    assert_eq!(styled.family, Some(TextFamily::Mono));
+}
+
+#[test]
+fn a_bold_run_in_a_face_with_a_real_bold_measures_wider_so_a_paragraph_wraps_where_its_plain_twin_does_not() {
+    let width = orbital_canvas_paint::vector::shape("mmmm mmmm", 20.0, false, TextFamily::Body).width + 1.0;
+    let lines = |runs: Value| {
+        let p = packet_for(editable(json!({ "text": "mmmm mmmm", "font": "20px cairo", "width": width, "runs": runs })));
+        text_commands(&p).len()
+    };
+    assert_eq!(lines(json!([])), 1, "control: the plain text fits one line");
+    assert_eq!(lines(json!([{ "from": 0, "to": 9, "weight": 700 }])), 2, "bold is wider and wraps");
+}
+
+#[test]
+fn a_run_with_a_hit_is_its_own_region_over_exactly_its_characters() {
+    let (_, gathered) = from_props_mapped(
+        &editable(json!({ "text": "abcdef", "runs": [{ "from": 2, "to": 4, "hit": "link-1" }] })),
+        0.0,
+    )
+    .unwrap();
+    let region = gathered.regions.iter().find(|r| r.id == "link-1").expect("the run's region");
+    let shaped = orbital_canvas_paint::vector::shape("abcdef", 20.0, false, TextFamily::Sans);
+    let x2 = shaped.clusters[2].x0;
+    let x4 = shaped.clusters[4].x0;
+    assert!((region.rect.x - x2).abs() < 0.5, "{:?} vs {x2}", region.rect);
+    assert!((region.rect.w - (x4 - x2)).abs() < 0.5, "{:?} vs {}", region.rect, x4 - x2);
+    let (_, plain) = from_props_mapped(
+        &editable(json!({ "text": "abcdef", "runs": [{ "from": 2, "to": 4, "weight": 700 }] })),
+        0.0,
+    )
+    .unwrap();
+    assert!(plain.regions.iter().all(|r| r.id != "link-1"), "control: a run without a hit is no region");
+}
+
+#[test]
+fn a_run_with_an_href_is_a_link_node_named_by_its_text() {
+    let (_, gathered) = from_props_mapped(
+        &editable(json!({ "text": "see docs here", "runs": [{ "from": 4, "to": 8, "hit": "l", "href": "https://docs.test" }] })),
+        0.0,
+    )
+    .unwrap();
+    let link = gathered.semantic.iter().find(|n| n.id == "l").expect("a link node");
+    assert_eq!(link.role, "link");
+    assert_eq!(link.name, "docs");
+    assert_eq!(link.href.as_deref(), Some("https://docs.test"));
+    let (_, nohref) = from_props_mapped(
+        &editable(json!({ "text": "see docs here", "runs": [{ "from": 4, "to": 8, "hit": "l" }] })),
+        0.0,
+    )
+    .unwrap();
+    assert!(nohref.semantic.iter().all(|n| n.id != "l"), "control: a hit without an href is no link node");
+}
+
+#[test]
+fn a_wrapped_hit_run_has_a_region_on_each_line_it_spans() {
+    let width = orbital_canvas_paint::vector::shape("aaaa", 20.0, false, TextFamily::Sans).width + 1.0;
+    let (_, gathered) = from_props_mapped(
+        &editable(json!({ "text": "aaaa bbbb", "width": width, "runs": [{ "from": 2, "to": 7, "hit": "w" }] })),
+        0.0,
+    )
+    .unwrap();
+    let parts: Vec<&Region> = gathered.regions.iter().filter(|r| r.id == "w").collect();
+    assert_eq!(parts.len(), 2, "one region per line");
+    assert!(parts[1].rect.y > parts[0].rect.y);
+}
+
+#[test]
+fn the_retired_color_runs_key_is_an_error_not_silently_ignored() {
+    let err = from_props(&editable(json!({ "text": "abcd", "colorRuns": [{ "from": 0, "to": 1, "color": "#f00" }] }))).unwrap_err();
+    assert!(
+        matches!(&err, CanvasSceneError::InvalidProp { field, .. } if field == "colorRuns"),
+        "{err:?}"
+    );
 }

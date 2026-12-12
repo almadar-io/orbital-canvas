@@ -945,7 +945,7 @@ fn a_neutral_char_the_arabic_face_lacks_falls_back_to_a_face_that_carries_it() {
     let dot = '\u{B7}';
     let arabic_has = font_for(FontId::ArabicRegular).is_some_and(|f| f.glyph_index(dot).is_some());
     let latin_has = font_for(FontId::Latin).is_some_and(|f| f.glyph_index(dot).is_some());
-    let font = char_font(dot, Script::Arabic, false, Family::Sans);
+    let font = char_font(dot, Script::Arabic, false, false, Family::Sans);
     if arabic_has {
         assert_eq!(font, FontId::ArabicRegular);
     } else {

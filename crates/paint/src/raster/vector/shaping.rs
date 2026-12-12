@@ -180,12 +180,12 @@ pub fn shape_styled(text: &str, size: f32, bold: bool, family: Family, runs: &[T
 const SHAPE_CACHE_ENTRIES: usize = 16_384;
 
 /// A run's style in a cache key: its range, weight, italic and family (its colour does not change the shape).
-pub(crate) type RunKey = (usize, usize, Option<u16>, bool, Option<Family>);
+pub type RunKey = (usize, usize, Option<u16>, bool, Option<Family>);
 
 pub(crate) type ShapeKey = (String, u32, bool, Family, Vec<RunKey>);
 
 /// The runs that change how text shapes, as cache-key parts.
-pub(crate) fn run_keys(runs: &[TextRun]) -> Vec<RunKey> {
+pub fn run_keys(runs: &[TextRun]) -> Vec<RunKey> {
     runs.iter()
         .filter(|r| r.weight.is_some() || r.italic || r.family.is_some())
         .map(|r| (r.from, r.to, r.weight, r.italic, r.family))

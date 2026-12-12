@@ -182,13 +182,13 @@ fn probe_text(command: &DrawCommand, texts: &mut Vec<TextProbe>, seq: usize) {
         color,
         weight,
         halo,
-        color_runs,
+        runs,
         ..
     } = command
     else {
         return;
     };
-    if color[3] <= 0.0 && color_runs.iter().all(|run| run.color[3] <= 0.0) {
+    if color[3] <= 0.0 && runs.iter().all(|run| run.color[3] <= 0.0) {
         return;
     }
     let mut unhaloed = command.clone();
@@ -200,14 +200,14 @@ fn probe_text(command: &DrawCommand, texts: &mut Vec<TextProbe>, seq: usize) {
         return;
     };
     let mut colors = Vec::new();
-    let covered: usize = color_runs
+    let covered: usize = runs
         .iter()
         .map(|r| r.to.min(text.chars().count()).saturating_sub(r.from))
         .sum();
     if covered < text.chars().count() {
         colors.push(*color);
     }
-    for run in color_runs {
+    for run in runs {
         if !colors.contains(&run.color) {
             colors.push(run.color);
         }
