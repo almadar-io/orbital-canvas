@@ -153,6 +153,8 @@ pub struct SceneHost {
     pub(crate) touch_payload: Option<serde_json::Value>,
     /// The device of the pointer event being dispatched, carried in every pointer-region payload as `pointerKind`.
     pub(crate) pointer_kind: PointerKind,
+    /// The modifier keys the host reported as held (shift, alt, ctrl, meta), carried on every pointer event.
+    pub(crate) modifiers: [bool; 4],
     /// The page scroll of a canvas that declares `scroll`.
     pub(crate) page_scroll: PageScroll,
 }
@@ -226,6 +228,7 @@ impl SceneHost {
             primary_pointer: None,
             touch_payload: None,
             pointer_kind: PointerKind::Mouse,
+            modifiers: [false; 4],
             page_scroll: PageScroll::default(),
         }
     }

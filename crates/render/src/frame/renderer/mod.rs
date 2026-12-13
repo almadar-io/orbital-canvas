@@ -356,13 +356,20 @@ impl SharedDeviceRenderer {
         packet: &GameRenderPacket,
         target: &wgpu::Texture,
     ) -> bool {
+        self.render_commands_to_texture(packet, &packet.draw_commands, target)
+    }
+
+    /// [`Self::render_packet_to_texture`] of `commands` in place of the packet's own: a nested pass draws its
+    /// children where they stand, without copying them into a packet of their own.
+    pub(super) fn render_commands_to_texture(
+        &mut self,
+        packet: &GameRenderPacket,
+        commands: &[DrawCommand],
+        target: &wgpu::Texture,
+    ) -> bool {
         let has_area = packet.width > 0.0 && packet.height > 0.0;
-        if !has_area && !packet.draw_commands.is_empty() {
-            let blank = GameRenderPacket {
-                draw_commands: Vec::new().into(),
-                ..packet.clone()
-            };
-            return self.render_packet_to_texture(&blank, target);
+        if !has_area && !commands.is_empty() {
+            return self.render_commands_to_texture(packet, &[], target);
         }
         if self.render_depth == 0 {
             self.frame_epoch = self.use_clock;
@@ -380,8 +387,7 @@ impl SharedDeviceRenderer {
         self.render_depth += 1;
         let transient_mark = self.transient_len();
         let final_target = target;
-        let layer_set = packet
-            .draw_commands
+        let layer_set = commands
             .iter()
             .any(|c| matches!(c, DrawCommand::SdfBackdrop { .. }))
             .then(|| {
@@ -408,7 +414,7 @@ impl SharedDeviceRenderer {
         let mut clear_color = wgpu::Color::TRANSPARENT;
         let mut drew = false;
         let mut load_3d = false;
-        for command in &packet.draw_commands {
+        for command in commands {
             if let DrawCommand::Scene3D { scene } = command {
                 let renderer = self.scene3d.get_or_insert_with(|| {
                     crate::scene3d::Renderer3D::new(self.device.clone(), self.queue.clone())
@@ -435,7 +441,7 @@ impl SharedDeviceRenderer {
         let mut quad_batch: Vec<Vertex> = Vec::new();
         let mut vector_run: Vec<&DrawCommand> = Vec::new();
 
-        let mut pending = packet.draw_commands.iter().peekable();
+        let mut pending = commands.iter().peekable();
         while let Some(command) = pending.next() {
             match command {
                 DrawCommand::Faded {

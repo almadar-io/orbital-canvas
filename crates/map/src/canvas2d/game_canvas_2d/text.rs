@@ -308,6 +308,23 @@ pub(super) fn paint_text(
             None => (size, layout_paragraph_styled(text, size, bold, family, frame, &runs)),
         };
         let line_px = size * line_height;
+        let box_px = paragraph.lines.len() as f32 * line_px;
+        let sy = match node.get("baseline").and_then(Value::as_str) {
+            None | Some("top") => sy,
+            Some("middle") => sy - box_px / 2.0,
+            Some("bottom") => sy - box_px,
+            Some("alphabetic") => match orbital_canvas_paint::vector::text_font_metrics(size) {
+                Some((asc, desc)) => sy - (asc + desc) / 2.0 - line_px / 2.0,
+                None => sy,
+            },
+            Some(_) => {
+                gap_once(
+                    "text-baseline",
+                    "draw-text baseline is not carried by the native font pack",
+                );
+                sy
+            }
+        };
         let text_start = out.len();
         let revealed = reveal.as_ref().and_then(|reveal| {
             let lines: Vec<crate::text_reveal::Line> = paragraph
@@ -416,7 +433,9 @@ pub(super) fn paint_text(
         if let Some(id) = id {
             if hit_id(node).is_some() {
                 gathered.regions.push(Region {
+                    hit_text: hit_text(node),
                     origin: None,
+                    picker: None,
                     id: id.to_string(),
                     rect: Rect {
                         x: sx,
@@ -531,7 +550,9 @@ pub(super) fn paint_text(
             };
             if tracked {
                 gathered.regions.push(Region {
+                    hit_text: hit_text(node),
                     origin: None,
+                    picker: None,
                     id: id.to_string(),
                     rect: Rect {
                         x: left,
@@ -694,7 +715,9 @@ pub(super) fn push_run_hits(
                     h: line.height,
                 };
                 gathered.regions.push(Region {
+                    hit_text: None,
                     origin: None,
+                    picker: None,
                     id: hit.id.clone(),
                     rect,
                     rotation: 0.0,

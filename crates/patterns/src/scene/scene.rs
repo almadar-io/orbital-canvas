@@ -173,6 +173,8 @@ fn game_canvas_scene(
         leave: event("pointerLeaveEvent"),
         moved: event("pointerMoveEvent"),
         hold: event("pointerHoldEvent"),
+        context: event("pointerContextEvent"),
+        double: event("pointerDoubleEvent"),
     };
     MappedScene {
         pointer_regions: gathered
@@ -188,6 +190,8 @@ fn game_canvas_scene(
                 fixed: region.fixed,
                 drag: region.drag,
                 origin: region.origin,
+                hit_text: region.hit_text,
+                picker: region.picker,
             })
             .collect(),
         measured: gathered.measured,

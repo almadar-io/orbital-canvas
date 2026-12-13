@@ -251,17 +251,24 @@ impl Walk<'_> {
         let rotation = rotation.unwrap_or([0.0, -rotate.unwrap_or(0.0), 0.0]);
         let animated = self.animation(f, path)?;
         if let Some((declared, _)) = &animated {
-            // `Group3D` animates the transform alone; a material or opacity track belongs on a leaf mesh.
-            for track in MATERIAL_TRACKS {
+            // A group animates its transform and opacity; the other material tracks belong on a leaf mesh.
+            for track in MATERIAL_TRACKS.iter().filter(|t| **t != "opacity") {
                 if let Some((i, _)) = declared.values(track).first() {
                     return Err(bad(
                         &format!("{path}.animation.keyframes[{i}].{track}"),
-                        "a group animates only its transform (the three host ignores it)",
+                        "a group animates only its transform and opacity",
                     ));
                 }
             }
         }
         let state = animated.and_then(|(_, state)| state);
+        let node_opacity = opt_number(f, "opacity", path)?;
+        let opacity = state
+            .as_ref()
+            .and_then(|s| s.opacity)
+            .or(node_opacity)
+            .unwrap_or(1.0)
+            * opacity;
         let (offset, delta, scale) = match &state {
             Some(s) => (place.offset(s.offset), s.rotate, scale * s.scale),
             None => (DVec3::ZERO, [0.0; 3], scale),
@@ -274,7 +281,6 @@ impl Walk<'_> {
                 rotation[2] + delta[2],
             ])
             * DMat4::from_scale(DVec3::splat(scale));
-        let opacity = opt_number(f, "opacity", path)?.unwrap_or(1.0) * opacity;
         let items = present(f, "items").ok_or_else(|| bad(&join(path, "items"), "is required"))?;
         if !items.is_array() {
             return Err(bad(&join(path, "items"), "must be an array"));
@@ -391,21 +397,42 @@ impl Walk<'_> {
         let d = dim("depth", w)? * cell;
         let w = w * cell;
         let seg = clamp_segments(opt_number(f, "segments", path)?);
-        let geo = |result: Result<MeshData, geometry::GeometryError>| {
-            result.map_err(|e| bad(path, format!("{shape} geometry: {}", e.0)))
-        };
+        let geo =
+            |shape_key: &'static str,
+             params: &[f32],
+             build: &dyn Fn() -> Result<MeshData, geometry::GeometryError>| {
+                geometry_cache::with_cache(|cache| {
+                    cache.get_or_build(
+                        geometry_cache::GeometryKey::floats(shape_key, params),
+                        build,
+                    )
+                })
+                .map(|mesh| (*mesh).clone())
+                .map_err(|e| bad(path, format!("{shape} geometry: {}", e.0)))
+            };
+        let seg_f = seg as f32;
         // `size` is `meshGeometry`'s representative extent, which scales the outline shell; a polyhedron has none
         let (mesh, lift, size) = match shape {
             "box" => (
-                geo(geometry::cuboid(w as f32, h as f32, d as f32))?,
+                geo("box", &[w as f32, h as f32, d as f32], &|| {
+                    geometry::cuboid(w as f32, h as f32, d as f32)
+                })?,
                 h / 2.0,
                 Some(w.max(h).max(d)),
             ),
-            "sphere" => (geo(geometry::sphere(r as f32, seg, seg))?, r, Some(r * 2.0)),
+            "sphere" => (
+                geo("sphere", &[r as f32, seg_f], &|| {
+                    geometry::sphere(r as f32, seg, seg)
+                })?,
+                r,
+                Some(r * 2.0),
+            ),
             "capsule" => {
                 let caps = js_round(seg as f64 / 2.0).max(2.0) as usize;
                 (
-                    geo(geometry::capsule(r as f32, h as f32, caps, seg))?,
+                    geo("capsule", &[r as f32, h as f32, seg_f], &|| {
+                        geometry::capsule(r as f32, h as f32, caps, seg)
+                    })?,
                     h / 2.0 + r,
                     Some(h + r * 2.0),
                 )
@@ -414,13 +441,19 @@ impl Walk<'_> {
                 let top = dim("radiusTop", radius)? * cell;
                 let bottom = dim("radiusBottom", radius)? * cell;
                 (
-                    geo(geometry::cylinder(top as f32, bottom as f32, h as f32, seg))?,
+                    geo(
+                        "cylinder",
+                        &[top as f32, bottom as f32, h as f32, seg_f],
+                        &|| geometry::cylinder(top as f32, bottom as f32, h as f32, seg),
+                    )?,
                     h / 2.0,
                     Some(h.max(r * 2.0)),
                 )
             }
             "cone" => (
-                geo(geometry::cylinder(0.0, r as f32, h as f32, seg))?,
+                geo("cylinder", &[0.0, r as f32, h as f32, seg_f], &|| {
+                    geometry::cylinder(0.0, r as f32, h as f32, seg)
+                })?,
                 h / 2.0,
                 Some(h.max(r * 2.0)),
             ),
@@ -428,17 +461,27 @@ impl Walk<'_> {
                 let tube = dim("tube", radius / 3.0)? * cell;
                 let radial = js_round(seg as f64 / 2.0).max(3.0) as usize;
                 (
-                    geo(geometry::torus(r as f32, tube as f32, radial, seg))?,
+                    geo("torus", &[r as f32, tube as f32, seg_f], &|| {
+                        geometry::torus(r as f32, tube as f32, radial, seg)
+                    })?,
                     r + tube,
                     Some((r + tube) * 2.0),
                 )
             }
             "plane" => (
-                geo(geometry::plane(w as f32, d as f32))?,
+                geo("plane", &[w as f32, d as f32], &|| {
+                    geometry::plane(w as f32, d as f32)
+                })?,
                 0.0,
                 Some(w.max(d)),
             ),
-            "circle" => (geo(geometry::circle(r as f32, seg))?, 0.0, Some(r * 2.0)),
+            "circle" => (
+                geo("circle", &[r as f32, seg_f], &|| {
+                    geometry::circle(r as f32, seg)
+                })?,
+                0.0,
+                Some(r * 2.0),
+            ),
             _ => {
                 let (mesh, lift) = polyhedron(f, path, cell)?;
                 (mesh, lift, None)

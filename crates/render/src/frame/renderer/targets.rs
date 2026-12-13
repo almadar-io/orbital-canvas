@@ -47,11 +47,10 @@ impl SharedDeviceRenderer {
             pattern: packet.pattern.clone(),
             width: points.0 as f32,
             height: points.1 as f32,
-            draw_commands: commands.to_vec().into(),
             time_ms: packet.time_ms,
             ..GameRenderPacket::default()
         };
-        self.render_packet_to_texture(&child, &slot.texture);
+        self.render_commands_to_texture(&child, commands, &slot.texture);
         self.targets.painted(id, hash);
     }
 }

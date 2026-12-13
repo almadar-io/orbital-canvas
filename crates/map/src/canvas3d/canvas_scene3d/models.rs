@@ -668,7 +668,10 @@ pub(super) fn polyhedron(
     if present(f, "uvs").is_some_and(|v| !v.is_array()) {
         return Err(bad(&uv_path, "must be an array"));
     }
-    let mesh = geometry::polyhedron(positions, &indices, uvs)
-        .map_err(|e| bad(path, format!("polyhedron geometry: {}", e.0)))?;
-    Ok((mesh, -min_z * cell))
+    let key = geometry_cache::GeometryKey::polyhedron(&positions, &indices, uvs.as_deref());
+    let mesh = geometry_cache::with_cache(|cache| {
+        cache.get_or_build(key, || geometry::polyhedron(positions, &indices, uvs))
+    })
+    .map_err(|e| bad(path, format!("polyhedron geometry: {}", e.0)))?;
+    Ok(((*mesh).clone(), -min_z * cell))
 }

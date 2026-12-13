@@ -109,6 +109,10 @@ pub struct PointerEvents {
     pub moved: Option<String>,
     /// A press held still (the host's `long-press` input) on the region that holds capture.
     pub hold: Option<String>,
+    /// The secondary-button press (a right click) on a region.
+    pub context: Option<String>,
+    /// A double tap or double click (the host's recognizer, at the platform's interval) on a region.
+    pub double: Option<String>,
 }
 
 /// A drawable with `id` and `hit: true`: its painted bounds in packet coordinates and its rotation in radians about
@@ -130,6 +134,10 @@ pub struct PointerRegion {
     /// The resolved offset of the frame origin its drawable named, `None` on the page: a pointer payload carries it so
     /// the program reads the press in that origin's space.
     pub origin: Option<(f32, f32)>,
+    /// The drawable declared `hitText`: a press on it carries that text as `text`.
+    pub hit_text: Option<String>,
+    /// The 3D scene this region shows, when it is a `draw-scene3d`: a press resolves to the drawable under it.
+    pub picker: Option<std::sync::Arc<orbital_canvas_base::scene3d::ScenePicker>>,
 }
 
 /// One node of a canvas's semantic tree: a drawable with `semantic` and `id`, at its pointer region

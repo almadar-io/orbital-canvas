@@ -303,6 +303,7 @@ pub(super) fn lights(
     fields: Option<&Fields>,
     shadows: bool,
     theme: &SceneTheme,
+    place: Placement,
 ) -> Result<(Lights, ToneMapping), CanvasSceneError> {
     let empty = Fields::new();
     let l = fields.unwrap_or(&empty);
@@ -409,10 +410,15 @@ pub(super) fn lights(
             let position = present(p, "position")
                 .ok_or_else(|| bad(&join(&p_path, "position"), "is required"))?;
             points.push(PointLight {
-                position: f32x3(triple(position, &join(&p_path, "position"))?),
+                position: f32x3(
+                    place
+                        .world(triple(position, &join(&p_path, "position"))?)
+                        .to_array(),
+                ),
                 color: opt_rgb(p, "color", &p_path)?.unwrap_or([1.0; 3]),
                 intensity: opt_number(p, "intensity", &p_path)?.map_or(1.0, |v| v as f32),
-                distance: opt_number(p, "distance", &p_path)?.map_or(0.0, |v| v as f32),
+                distance: opt_number(p, "distance", &p_path)?
+                    .map_or(0.0, |v| (v * place.cell) as f32),
                 decay: opt_number(p, "decay", &p_path)?.map_or(2.0, |v| v as f32),
             });
         }

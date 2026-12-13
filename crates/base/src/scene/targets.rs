@@ -162,8 +162,56 @@ pub fn hash_commands<'a>(
     state: &mut impl Hasher,
 ) -> serde_json::Result<()> {
     for command in commands {
-        serde_json::to_string(command)?.hash(state);
+        match command {
+            DrawCommand::Scene3D { scene } => hash_scene3d(scene, state)?,
+            _ => serde::Serialize::serialize(command, &mut StreamHash(state, false))?,
+        }
     }
+    Ok(())
+}
+
+/// [`hash_commands`] of a 3D scene: each mesh's geometry goes into `state` as one run of bytes, the way the renderer
+/// keys its buffers, so a scene of many meshes hashes in one pass over its vertices instead of one write per number.
+fn hash_scene3d(scene: &crate::scene3d::Scene3D, state: &mut impl Hasher) -> serde_json::Result<()> {
+    let crate::scene3d::Scene3D {
+        camera,
+        background,
+        lights,
+        shadows,
+        tone_mapping,
+        meshes,
+        grid,
+        interaction,
+        animated,
+        environment,
+        post,
+        time,
+    } = scene;
+    (HASH_FIELDS, "Scene3D").hash(state);
+    serde::Serialize::serialize(
+        &(camera, background, lights, shadows, tone_mapping, grid, interaction, animated, environment, post, time),
+        &mut StreamHash(state, false),
+    )?;
+    let mut bytes = Vec::new();
+    for instance in meshes {
+        let crate::scene3d::MeshInstance { mesh, transform, material, cast_shadow, receive_shadow, id, glow } = instance;
+        let crate::scene3d::MeshData { positions, normals, uvs, indices } = mesh;
+        bytes.clear();
+        let floats = positions.iter().flatten().chain(normals.iter().flatten()).chain(uvs.iter().flatten());
+        for v in floats {
+            bytes.extend_from_slice(&v.to_bits().to_le_bytes());
+        }
+        for i in indices {
+            bytes.extend_from_slice(&i.to_le_bytes());
+        }
+        (HASH_LIST, positions.len(), normals.len(), uvs.len(), indices.len()).hash(state);
+        state.write(&bytes);
+        serde::Serialize::serialize(
+            &(transform, material, cast_shadow, receive_shadow, id, glow),
+            &mut StreamHash(state, false),
+        )?;
+    }
+    HASH_END.hash(state);
     Ok(())
 }
 
@@ -190,14 +238,14 @@ pub fn hash_commands_from<'a>(
         1.0,
     );
     for command in &moved {
-        serde::Serialize::serialize(command, &mut RoundedHash(state))?;
+        serde::Serialize::serialize(command, &mut StreamHash(state, true))?;
     }
     Ok(())
 }
 
-/// A serializer that feeds what it is given into a hasher, every number rounded to 1/[`HASH_STEPS_PER_UNIT`]: the
-/// content of a command without building it as a value first.
-struct RoundedHash<'a, H: Hasher>(&'a mut H);
+/// A serializer that feeds what it is given into a hasher, without building it as a value or text first: every
+/// number rounded to 1/[`HASH_STEPS_PER_UNIT`] when the second field is true, else exactly.
+struct StreamHash<'a, H: Hasher>(&'a mut H, bool);
 
 const HASH_NULL: u8 = 0;
 const HASH_BOOL: u8 = 1;
@@ -207,15 +255,26 @@ const HASH_LIST: u8 = 5;
 const HASH_FIELDS: u8 = 6;
 const HASH_END: u8 = 7;
 
-impl<H: Hasher> RoundedHash<'_, H> {
+impl<H: Hasher> StreamHash<'_, H> {
     fn number(&mut self, n: f64) {
-        (HASH_NUMBER, (n * HASH_STEPS_PER_UNIT).round() as i64).hash(self.0);
+        if self.1 {
+            (HASH_NUMBER, (n * HASH_STEPS_PER_UNIT).round() as i64).hash(self.0);
+        } else {
+            (HASH_NUMBER, n.to_bits()).hash(self.0);
+        }
+    }
+    fn integer(&mut self, n: i128) {
+        if self.1 {
+            self.number(n as f64);
+        } else {
+            (HASH_NUMBER, n).hash(self.0);
+        }
     }
 }
 
 type HashResult = Result<(), serde_json::Error>;
 
-impl<'a, 'b, H: Hasher> serde::Serializer for &'a mut RoundedHash<'b, H> {
+impl<'a, 'b, H: Hasher> serde::Serializer for &'a mut StreamHash<'b, H> {
     type Ok = ();
     type Error = serde_json::Error;
     type SerializeSeq = Self;
@@ -231,35 +290,35 @@ impl<'a, 'b, H: Hasher> serde::Serializer for &'a mut RoundedHash<'b, H> {
         Ok(())
     }
     fn serialize_i8(self, v: i8) -> HashResult {
-        self.number(v as f64);
+        self.integer(v as i128);
         Ok(())
     }
     fn serialize_i16(self, v: i16) -> HashResult {
-        self.number(v as f64);
+        self.integer(v as i128);
         Ok(())
     }
     fn serialize_i32(self, v: i32) -> HashResult {
-        self.number(v as f64);
+        self.integer(v as i128);
         Ok(())
     }
     fn serialize_i64(self, v: i64) -> HashResult {
-        self.number(v as f64);
+        self.integer(v as i128);
         Ok(())
     }
     fn serialize_u8(self, v: u8) -> HashResult {
-        self.number(v as f64);
+        self.integer(v as i128);
         Ok(())
     }
     fn serialize_u16(self, v: u16) -> HashResult {
-        self.number(v as f64);
+        self.integer(v as i128);
         Ok(())
     }
     fn serialize_u32(self, v: u32) -> HashResult {
-        self.number(v as f64);
+        self.integer(v as i128);
         Ok(())
     }
     fn serialize_u64(self, v: u64) -> HashResult {
-        self.number(v as f64);
+        self.integer(v as i128);
         Ok(())
     }
     fn serialize_f32(self, v: f32) -> HashResult {
@@ -359,7 +418,7 @@ impl<'a, 'b, H: Hasher> serde::Serializer for &'a mut RoundedHash<'b, H> {
     }
 }
 
-impl<H: Hasher> serde::ser::SerializeSeq for &mut RoundedHash<'_, H> {
+impl<H: Hasher> serde::ser::SerializeSeq for &mut StreamHash<'_, H> {
     type Ok = ();
     type Error = serde_json::Error;
     fn serialize_element<T: ?Sized + serde::Serialize>(&mut self, value: &T) -> HashResult {
@@ -371,7 +430,7 @@ impl<H: Hasher> serde::ser::SerializeSeq for &mut RoundedHash<'_, H> {
     }
 }
 
-impl<H: Hasher> serde::ser::SerializeTuple for &mut RoundedHash<'_, H> {
+impl<H: Hasher> serde::ser::SerializeTuple for &mut StreamHash<'_, H> {
     type Ok = ();
     type Error = serde_json::Error;
     fn serialize_element<T: ?Sized + serde::Serialize>(&mut self, value: &T) -> HashResult {
@@ -383,7 +442,7 @@ impl<H: Hasher> serde::ser::SerializeTuple for &mut RoundedHash<'_, H> {
     }
 }
 
-impl<H: Hasher> serde::ser::SerializeTupleStruct for &mut RoundedHash<'_, H> {
+impl<H: Hasher> serde::ser::SerializeTupleStruct for &mut StreamHash<'_, H> {
     type Ok = ();
     type Error = serde_json::Error;
     fn serialize_field<T: ?Sized + serde::Serialize>(&mut self, value: &T) -> HashResult {
@@ -395,7 +454,7 @@ impl<H: Hasher> serde::ser::SerializeTupleStruct for &mut RoundedHash<'_, H> {
     }
 }
 
-impl<H: Hasher> serde::ser::SerializeTupleVariant for &mut RoundedHash<'_, H> {
+impl<H: Hasher> serde::ser::SerializeTupleVariant for &mut StreamHash<'_, H> {
     type Ok = ();
     type Error = serde_json::Error;
     fn serialize_field<T: ?Sized + serde::Serialize>(&mut self, value: &T) -> HashResult {
@@ -407,7 +466,7 @@ impl<H: Hasher> serde::ser::SerializeTupleVariant for &mut RoundedHash<'_, H> {
     }
 }
 
-impl<H: Hasher> serde::ser::SerializeMap for &mut RoundedHash<'_, H> {
+impl<H: Hasher> serde::ser::SerializeMap for &mut StreamHash<'_, H> {
     type Ok = ();
     type Error = serde_json::Error;
     fn serialize_key<T: ?Sized + serde::Serialize>(&mut self, key: &T) -> HashResult {
@@ -422,7 +481,7 @@ impl<H: Hasher> serde::ser::SerializeMap for &mut RoundedHash<'_, H> {
     }
 }
 
-impl<H: Hasher> serde::ser::SerializeStruct for &mut RoundedHash<'_, H> {
+impl<H: Hasher> serde::ser::SerializeStruct for &mut StreamHash<'_, H> {
     type Ok = ();
     type Error = serde_json::Error;
     fn serialize_field<T: ?Sized + serde::Serialize>(&mut self, key: &'static str, value: &T) -> HashResult {
@@ -435,7 +494,7 @@ impl<H: Hasher> serde::ser::SerializeStruct for &mut RoundedHash<'_, H> {
     }
 }
 
-impl<H: Hasher> serde::ser::SerializeStructVariant for &mut RoundedHash<'_, H> {
+impl<H: Hasher> serde::ser::SerializeStructVariant for &mut StreamHash<'_, H> {
     type Ok = ();
     type Error = serde_json::Error;
     fn serialize_field<T: ?Sized + serde::Serialize>(&mut self, key: &'static str, value: &T) -> HashResult {
@@ -695,6 +754,86 @@ mod tests {
             key(&[sprite("a")]),
             key(&[sprite("c")]),
             "control: other content"
+        );
+    }
+
+    #[test]
+    fn a_hashed_3d_scene_follows_its_vertices_its_material_and_its_camera() {
+        use crate::scene3d::*;
+        let scene = |nudge: u32, roughness: f32, eye_z: f32| {
+            let mut mesh = geometry::cuboid(1.0, 1.0, 1.0).unwrap();
+            mesh.positions[0][0] = f32::from_bits(mesh.positions[0][0].to_bits() + nudge);
+            DrawCommand::Scene3D {
+                scene: Box::new(Scene3D {
+                    camera: Camera {
+                        eye: [0.0, 1.0, eye_z],
+                        target: [0.0, 0.0, 0.0],
+                        up: [0.0, 1.0, 0.0],
+                        projection: Projection::Perspective { fov_y_degrees: 45.0 },
+                        near: 0.1,
+                        far: 100.0,
+                    },
+                    background: [0.0; 4],
+                    lights: Lights::default(),
+                    shadows: false,
+                    tone_mapping: ToneMapping::None,
+                    meshes: vec![MeshInstance {
+                        mesh,
+                        transform: [0.0; 16],
+                        material: Material { roughness, ..Material::default() },
+                        cast_shadow: true,
+                        receive_shadow: true,
+                        id: None,
+                        glow: None,
+                    }],
+                    grid: None,
+                    interaction: Interaction::default(),
+                    animated: false,
+                    environment: None,
+                    post: None,
+                    time: 0.0,
+                }),
+            }
+        };
+        let key = |command: DrawCommand| {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            hash_commands(&[command], &mut hasher).expect("serializable");
+            hasher.finish()
+        };
+        assert_eq!(key(scene(0, 0.5, 5.0)), key(scene(0, 0.5, 5.0)));
+        assert_ne!(key(scene(0, 0.5, 5.0)), key(scene(1, 0.5, 5.0)), "a one-ulp vertex change");
+        assert_ne!(key(scene(0, 0.5, 5.0)), key(scene(0, 0.6, 5.0)), "a material change");
+        assert_ne!(key(scene(0, 0.5, 5.0)), key(scene(0, 0.5, 6.0)), "control: a camera change");
+    }
+
+    #[test]
+    fn hashed_commands_tell_apart_the_smallest_number_change_and_absent_from_given() {
+        use crate::packet::PathSegment;
+        let line = |x: f32, fill: Option<[f32; 4]>| DrawCommand::Path {
+            segments: vec![PathSegment::MoveTo { x, y: 0.0 }, PathSegment::LineTo { x: 3.0, y: 2.0 }],
+            fill,
+            stroke: None,
+        };
+        let key = |commands: &[DrawCommand]| {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            hash_commands(commands, &mut hasher).expect("serializable");
+            hasher.finish()
+        };
+        assert_eq!(key(&[line(1.0, None)]), key(&[line(1.0, None)]));
+        assert_ne!(
+            key(&[line(1.0, None)]),
+            key(&[line(f32::from_bits(1.0f32.to_bits() + 1), None)]),
+            "unlike the rounded hash, a one-ulp change is other content"
+        );
+        assert_ne!(
+            key(&[line(1.0, Some([0.0, 0.0, 0.0, 1.0]))]),
+            key(&[line(1.0, None)]),
+            "a fill that is given is not a fill that is absent"
+        );
+        assert_ne!(
+            key(&[line(1.0, None), line(2.0, None)]),
+            key(&[line(1.0, None)]),
+            "control: one more command is other content"
         );
     }
 }

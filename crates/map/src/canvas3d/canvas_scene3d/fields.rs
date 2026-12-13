@@ -73,7 +73,11 @@ pub(super) fn opt_number(
     path: &str,
 ) -> Result<Option<f64>, CanvasSceneError> {
     present(f, key)
-        .map(|v| number(v, &join(path, key)))
+        .map(|v| {
+            v.as_f64()
+                .filter(|n| n.is_finite())
+                .ok_or_else(|| bad(&join(path, key), "must be a finite number"))
+        })
         .transpose()
 }
 
@@ -133,6 +137,9 @@ pub(super) fn f32x3(v: [f64; 3]) -> [f32; 3] {
 }
 
 pub(super) fn scene_pos(v: &Value, field: &str) -> Result<[f64; 3], CanvasSceneError> {
+    if let Some(pos) = plain_pos(v) {
+        return Ok(pos);
+    }
     let o = v
         .as_object()
         .ok_or_else(|| bad(field, "must be {x, y, z?}"))?;
@@ -150,11 +157,30 @@ pub(super) fn scene_pos(v: &Value, field: &str) -> Result<[f64; 3], CanvasSceneE
 }
 
 pub(super) fn required_pos(f: &Fields, path: &str) -> Result<[f64; 3], CanvasSceneError> {
-    let field = join(path, "position");
-    scene_pos(
-        present(f, "position").ok_or_else(|| bad(&field, "is required"))?,
-        &field,
-    )
+    let at = present(f, "position").ok_or_else(|| bad(&join(path, "position"), "is required"))?;
+    match plain_pos(at) {
+        Some(pos) => Ok(pos),
+        None => scene_pos(at, &join(path, "position")),
+    }
+}
+
+/// The position [`scene_pos`] reads from `v` when it reads one, without naming a field: `None` sends the caller to
+/// [`scene_pos`] for the refusal.
+fn plain_pos(v: &Value) -> Option<[f64; 3]> {
+    let o = v.as_object()?;
+    if o.keys().any(|k| !matches!(k.as_str(), "x" | "y" | "z")) {
+        return None;
+    }
+    let finite = |key: &str| {
+        present(o, key)
+            .and_then(Value::as_f64)
+            .filter(|n| n.is_finite())
+    };
+    let z = match present(o, "z") {
+        None => 0.0,
+        Some(_) => finite("z")?,
+    };
+    Some([finite("x")?, finite("y")?, z])
 }
 
 /// A CSS color as three's `Color.set` takes it under ColorManagement: sRGB to linear; three drops alpha, so an alpha

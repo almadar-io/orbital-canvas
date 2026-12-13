@@ -602,19 +602,41 @@ fn control_no_animation_or_no_clock_is_the_unanimated_scene() {
     assert_eq!(at_rest.meshes, plain.meshes);
 }
 
+fn fading_group(animation: Value) -> Value {
+    let mut group = json!({
+        "type": "draw-group", "position": {"x": 0, "y": 0},
+        "items": [{"type": "draw-mesh", "position": {"x": 0, "y": 0}}]
+    });
+    if !animation.is_null() {
+        group["animation"] = animation;
+    }
+    json!({"drawables": [group]})
+}
+
+#[test]
+fn a_group_opacity_multiplies_into_its_mesh_material_opacity() {
+    let mut scene_json = fading_group(Value::Null);
+    scene_json["drawables"][0]["opacity"] = json!(0.5);
+    scene_json["drawables"][0]["items"][0]["material"] = json!({"opacity": 0.8});
+    let s = scene(scene_json).unwrap();
+    assert!((s.meshes[0].material.opacity - 0.4).abs() < 1e-6);
+    assert!(s.meshes[0].material.is_transparent());
+}
+
+#[test]
+fn a_group_opacity_animation_fades_its_child_at_the_canvas_clock() {
+    let fade = json!({"durationMs": 1000, "keyframes": [
+        {"at": 0, "opacity": 1}, {"at": 1, "opacity": 0}]});
+    let s = scene_at(fading_group(fade), 500.0).unwrap();
+    assert!((s.meshes[0].material.opacity - 0.5).abs() < 1e-6);
+    assert!(s.meshes[0].material.is_transparent());
+    let control = scene_at(fading_group(Value::Null), 500.0).unwrap();
+    assert!((control.meshes[0].material.opacity - 1.0).abs() < 1e-6);
+    assert!(!control.meshes[0].material.is_transparent());
+}
+
 #[test]
 fn control_animation_tracks_three_ignores_error_by_name() {
-    let group_fade = message(scene_at(
-        json!({"drawables": [{
-            "type": "draw-group", "position": {"x": 0, "y": 0}, "items": [],
-            "animation": {"durationMs": 100, "keyframes": [{"at": 0, "scale": 1}, {"at": 1, "opacity": 0}]}
-        }]}),
-        0.0,
-    ));
-    assert_eq!(
-        group_fade,
-        "drawables[0].animation.keyframes[1].opacity: a group animates only its transform (the three host ignores it)"
-    );
     let basic_glow = message(scene(json!({"drawables": [{
         "type": "draw-mesh", "position": {"x": 0, "y": 0}, "material": {"kind": "basic"},
         "animation": {"durationMs": 100, "keyframes": [{"at": 0, "emissive": "#ff0000"}]}
@@ -1350,4 +1372,212 @@ fn control_without_a_uniforms_track_the_authored_vector_stays() {
 fn a_uniforms_track_on_a_material_that_is_no_shader_is_refused() {
     let refused = message(scene_at(animated_shader_mesh(json!({"kind": "standard"})), 500.0));
     assert!(refused.starts_with("drawables[0].animation.keyframes[0].uniforms: "), "{refused}");
+}
+
+fn lit_scene(cell: Option<f64>, point: Value) -> Scene3D {
+    let k = cell.unwrap_or(1.0);
+    let mut props = json!({
+        "lighting": {"points": [point]},
+        "drawables": [
+            {"type": "draw-mesh", "position": {"x": 2.0 * k, "y": 3.0 * k}, "pivot": "center"},
+            {"type": "draw-mesh", "position": {"x": 7.0 * k, "y": 5.0 * k, "z": 1}, "pivot": "center"}
+        ]
+    });
+    if let Some(cell) = cell {
+        props["pixelsPerUnit"] = json!(cell);
+    }
+    scene(props).unwrap()
+}
+
+#[test]
+fn a_point_light_at_a_mesh_position_lands_on_that_mesh() {
+    let s = lit_scene(None, json!({"position": [7, 5, 1], "intensity": 2}));
+    close(s.lights.points[0].position, origin(s.meshes[1].transform));
+}
+
+#[test]
+fn control_a_point_light_at_another_position_lands_elsewhere() {
+    let s = lit_scene(None, json!({"position": [2, 3, 0]}));
+    close(s.lights.points[0].position, origin(s.meshes[0].transform));
+    let other = origin(s.meshes[1].transform);
+    assert!((s.lights.points[0].position[0] - other[0]).abs() > 1.0);
+}
+
+#[test]
+fn a_point_light_distance_scales_by_the_cell_and_zero_stays_infinite() {
+    let s = lit_scene(
+        Some(32.0),
+        json!({"position": [224, 160, 1], "distance": 64}),
+    );
+    close(s.lights.points[0].position, origin(s.meshes[1].transform));
+    assert!((s.lights.points[0].distance - 2.0).abs() < TOL);
+    let s = lit_scene(Some(32.0), json!({"position": [224, 160, 1]}));
+    assert_eq!(s.lights.points[0].distance, 0.0);
+}
+
+fn mesh_pixel(s: &Scene3D, i: usize) -> (f32, f32) {
+    let mesh = &s.meshes[i];
+    let model = glam::Mat4::from_cols_array(&mesh.transform);
+    let (mut lo, mut hi) = (glam::Vec3::splat(f32::MAX), glam::Vec3::splat(f32::MIN));
+    for p in &mesh.mesh.positions {
+        let w = model.transform_point3(glam::Vec3::from(*p));
+        lo = lo.min(w);
+        hi = hi.max(w);
+    }
+    let ndc = orbital_canvas_base::scene3d::camera_view_projection(&s.camera, 800.0 / 600.0)
+        .project_point3((lo + hi) / 2.0);
+    ((ndc.x + 1.0) * 400.0, (1.0 - ndc.y) * 300.0)
+}
+
+fn picked_at(s: &Scene3D, (x, y): (f32, f32)) -> Option<String> {
+    orbital_canvas_base::scene3d::ScenePicker::new(s)
+        .pick(800.0, 600.0, x, y)
+        .and_then(|p| p.id)
+}
+
+#[test]
+fn a_point_over_a_mesh_picks_its_id_and_empty_background_picks_none() {
+    let s = scene(json!({
+        "camera": {"mode": "perspective"},
+        "drawables": [
+            {"type": "draw-mesh", "id": "a", "shape": "box", "position": {"x": 0, "y": 0}},
+            {"type": "draw-mesh", "id": "b", "shape": "box", "position": {"x": 6, "y": 0}}
+        ]
+    }))
+    .unwrap();
+    assert_eq!(picked_at(&s, mesh_pixel(&s, 0)).as_deref(), Some("a"));
+    assert_eq!(picked_at(&s, mesh_pixel(&s, 1)).as_deref(), Some("b"));
+    assert_eq!(picked_at(&s, (2.0, 2.0)), None);
+}
+
+#[test]
+fn a_mesh_without_an_id_reports_its_enclosing_group() {
+    let s = scene(json!({
+        "camera": {"mode": "perspective"},
+        "drawables": [{
+            "type": "draw-group", "id": "g", "position": {"x": 0, "y": 0},
+            "items": [{"type": "draw-mesh", "shape": "box", "position": {"x": 0, "y": 0}}]
+        }]
+    }))
+    .unwrap();
+    assert_eq!(picked_at(&s, mesh_pixel(&s, 0)).as_deref(), Some("g"));
+}
+
+#[test]
+fn a_top_down_pointer_at_the_rect_centre_meets_the_ground_at_the_camera_target() {
+    let s = scene(json!({
+        "camera": {"mode": "top-down"},
+        "drawables": [
+            {"type": "draw-mesh", "id": "a", "shape": "box", "position": {"x": 0, "y": 0}},
+            {"type": "draw-mesh", "id": "b", "shape": "box", "position": {"x": 6, "y": 2}}
+        ]
+    }))
+    .unwrap();
+    let picked = orbital_canvas_base::scene3d::ScenePicker::new(&s)
+        .pick(800.0, 600.0, 400.0, 300.0)
+        .unwrap();
+    let [gx, gy] = picked.ground.expect("the ray meets the ground");
+    let cell = s.interaction.cell;
+    let (ex, ey) = (
+        s.camera.target[0] / cell + s.interaction.min_x,
+        s.camera.target[2] / cell + s.interaction.min_z,
+    );
+    assert!(
+        (gx - ex).abs() < 1e-3 && (gy - ey).abs() < 1e-3,
+        "{gx},{gy} != {ex},{ey}"
+    );
+}
+
+#[test]
+fn a_live_scene_keeps_its_still_drawables_and_draws_every_frame_as_a_fresh_mapping_does() {
+    let canvas = json!({"type": "canvas", "mode": "3d", "showGrid": false, "drawables": [
+        {"type": "draw-group", "id": "still", "position": {"x": 0, "y": 0}, "items": [
+            {"type": "draw-mesh", "shape": "box", "position": {"x": 0, "y": 0}}]},
+        {"type": "draw-group", "id": "moving", "position": {"x": 2, "y": 0},
+            "animation": {"durationMs": 1000, "loop": true, "keyframes": [
+                {"at": 0, "offsetX": 0}, {"at": 1, "offsetX": 1}]},
+            "items": [{"type": "draw-mesh", "shape": "box", "position": {"x": 0, "y": 0}}]}
+    ]});
+    let theme = SceneTheme::default();
+    let mut still = StillMeshes::default();
+    for clock in [250.0, 750.0] {
+        let live =
+            scene_from_canvas_node_live(&canvas, 800.0, 600.0, &theme, Some(clock), &mut still)
+                .unwrap();
+        let fresh =
+            scene_from_canvas_node_at_epoch(&canvas, 800.0, 600.0, &theme, clock, clock).unwrap();
+        assert_eq!(live, fresh, "frame at {clock} ms");
+    }
+    assert_eq!(
+        still.len(),
+        1,
+        "only the still drawable is kept; control: the moving one is walked each frame"
+    );
+    let rest = scene_from_canvas_node_live(
+        &canvas,
+        800.0,
+        600.0,
+        &theme,
+        None,
+        &mut StillMeshes::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        rest,
+        scene_from_canvas_node_themed(&canvas, 800.0, 600.0, &theme).unwrap(),
+        "edge: no clock is the rest pose"
+    );
+}
+
+#[test]
+fn a_scene_position_reads_x_y_and_an_optional_z_and_refuses_the_rest_by_name() {
+    let pos = |v: Value| scene_pos(&v, "d.position");
+    assert_eq!(pos(json!({"x": 1, "y": 2})).unwrap(), [1.0, 2.0, 0.0]);
+    assert_eq!(
+        pos(json!({"x": 1, "y": 2, "z": null})).unwrap(),
+        [1.0, 2.0, 0.0],
+        "edge: a null z is no z"
+    );
+    assert_eq!(
+        pos(json!({"x": 1, "y": 2, "z": 3})).unwrap(),
+        [1.0, 2.0, 3.0]
+    );
+    let refused = |v: Value| match pos(v) {
+        Err(e) => e.to_string(),
+        Ok(p) => panic!("read {p:?}"),
+    };
+    assert!(
+        refused(json!({"x": 1, "y": 2, "w": 3})).contains("d.position.w"),
+        "control: an undeclared key"
+    );
+    assert!(
+        refused(json!({"x": null, "y": 2})).contains("d.position.x"),
+        "a null x is a missing x"
+    );
+    assert!(
+        refused(json!({"x": "1", "y": 2})).contains("d.position.x"),
+        "a text x is no number"
+    );
+    assert!(refused(json!({"x": 1, "y": 2, "z": "up"})).contains("d.position.z"));
+    assert!(
+        refused(json!([1, 2])).contains("d.position"),
+        "a list is no position"
+    );
+}
+
+#[test]
+fn an_outline_of_width_zero_adds_no_shell() {
+    let boxed = |outline: Value| {
+        scene(json!({"drawables": [{"type": "draw-mesh", "shape": "box", "position": {"x": 0, "y": 0}, "outline": outline}]}))
+            .unwrap()
+            .meshes
+            .len()
+    };
+    assert_eq!(boxed(json!({"width": 0})), 1);
+    assert_eq!(
+        boxed(json!({"width": 0.05})),
+        2,
+        "control: a shell that stands off draws"
+    );
+    assert_eq!(boxed(json!({})), 2, "edge: no width is the default width");
 }

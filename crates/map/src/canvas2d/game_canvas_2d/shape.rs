@@ -57,6 +57,7 @@ pub(super) fn animated_shape(node: &Value, epoch_now_ms: f64) -> Option<Value> {
         "height",
         "strokeWidth",
         "strokeDashOffset",
+        "strokeDash",
         "blur",
         "fill",
         "stroke",
@@ -716,7 +717,9 @@ pub(super) fn paint_sdf_shape(
 
     if let Some(id) = hit_id(node) {
         gathered.regions.push(Region {
+            hit_text: hit_text(node),
             origin: None,
+            picker: None,
             id: id.to_string(),
             rect,
             rotation,
@@ -1144,7 +1147,9 @@ pub(super) fn paint_vector_shape(
     if let Some(id) = hit_id(node) {
         if let Some(rect) = commands_bounds(&out[start..]).or(geometry_bounds) {
             gathered.regions.push(Region {
+                hit_text: hit_text(node),
                 origin: None,
+                picker: None,
                 id: id.to_string(),
                 rect,
                 rotation: 0.0,

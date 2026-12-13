@@ -31,6 +31,22 @@ pub(super) fn region_contains(region: &mappers::scene::PointerRegion, x: f32, y:
     contains(r, lx, ly)
 }
 
+/// What a 3D scene region reports under a packet point: the drawable it shows there and where the ray meets the
+/// ground, `None` for a region that shows no 3D scene.
+pub(super) fn scene_pick(
+    region: &mappers::scene::PointerRegion,
+    x: f32,
+    y: f32,
+) -> Option<orbital_canvas_base::scene3d::Picked> {
+    let picker = region.picker.as_ref()?;
+    let r = &region.rect;
+    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    let (sin, cos) = (-region.rotation).sin_cos();
+    let (dx, dy) = (x - cx, y - cy);
+    let (lx, ly) = (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos);
+    picker.pick(r.w, r.h, lx - r.x, ly - r.y)
+}
+
 /// A drag in progress: which region, where inside it the pointer grabbed, and whether it has moved.
 #[derive(Debug, Clone)]
 pub(crate) struct ActiveDrag {
@@ -69,6 +85,9 @@ impl SceneHost {
         let (x, y) = self.to_packet_units(x, y);
         let emits = mappers::scene::emits_in(&self.double_hits, x, y).to_vec();
         self.scene_events.extend(emits);
+        if let Some(id) = self.region_at(x, y).map(|r| r.id.clone()) {
+            self.emit_pointer(&id, x, y, |e| &e.double, true);
+        }
     }
 
     /// A zoom-button press (`zoom-in` | `zoom-out` | `reset`) on a pannable scene; an unknown
@@ -134,6 +153,12 @@ impl SceneHost {
     /// `x`/`y` are logical points. A `touch-down` followed by a `touch-up` within [`TAP_SLOP`]
     /// is a tap: the scene's topmost tappable region under it queues its events for
     /// [`Self::take_scene_events`]; a `touch-up` that travelled farther is a drag and emits nothing.
+    /// The modifier keys held now, as the host knows them; every later pointer event carries them as `shift`,
+    /// `alt`, `ctrl` and `meta` until the host reports again.
+    pub fn set_modifiers(&mut self, shift: bool, alt: bool, ctrl: bool, meta: bool) {
+        self.modifiers = [shift, alt, ctrl, meta];
+    }
+
     pub fn input(
         &mut self,
         event_type: &str,
@@ -277,6 +302,15 @@ impl SceneHost {
         if matches!(event_type, "touch-up" | "touch-cancel" | "long-press" | "leave") {
             self.hold = None;
         }
+        // the secondary button is the context gesture: the region under it hears `context`, and it never presses
+        if button == 2 {
+            if event_type == "touch-down" {
+                if let Some(id) = self.region_at(x, y).map(|r| r.id.clone()) {
+                    self.emit_pointer(&id, x, y, |e| &e.context, true);
+                }
+            }
+            return true;
+        }
         if self.scroll_touch(event_type, x, y) {
             return true;
         }
@@ -375,22 +409,37 @@ impl SceneHost {
         let region = self.pointer_regions.iter().rev().find(|r| r.id == id);
         let event = region.and_then(|r| pick(&r.events).clone());
         let origin = region.and_then(|r| r.origin);
+        let hit_text = region.and_then(|r| r.hit_text.clone());
         let y = self.world_y(region.is_some_and(|r| r.fixed), y);
+        let picked = region.and_then(|r| scene_pick(r, x, y));
         if let Some(event) = event {
             self.scene_events.push(mappers::scene::Emit {
                 event,
                 arg: String::new(),
                 // `target`, not `id`: a control payload's `id` seeds the dispatch on that row (client_core extract_entity_id)
                 payload: {
-                    let mut payload = serde_json::json!({ "target": id, "x": x, "y": y, "pointerKind": self.pointer_kind.as_str() });
+                    let target = picked.as_ref().and_then(|p| p.id.as_deref()).unwrap_or(id);
+                    let mut payload = serde_json::json!({ "target": target, "x": x, "y": y, "pointerKind": self.pointer_kind.as_str() });
+                    if let Some([gx, gy]) = picked.as_ref().and_then(|p| p.ground) {
+                        payload["groundX"] = serde_json::json!(gx);
+                        payload["groundY"] = serde_json::json!(gy);
+                    }
                     // the press in the space of the origin its drawable was placed in
                     if let Some((ox, oy)) = origin {
                         payload["originX"] = serde_json::json!(ox);
                         payload["originY"] = serde_json::json!(oy);
                     }
+                    if let Some(text) = &hit_text {
+                        payload["text"] = serde_json::json!(text);
+                    }
                     if let Some(touches) = &self.touch_payload {
                         payload["touches"] = touches.clone();
                     }
+                    let [shift, alt, ctrl, meta] = self.modifiers;
+                    payload["shift"] = serde_json::json!(shift);
+                    payload["alt"] = serde_json::json!(alt);
+                    payload["ctrl"] = serde_json::json!(ctrl);
+                    payload["meta"] = serde_json::json!(meta);
                     // a press, move, release or hold on a hit draw-text carries the caret index nearest it (contract §11); a
                     // release or move past the text clamps to its nearest line and edge
                     if let Some(index) = with_index

@@ -530,8 +530,7 @@ fn atlas_glyph_instances_carry_their_runs_colour() {
         orbital_canvas_paint::vector::Family::Sans,
     )
     .width;
-    let run = |runs: Vec<orbital_canvas_base::packet::TextRun>| match word("WWW", 4.0, 60.0, 40.0)
-    {
+    let run = |runs: Vec<orbital_canvas_base::packet::TextRun>| match word("WWW", 4.0, 60.0, 40.0) {
         DrawCommand::Text {
             text,
             pos,
