@@ -247,6 +247,7 @@ fn region(
         },
         origin: None,
         hit_text: None,
+        picker: None,
         wheel: false,
         zoom_wheel: false,
         fixed: false,

@@ -183,6 +183,70 @@ pub fn scene_from_canvas_node_at_epoch(
     compose(node, width, height, theme, Some(elapsed_ms), Some(epoch_ms))
 }
 
+/// The meshes of a live scene's still top-level drawables, by their index: kept across the frames of one scene node,
+/// so a frame walks only what moves. A drawable is kept when nothing in it plays by itself and walking it left no
+/// bone or skin for a later drawable to read.
+#[derive(Debug, Default)]
+pub struct StillMeshes {
+    meshes: HashMap<usize, Vec<MeshInstance>>,
+    /// The scene's top-level drawables as the mapper reads them, prepared once.
+    nodes: Option<std::sync::Arc<Vec<(String, Value)>>>,
+}
+
+impl StillMeshes {
+    /// How many top-level drawables are kept.
+    pub fn len(&self) -> usize {
+        self.meshes.len()
+    }
+
+    /// Whether none is kept.
+    pub fn is_empty(&self) -> bool {
+        self.meshes.is_empty()
+    }
+}
+
+/// Whether a drawable plays by itself: a mesh or group `animation`, a shader material, or an fx layer.
+pub fn drawable_moves(value: &Value) -> bool {
+    match value {
+        Value::Array(items) => items.iter().any(drawable_moves),
+        Value::Object(fields) => {
+            fields.get("animation").is_some_and(Value::is_object)
+                || fields.get("kind").and_then(Value::as_str) == Some("shader")
+                || fields.get("type").and_then(Value::as_str) == Some("draw-fx-layer")
+                || fields.values().any(drawable_moves)
+        }
+        _ => false,
+    }
+}
+
+/// The scene as [`scene_from_canvas_node_at_epoch`] draws it at `epoch_ms` (or at rest, as
+/// [`scene_from_canvas_node_themed`] does, when `None`), reusing and filling `still` for one unchanged `node`.
+pub fn scene_from_canvas_node_live(
+    node: &Value,
+    width: f32,
+    height: f32,
+    theme: &SceneTheme,
+    epoch_ms: Option<f64>,
+    still: &mut StillMeshes,
+) -> Result<Scene3D, CanvasSceneError> {
+    if let Some(ms) = epoch_ms.filter(|ms| !(ms.is_finite() && *ms >= 0.0)) {
+        return Err(bad(
+            "epochMs",
+            format!("{ms} is not a time on the canvas clock (finite, at least zero)"),
+        ));
+    }
+    compose_kept(
+        node,
+        width,
+        height,
+        theme,
+        epoch_ms,
+        epoch_ms,
+        None,
+        Some(still),
+    )
+}
+
 fn compose(
     node: &Value,
     width: f32,
@@ -209,7 +273,6 @@ pub fn scene_from_canvas_node_with_preview(
     compose_with(node, width, height, theme, elapsed_ms, epoch_ms, preview)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn compose_with(
     node: &Value,
     width: f32,
@@ -218,6 +281,22 @@ fn compose_with(
     elapsed_ms: Option<f64>,
     epoch_ms: Option<f64>,
     preview: Option<&DragPreview>,
+) -> Result<Scene3D, CanvasSceneError> {
+    compose_kept(
+        node, width, height, theme, elapsed_ms, epoch_ms, preview, None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compose_kept(
+    node: &Value,
+    width: f32,
+    height: f32,
+    theme: &SceneTheme,
+    elapsed_ms: Option<f64>,
+    epoch_ms: Option<f64>,
+    preview: Option<&DragPreview>,
+    mut still: Option<&mut StillMeshes>,
 ) -> Result<Scene3D, CanvasSceneError> {
     let object = node.as_object().ok_or(CanvasSceneError::NotAnObject)?;
     let fields = object
@@ -259,26 +338,36 @@ fn compose_with(
         None => None,
     };
 
-    let mut nodes = Vec::new();
-    if let Some(drawables) = present(fields, "drawables") {
-        if !drawables.is_array() {
-            return Err(bad("canvas.drawables", "must be an array"));
+    let nodes = match still.as_deref().and_then(|s| s.nodes.clone()) {
+        Some(kept) => kept,
+        None => {
+            let mut nodes = Vec::new();
+            if let Some(drawables) = present(fields, "drawables") {
+                if !drawables.is_array() {
+                    return Err(bad("canvas.drawables", "must be an array"));
+                }
+                for (i, node) in drawable_nodes(drawables, "drawables")?
+                    .into_iter()
+                    .enumerate()
+                {
+                    nodes.push((format!("drawables[{i}]"), node));
+                }
+            }
+            if let Some(children) = present(fields, "children") {
+                for (i, node) in drawable_nodes(children, "children")?
+                    .into_iter()
+                    .enumerate()
+                {
+                    nodes.push((format!("children[{i}]"), node));
+                }
+            }
+            let nodes = std::sync::Arc::new(nodes);
+            if let Some(s) = still.as_deref_mut() {
+                s.nodes = Some(std::sync::Arc::clone(&nodes));
+            }
+            nodes
         }
-        for (i, node) in drawable_nodes(drawables, "drawables")?
-            .into_iter()
-            .enumerate()
-        {
-            nodes.push((format!("drawables[{i}]"), node));
-        }
-    }
-    if let Some(children) = present(fields, "children") {
-        for (i, node) in drawable_nodes(children, "children")?
-            .into_iter()
-            .enumerate()
-        {
-            nodes.push((format!("children[{i}]"), node));
-        }
-    }
+    };
 
     let drawn_bounds = scene_bounds(&nodes)?;
     let [min_x, max_x, min_z, max_z] = props.world_bounds([
@@ -297,19 +386,22 @@ fn compose_with(
         .into_iter()
         .map(|(pos, _)| [pos[0], pos[1]])
         .collect();
-    let paint_nodes: Vec<(String, Value)> = match preview {
+    let paint_nodes: std::borrow::Cow<[(String, Value)]> = match preview {
         Some(p) => {
             let values: Vec<Value> = nodes.iter().map(|(_, n)| n.clone()).collect();
             let moved = crate::canvas3d_props::with_preview_position(&values, &p.id, p.x, p.y);
-            nodes
-                .iter()
-                .map(|(path, _)| path.clone())
-                .zip(moved)
-                .collect()
+            std::borrow::Cow::Owned(
+                nodes
+                    .iter()
+                    .map(|(path, _)| path.clone())
+                    .zip(moved)
+                    .collect(),
+            )
         }
-        None => nodes.clone(),
+        None => std::borrow::Cow::Borrowed(nodes.as_slice()),
     };
     let shadows = opt_bool(fields, "shadows", "canvas")?.unwrap_or(true);
+    geometry_cache::with_cache(|cache| cache.begin_build());
     let mut walk = Walk {
         theme,
         meshes: Vec::new(),
@@ -326,7 +418,12 @@ fn compose_with(
         off_x: -bounds.min_x * cell,
         off_z: -bounds.min_z * cell,
     };
-    for (path, node) in &paint_nodes {
+    for (index, (path, node)) in paint_nodes.iter().enumerate() {
+        if let Some(kept) = still.as_deref().and_then(|s| s.meshes.get(&index)) {
+            walk.meshes.extend(kept.iter().cloned());
+            continue;
+        }
+        let left = (walk.scopes.len(), walk.scopes[0].len(), walk.skins.len());
         let fields_of = node.as_object();
         let has_id = fields_of
             .and_then(|f| f.get("id"))
@@ -347,11 +444,22 @@ fn compose_with(
                 crate::canvas3d_props::shade_fogged(&mut walk.meshes[first..]);
             }
         }
+        if let Some(kept) = still.as_deref_mut() {
+            let unchanged = left == (walk.scopes.len(), walk.scopes[0].len(), walk.skins.len());
+            if unchanged && !drawable_moves(node) {
+                kept.meshes.insert(index, walk.meshes[first..].to_vec());
+            }
+        }
     }
     walk.bind_skins()?;
 
     let camera = camera(opt_object(fields, "camera", "canvas")?, &bounds, cell)?;
-    let (lights, tone_mapping) = lights(opt_object(fields, "lighting", "canvas")?, shadows, theme)?;
+    let (lights, tone_mapping) = lights(
+        opt_object(fields, "lighting", "canvas")?,
+        shadows,
+        theme,
+        place,
+    )?;
     // a backdrop image paints behind the scene in the 2D layer, so the scene itself clears to transparent
     let background = match (&props.background_image, present(fields, "backgroundColor")) {
         (Some(_), _) => [0.0; 4],
@@ -493,6 +601,7 @@ fn check_canvas_keys(fields: &Fields) -> Result<(), CanvasSceneError> {
 
 mod fields;
 mod flat;
+mod geometry_cache;
 mod material;
 mod models;
 /// `DrawFxLayer.tsx`'s declared defaults, and the family the bundled face answers to.

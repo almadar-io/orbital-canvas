@@ -31,6 +31,22 @@ pub(super) fn region_contains(region: &mappers::scene::PointerRegion, x: f32, y:
     contains(r, lx, ly)
 }
 
+/// What a 3D scene region reports under a packet point: the drawable it shows there and where the ray meets the
+/// ground, `None` for a region that shows no 3D scene.
+pub(super) fn scene_pick(
+    region: &mappers::scene::PointerRegion,
+    x: f32,
+    y: f32,
+) -> Option<orbital_canvas_base::scene3d::Picked> {
+    let picker = region.picker.as_ref()?;
+    let r = &region.rect;
+    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    let (sin, cos) = (-region.rotation).sin_cos();
+    let (dx, dy) = (x - cx, y - cy);
+    let (lx, ly) = (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos);
+    picker.pick(r.w, r.h, lx - r.x, ly - r.y)
+}
+
 /// A drag in progress: which region, where inside it the pointer grabbed, and whether it has moved.
 #[derive(Debug, Clone)]
 pub(crate) struct ActiveDrag {
@@ -331,13 +347,19 @@ impl SceneHost {
         let origin = region.and_then(|r| r.origin);
         let hit_text = region.and_then(|r| r.hit_text.clone());
         let y = self.world_y(region.is_some_and(|r| r.fixed), y);
+        let picked = region.and_then(|r| scene_pick(r, x, y));
         if let Some(event) = event {
             self.scene_events.push(mappers::scene::Emit {
                 event,
                 arg: String::new(),
                 // `target`, not `id`: a control payload's `id` seeds the dispatch on that row (client_core extract_entity_id)
                 payload: {
-                    let mut payload = serde_json::json!({ "target": id, "x": x, "y": y });
+                    let target = picked.as_ref().and_then(|p| p.id.as_deref()).unwrap_or(id);
+                    let mut payload = serde_json::json!({ "target": target, "x": x, "y": y });
+                    if let Some([gx, gy]) = picked.as_ref().and_then(|p| p.ground) {
+                        payload["groundX"] = serde_json::json!(gx);
+                        payload["groundY"] = serde_json::json!(gy);
+                    }
                     // the press in the space of the origin its drawable was placed in
                     if let Some((ox, oy)) = origin {
                         payload["originX"] = serde_json::json!(ox);

@@ -5035,3 +5035,54 @@ fn control_a_morph_without_a_start_instant_keeps_the_paint_clock() {
     let morph = p.animations.iter().find(|a| !a.morph.is_empty()).expect("a morph animation");
     assert!(matches!(morph.clock, orbital_canvas_base::packet::AnimationClock::Time));
 }
+
+#[test]
+fn a_hit_scene3d_region_keeps_a_picker_that_names_the_drawable_under_a_point_of_its_rect() {
+    let node = scene3d_canvas(orb(json!({"hit": true, "scene": {"camera": {"mode": "top-down"},
+        "drawables": [{"type": "draw-mesh", "id": "board3d:hero", "shape": "box",
+            "position": {"x": 0, "y": 0}}]}})));
+    let (_, gathered) = from_canvas_node_mapped(&node, 0.0).unwrap();
+    let region = gathered.regions.iter().find(|r| r.id == "orb").expect("the scene's region");
+    let picker = region.picker.as_ref().expect("the region keeps the scene's picker");
+    let (w, h) = (region.rect.w, region.rect.h);
+    let centre = picker.pick(w, h, w / 2.0, h / 2.0).unwrap();
+    assert!(centre.ground.is_some());
+    let corner = picker.pick(w, h, 0.5, 0.5).unwrap();
+    assert_eq!(corner.id, None);
+}
+
+fn boxed_line_ys(text: &str, baseline: Option<&str>) -> Vec<f32> {
+    let mut item = json!({ "type": "draw-text", "text": text, "position": {"x": 0, "y": 100},
+        "width": 400, "font": "10px sans-serif", "color": "#000000", "anchor": "top-left" });
+    if let Some(b) = baseline {
+        item["baseline"] = json!(b);
+    }
+    let p = packet_for(json!({ "projection": "free", "scale": 1.0, "drawables": [item] }));
+    p.draw_commands
+        .iter()
+        .filter_map(|cmd| match cmd {
+            DrawCommand::Text { pos, .. } => Some(pos.y),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_wrapping_text_box_honours_its_declared_baseline() {
+    let top = boxed_line_ys("one", Some("top"));
+    assert_eq!(top.len(), 1);
+    let half_line = top[0] - 100.0;
+    assert!(half_line > 0.0, "top: the box hangs below y, so the line's centre is under it");
+    let middle = boxed_line_ys("one", Some("middle"));
+    assert!((middle[0] - 100.0).abs() < 0.01, "middle: a one-line box is centred on y, got {}", middle[0]);
+    let bottom = boxed_line_ys("one", Some("bottom"));
+    assert!((bottom[0] - (100.0 - half_line)).abs() < 0.01, "bottom: the box ends on y, got {}", bottom[0]);
+    let two = boxed_line_ys("one\ntwo", Some("middle"));
+    assert_eq!(two.len(), 2);
+    assert!(((two[0] + two[1]) / 2.0 - 100.0).abs() < 0.01, "middle: a two-line box is centred on y, got {:?}", two);
+}
+
+#[test]
+fn control_a_wrapping_text_box_without_a_baseline_keeps_its_top_on_y() {
+    assert_eq!(boxed_line_ys("one", None), boxed_line_ys("one", Some("top")));
+}

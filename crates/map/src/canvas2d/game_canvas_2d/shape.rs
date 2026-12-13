@@ -722,6 +722,7 @@ pub(super) fn paint_sdf_shape(
         gathered.regions.push(Region {
             hit_text: hit_text(node),
             origin: None,
+            picker: None,
             id: id.to_string(),
             rect,
             rotation,
@@ -1151,6 +1152,7 @@ pub(super) fn paint_vector_shape(
             gathered.regions.push(Region {
                 hit_text: hit_text(node),
                 origin: None,
+                picker: None,
                 id: id.to_string(),
                 rect,
                 rotation: 0.0,

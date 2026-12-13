@@ -35,6 +35,7 @@ pub(super) fn paint_sprite_gathering(
             gathered.regions.push(Region {
                 hit_text: hit_text(node),
                 origin: None,
+                picker: None,
                 id: id.to_string(),
                 rect,
                 rotation,

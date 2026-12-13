@@ -3,9 +3,8 @@
 //! the rect, so it keeps its place in the paint order and moves with the page like any unpinned command.
 
 use super::*;
-use crate::canvas_scene3d::{
-    scene_from_canvas_node_at_epoch, scene_from_canvas_node_themed, SceneTheme,
-};
+use crate::canvas_scene3d::{scene_from_canvas_node_live, SceneTheme, StillMeshes};
+use std::sync::{Arc, Mutex};
 
 /// Texture pixels per drawable pixel when the drawable declares no `pixelRatio`.
 const DEFAULT_PIXEL_RATIO: f64 = 2.0;
@@ -23,7 +22,7 @@ pub(super) fn paint_scene3d_gathering(
     out: &mut Vec<DrawCommand>,
 ) -> Result<(), CanvasSceneError> {
     let start = out.len();
-    paint_scene3d(
+    let picker = paint_scene3d(
         node,
         projector,
         to_screen,
@@ -32,9 +31,9 @@ pub(super) fn paint_scene3d_gathering(
         gathered,
         out,
     )?;
-    if out.len() == start {
+    let Some(picker) = picker.filter(|_| out.len() > start) else {
         return Ok(());
-    }
+    };
     if node.get("id").and_then(Value::as_str).is_none() {
         gathered.scene3d_count += 1;
     }
@@ -47,6 +46,7 @@ pub(super) fn paint_scene3d_gathering(
             gathered.regions.push(Region {
                 hit_text: hit_text(node),
                 origin: None,
+                picker: Some(std::sync::Arc::new(picker)),
                 id: id.to_string(),
                 rect,
                 rotation,
@@ -68,10 +68,10 @@ fn paint_scene3d(
     epoch_now_ms: f64,
     gathered: &mut Gathered,
     out: &mut Vec<DrawCommand>,
-) -> Result<(), CanvasSceneError> {
+) -> Result<Option<orbital_canvas_base::scene3d::ScenePicker>, CanvasSceneError> {
     let Some(position) = node.get("position").and_then(parse_scene_pos) else {
         gap_once("scene3d-position", "draw-scene3d without position");
-        return Ok(());
+        return Ok(None);
     };
     for key in ["width", "height"] {
         if !node
@@ -135,8 +135,10 @@ fn paint_scene3d(
         canvas,
         width: rest.w,
         height: rest.h,
+        still: Arc::default(),
     };
     let scene3d = recipe.scene_at(epoch_now_ms)?;
+    let picker = orbital_canvas_base::scene3d::ScenePicker::new(&scene3d);
     if node.get("scene").is_some_and(scene_moves) {
         gathered.live_scenes3d.push(recipe);
     }
@@ -160,32 +162,34 @@ fn paint_scene3d(
         flip_y: false,
         tint: None,
     });
-    Ok(())
+    Ok(Some(picker))
 }
 
 /// Whether a drawable's `scene` plays by itself: a mesh or group `animation`, a shader material, or an fx layer.
 pub(super) fn scene_moves(scene: &Value) -> bool {
-    match scene {
-        Value::Array(items) => items.iter().any(scene_moves),
-        Value::Object(fields) => {
-            fields.get("animation").is_some_and(Value::is_object)
-                || fields.get("kind").and_then(Value::as_str) == Some("shader")
-                || fields.get("type").and_then(Value::as_str) == Some("draw-fx-layer")
-                || fields.values().any(scene_moves)
-        }
-        _ => false,
-    }
+    crate::canvas_scene3d::drawable_moves(scene)
 }
 
 /// What rebuilds one embedded 3D scene at another clock: the prepared scene node the 3D mapper reads and the rect
 /// it is laid out in. A host re-maps just this for a frame, never the page around it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct LiveScene3d {
     /// The id of the [`DrawCommand::Target`] holding the scene.
     pub id: String,
     canvas: Value,
     width: f32,
     height: f32,
+    /// The still drawables' meshes, mapped on the first frame and shared by every later one.
+    still: Arc<Mutex<StillMeshes>>,
+}
+
+impl PartialEq for LiveScene3d {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.canvas == other.canvas
+            && self.width == other.width
+            && self.height == other.height
+    }
 }
 
 impl LiveScene3d {
@@ -195,18 +199,19 @@ impl LiveScene3d {
         epoch_now_ms: f64,
     ) -> Result<orbital_canvas_base::scene3d::Scene3D, CanvasSceneError> {
         let theme = SceneTheme::default();
-        let mut scene3d = if epoch_now_ms > 0.0 {
-            scene_from_canvas_node_at_epoch(
-                &self.canvas,
-                self.width,
-                self.height,
-                &theme,
-                epoch_now_ms,
-                epoch_now_ms,
-            )?
-        } else {
-            scene_from_canvas_node_themed(&self.canvas, self.width, self.height, &theme)?
-        };
+        let clock = (epoch_now_ms > 0.0).then_some(epoch_now_ms);
+        let mut still = self
+            .still
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut scene3d = scene_from_canvas_node_live(
+            &self.canvas,
+            self.width,
+            self.height,
+            &theme,
+            clock,
+            &mut still,
+        )?;
         if scene3d.time != 0.0 {
             scene3d.time = (epoch_now_ms.rem_euclid(SHADER_CLOCK_PERIOD_MS) / 1000.0) as f32;
         }

@@ -136,6 +136,8 @@ pub struct PointerRegion {
     pub origin: Option<(f32, f32)>,
     /// The drawable declared `hitText`: a press on it carries that text as `text`.
     pub hit_text: Option<String>,
+    /// The 3D scene this region shows, when it is a `draw-scene3d`: a press resolves to the drawable under it.
+    pub picker: Option<std::sync::Arc<orbital_canvas_base::scene3d::ScenePicker>>,
 }
 
 /// One node of a canvas's semantic tree: a drawable with `semantic` and `id`, at its pointer region

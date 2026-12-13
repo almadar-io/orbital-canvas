@@ -146,7 +146,8 @@ pub(super) fn outline(
                 Some(c) => c,
                 None => rgb(&Value::String("#101014".into()), "outline default")?,
             };
-            Ok(Some(Outline { color, width }))
+            // a shell that stands off by nothing draws nothing
+            Ok((width > 0.0).then_some(Outline { color, width }))
         }
         None if theme.outline > 0.0 => {
             let color = match theme.tones.get("ink") {

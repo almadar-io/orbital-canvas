@@ -74,6 +74,8 @@ pub struct Region {
     pub origin: Option<(f32, f32)>,
     /// The text the drawable declared as its press text (`hitText`), resolved where it was painted; a press carries it.
     pub hit_text: Option<String>,
+    /// The 3D scene this region shows, when it is a `draw-scene3d`: a press resolves to the drawable under it.
+    pub picker: Option<std::sync::Arc<orbital_canvas_base::scene3d::ScenePicker>>,
 }
 
 /// What the drawable walk gathers besides display commands: regions and measured texts, both in paint order.
