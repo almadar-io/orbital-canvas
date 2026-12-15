@@ -81,55 +81,90 @@ pub struct SceneTextMemo {
     frame: Option<(String, String, Arc<Value>)>,
     /// Each drawable of the last scene by its text.
     drawables: std::collections::HashMap<Box<str>, Arc<Value>>,
+    /// The values the page handed over by reference (EXEC-DIST-16), which a later scene's text names by id.
+    held: orbital_core_base::held_values::HeldReader,
+}
+
+impl SceneTextMemo {
+    /// Drops the held values the page let go of.
+    pub fn release_held(&mut self, ids: &[u64]) {
+        self.held.release(ids);
+    }
 }
 
 impl SceneDoc {
     /// [`Self::split`] of the node `text` holds. A frame or a top-level drawable whose text is the one `memo` last
     /// read is handed back as the value it was read to, shared, so a scene sent again as text costs its changed
     /// drawables, not all of them.
-    pub fn split_text(text: &str, memo: &mut SceneTextMemo) -> serde_json::Result<SceneDoc> {
+    pub fn split_text(text: &str, memo: &mut SceneTextMemo) -> Result<SceneDoc, String> {
+        let names_held = text.contains(orbital_core_base::held_values::HELD_MARKER);
+        let parse = |piece: &str| serde_json::from_str::<Value>(piece).map_err(|e| e.to_string());
         let Some((list, items)) = text_drawables(text) else {
-            *memo = SceneTextMemo::default();
-            let doc = Self::split(serde_json::from_str(text)?);
+            let held = std::mem::take(&mut memo.held);
+            *memo = SceneTextMemo { held, ..SceneTextMemo::default() };
+            let mut node = parse(text)?;
+            if names_held {
+                memo.held.resolve(&mut [&mut node])?;
+            }
+            let doc = Self::split(node);
             memo.parsed = doc.drawables.as_ref().map_or(0, |listed| listed.len());
             return Ok(doc);
         };
         let (before, after) = (&text[..list.0], &text[list.1..]);
-        let frame = match memo.frame.as_ref().filter(|(b, a, _)| b == before && a == after) {
-            Some((_, _, frame)) => Arc::clone(frame),
+        let kept_frame = memo.frame.as_ref().filter(|(b, a, _)| b == before && a == after).map(|(_, _, f)| Arc::clone(f));
+        let mut new_frame = match kept_frame {
+            Some(_) => None,
             None => {
-                let mut node: Value = serde_json::from_str(&[before, "[]", after].concat())?;
+                let mut node = parse(&[before, "[]", after].concat())?;
                 let root = if node.get("props").is_some_and(Value::is_object) { &mut node["props"] } else { &mut node };
                 if let Some(fields) = root.as_object_mut() {
                     fields.remove("drawables");
                 }
-                let frame = Arc::new(node);
-                memo.frame = Some((before.to_owned(), after.to_owned(), Arc::clone(&frame)));
-                frame
+                Some(node)
             }
         };
         let mut held = std::collections::HashMap::with_capacity(items.len());
-        let mut listed = Vec::with_capacity(items.len());
-        let mut parsed = 0;
+        let mut listed: Vec<(Option<Arc<Value>>, &str)> = Vec::with_capacity(items.len());
+        let mut fresh: Vec<(&str, Value)> = Vec::new();
         for (start, end) in items {
             let piece = &text[start..end];
             let drawable = match memo.drawables.remove_entry(piece) {
                 Some((key, drawable)) => {
                     held.insert(key, Arc::clone(&drawable));
-                    drawable
+                    Some(drawable)
                 }
                 None => match held.get(piece) {
-                    Some(drawable) => Arc::clone(drawable),
+                    Some(drawable) => Some(Arc::clone(drawable)),
                     None => {
-                        parsed += 1;
-                        let drawable: Arc<Value> = Arc::new(serde_json::from_str(piece)?);
-                        held.insert(piece.into(), Arc::clone(&drawable));
-                        drawable
+                        if !fresh.iter().any(|(p, _)| *p == piece) {
+                            fresh.push((piece, parse(piece)?));
+                        }
+                        None
                     }
                 },
             };
-            listed.push(drawable);
+            listed.push((drawable, piece));
         }
+        if names_held {
+            let mut docs: Vec<&mut Value> = new_frame.iter_mut().chain(fresh.iter_mut().map(|(_, v)| v)).collect();
+            memo.held.resolve(&mut docs)?;
+        }
+        let parsed = fresh.len();
+        for (piece, value) in fresh {
+            held.insert(piece.into(), Arc::new(value));
+        }
+        let listed = listed
+            .into_iter()
+            .map(|(drawable, piece)| drawable.unwrap_or_else(|| Arc::clone(&held[piece])))
+            .collect();
+        let frame = match (kept_frame, new_frame) {
+            (Some(frame), _) => frame,
+            (None, node) => {
+                let frame = Arc::new(node.unwrap_or_default());
+                memo.frame = Some((before.to_owned(), after.to_owned(), Arc::clone(&frame)));
+                frame
+            }
+        };
         memo.drawables = held;
         memo.parsed = parsed;
         Ok(Self { frame, drawables: Some(Arc::new(listed)) })
@@ -341,6 +376,25 @@ mod tests {
         .unwrap();
         assert!(!std::sync::Arc::ptr_eq(&moved.frame, &resized.frame), "control: a changed frame is read again");
         assert_eq!(resized.frame["width"], json!(9));
+    }
+
+    // EXEC-DIST-16 on the page-to-canvas link: a shader the page handed over once is named by id after that.
+    #[test]
+    fn a_scene_naming_held_values_reads_as_the_plain_scene() {
+        let plain = json!({"type": "canvas", "ground": "fn g() {}", "drawables": [{"id": "a", "wgsl": "fn s() {}"}, {"id": "b", "wgsl": "fn s() {}"}]});
+        let first = r#"{"type":"canvas","ground":{"$held":1},"drawables":[{"id":"a","wgsl":{"$held":0,"value":"fn s() {}"}},{"id":"b","wgsl":{"$held":0}}],"after":{"$held":1,"value":"fn g() {}"}}"#;
+        let again = r#"{"type":"canvas","ground":{"$held":1},"drawables":[{"id":"a","wgsl":{"$held":0}},{"id":"b","wgsl":{"$held":0}}],"after":{"$held":1}}"#;
+        let mut memo = SceneTextMemo::default();
+        let mut want = plain.clone();
+        want["after"] = json!("fn g() {}");
+        for text in [first, again] {
+            let doc = SceneDoc::split_text(text, &mut memo).expect("reads");
+            assert_eq!(doc.node(), want);
+        }
+        memo.release_held(&[0]);
+        assert!(SceneDoc::split_text(r#"{"type":"canvas","drawables":[{"id":"c","wgsl":{"$held":0}}]}"#, &mut memo).is_err());
+        let control = SceneDoc::split_text(&serde_json::to_string(&plain).unwrap(), &mut memo).expect("plain");
+        assert_eq!(control.node(), plain);
     }
 
     #[test]
