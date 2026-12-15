@@ -17,6 +17,7 @@ serde_json = "1.0"
 thiserror = "1.0"
 tracing = "0.1"
 glam = "0.30"
+xxhash-rust = { version = "0.8.15", default-features = false, features = ["xxh3"] }
 
 [dev-dependencies]
 pretty_assertions = "1.4"

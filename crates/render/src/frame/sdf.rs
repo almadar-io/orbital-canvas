@@ -4,7 +4,6 @@
 
 use orbital_canvas_base::packet::{DrawCommand, SdfKind, SdfMaterial, Vec2};
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
 
 use orbital_canvas_base::shaders::{check_material, material_source, plain_material_source};
 
@@ -131,11 +130,7 @@ pub(crate) fn batches(instances: &[SdfInstance]) -> Vec<&[SdfInstance]> {
 pub(crate) fn pipeline_key(wgsl: Option<&str>) -> u64 {
     match wgsl {
         None => PLAIN_KEY,
-        Some(wgsl) => {
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            wgsl.hash(&mut hasher);
-            hasher.finish()
-        }
+        Some(wgsl) => orbital_canvas_base::shaders::wgsl_key(wgsl),
     }
 }
 

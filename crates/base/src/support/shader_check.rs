@@ -3,19 +3,18 @@
 //! check itself is the kernel's [`orbital_core_base::gpu_wgsl::check_wgsl_portable`].
 
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
 use std::sync::{Mutex, OnceLock};
 
-static CHECKED: OnceLock<Mutex<HashMap<u64, Result<(), String>>>> = OnceLock::new();
+type Checked = HashMap<(&'static str, u64), Result<(), String>>;
+
+static CHECKED: OnceLock<Mutex<Checked>> = OnceLock::new();
 
 pub fn check_module(
     kind: &'static str,
     wgsl: &str,
     module: impl FnOnce() -> String,
 ) -> Result<(), String> {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    (kind, wgsl).hash(&mut hasher);
-    let key = hasher.finish();
+    let key = (kind, crate::shaders::wgsl_key(wgsl));
     let checked = CHECKED.get_or_init(Default::default);
     if let Some(known) = checked.lock().unwrap_or_else(|p| p.into_inner()).get(&key) {
         return known.clone();

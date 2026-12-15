@@ -41,6 +41,11 @@ pub fn surface_source(wgsl: &str) -> String {
     [lit_source().as_str(), SURFACE, wgsl].concat()
 }
 
+/// The identity of a program's WGSL, read for every material a canvas maps or paints each frame.
+pub fn wgsl_key(wgsl: &str) -> u64 {
+    xxhash_rust::xxh3::xxh3_64(wgsl.as_bytes())
+}
+
 /// Whether a 2D material's WGSL makes a module every host runs.
 pub fn check_material(wgsl: &str) -> Result<(), String> {
     crate::shader_check::check_module("material", wgsl, || material_source(wgsl))
