@@ -324,6 +324,11 @@ impl SceneHost {
         self.set_scene_doc(doc).map_err(|e| e.to_string())
     }
 
+    /// Drops the held values (EXEC-DIST-16) the page let go of; a later scene names none of them.
+    pub fn release_held(&mut self, ids: &[u64]) {
+        self.scene_text.release_held(ids);
+    }
+
     /// [`Self::set_scene`] of a scene whose drawables the caller already holds apart: a drawable shared with the
     /// last scene is not copied, themed, compared or walked again.
     pub fn set_scene_doc(

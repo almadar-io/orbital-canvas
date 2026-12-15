@@ -51,6 +51,11 @@ impl WebSceneCanvas {
         self.host.set_scene_text(text)
     }
 
+    /// Drops the held values the page let go of.
+    pub fn release_held(&mut self, ids: &[u64]) {
+        self.host.release_held(ids);
+    }
+
     /// The element's CSS size and the device pixel ratio: the scene lays out in CSS pixels on a surface of
     /// their product.
     pub fn resize(
