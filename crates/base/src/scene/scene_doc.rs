@@ -83,13 +83,13 @@ pub struct SceneTextMemo {
     drawables: std::collections::HashMap<Box<str>, Arc<Value>>,
     /// The values the page handed over by reference (EXEC-DIST-16), which a later scene's text names by id.
     held: orbital_core_base::held_values::HeldReader,
-    /// Each draw-shape material's WGSL the page handed over by reference, checked, by the id it arrived under: the
+    /// Each draw-shape material's WGSL the page handed over by reference, by the id it arrived under: the
     /// shape keeps naming it by [`HELD_MATERIAL`], so its node never carries the text.
     pub materials: Arc<HeldMaterials>,
 }
 
-/// A draw-shape material's WGSL by the id it was handed over under, or why it does not make a module.
-pub type HeldMaterials = std::collections::HashMap<u64, Result<crate::shaders::Wgsl, String>>;
+/// A draw-shape material's WGSL by the id it was handed over under.
+pub type HeldMaterials = std::collections::HashMap<u64, crate::shaders::Wgsl>;
 
 /// Key of a draw-shape `material.wgsl` the canvas holds in [`SceneTextMemo::materials`]: `{ "$heldMaterial": id }`.
 pub const HELD_MATERIAL: &str = "$heldMaterial";
@@ -106,7 +106,7 @@ fn keep_held_materials(node: &mut Value, materials: &mut Arc<HeldMaterials>, han
                     if let Some(id) = id {
                         if let Some(text) = wgsl.get("value").and_then(Value::as_str) {
                             if !materials.contains_key(&id) {
-                                Arc::make_mut(materials).insert(id, crate::shaders::checked_material(text));
+                                Arc::make_mut(materials).insert(id, crate::shaders::held_material(text));
                             }
                             handed.push(std::mem::take(wgsl));
                         }

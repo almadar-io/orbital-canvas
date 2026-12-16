@@ -1045,6 +1045,17 @@ fn a_spring_moves_to_the_new_width_and_settles() {
 }
 
 #[test]
+fn a_spring_at_rest_takes_a_target_off_by_rounding_without_moving() {
+    let mut r = SceneHost::new();
+    r.set_scene(sprung(100.0, 170.0)).unwrap();
+    r.set_scene(sprung(100.0 + 1e-12, 170.0)).unwrap();
+    assert!(r.springs.at_rest(), "a target off by rounding leaves the spring at rest");
+    assert_eq!(shown_width(&r), 100.0 + 1e-12, "it shows the new target");
+    r.set_scene(sprung(101.0, 170.0)).unwrap();
+    assert!(!r.springs.at_rest(), "control: a target a pixel away sets it moving");
+}
+
+#[test]
 fn a_drawable_without_a_spring_jumps() {
     let mut r = SceneHost::new();
     let mut a = sprung(100.0, 170.0);

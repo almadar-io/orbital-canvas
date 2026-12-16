@@ -3,7 +3,6 @@
 //! compute and no storage buffers and runs on WebGL2. A shape's fill is the program's `shade` (2D materials).
 
 use orbital_canvas_base::packet::{DrawCommand, SdfKind, SdfMaterial, Vec2};
-use std::collections::HashMap;
 
 use orbital_canvas_base::shaders::{check_material, material_source, plain_material_source};
 
@@ -211,7 +210,7 @@ pub(crate) struct SdfPass {
     aux_layout: wgpu::BindGroupLayout,
     pipeline_layout: wgpu::PipelineLayout,
     format: wgpu::TextureFormat,
-    pipelines: HashMap<u64, wgpu::RenderPipeline>,
+    pipelines: orbital_canvas_base::targets::FrameMap<u64, wgpu::RenderPipeline>,
     backdrop: Option<(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
     sampler: wgpu::Sampler,
     empty: wgpu::TextureView,
@@ -222,6 +221,8 @@ pub(crate) struct SdfPass {
     /// The frame headers in use, each written once per frame it differs in; `frames_used` of them this frame.
     frames: Vec<FrameUniform>,
     frames_used: usize,
+    /// The material pipelines made since the frame began, held to the renderer's budget.
+    made_this_frame: usize,
     #[cfg(test)]
     aux_made: usize,
     #[cfg(test)]
@@ -302,7 +303,7 @@ impl SdfPass {
             bind_group_layouts: &[&layout, &aux_layout],
             push_constant_ranges: &[],
         });
-        let mut pipelines = HashMap::new();
+        let mut pipelines = orbital_canvas_base::targets::FrameMap::default();
         pipelines.insert(
             PLAIN_KEY,
             build_pipeline(
@@ -349,6 +350,7 @@ impl SdfPass {
             used: 0,
             frames: Vec::new(),
             frames_used: 0,
+            made_this_frame: 0,
             #[cfg(test)]
             aux_made: 0,
             #[cfg(test)]
@@ -462,16 +464,22 @@ impl SdfPass {
         self.backdrop.as_ref().map(|(cut, add)| (cut, add))
     }
 
-    /// Compile the material's pipeline once; a WGSL that does not check is an error naming the reason.
+    /// Compile the material's pipeline once; a WGSL that does not check is an error naming the reason. False when
+    /// `budget` pipelines were already made this frame: the material waits for a later frame.
     pub(crate) fn ensure(
         &mut self,
         device: &wgpu::Device,
         key: u64,
         wgsl: Option<&str>,
-    ) -> Result<(), String> {
+        budget: Option<usize>,
+    ) -> Result<bool, String> {
         if self.pipelines.contains_key(&key) {
-            return Ok(());
+            return Ok(true);
         }
+        if budget.is_some_and(|most| self.made_this_frame >= most) {
+            return Ok(false);
+        }
+        self.made_this_frame += 1;
         let wgsl = wgsl.ok_or_else(|| "sdf pipeline has no WGSL".to_string())?;
         check_material(wgsl)?;
         let pipeline = build_pipeline(
@@ -483,7 +491,7 @@ impl SdfPass {
             wgpu::BlendState::ALPHA_BLENDING,
         );
         self.pipelines.insert(key, pipeline);
-        Ok(())
+        Ok(true)
     }
 
     pub(crate) fn pipeline(&self, key: u64) -> Option<&wgpu::RenderPipeline> {
@@ -492,6 +500,7 @@ impl SdfPass {
 
     /// Start a frame: drop the pooled buffers the last frame did not use and hand every kept one out again.
     pub(crate) fn begin_frame(&mut self) {
+        self.made_this_frame = 0;
         let used = self.used.min(self.pool.len());
         for pooled in self.pool.drain(used..) {
             pooled.buffer.destroy();

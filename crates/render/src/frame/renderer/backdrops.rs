@@ -43,9 +43,17 @@ impl SharedDeviceRenderer {
         let pass = self
             .sdf
             .get_or_insert_with(|| crate::sdf::SdfPass::new(&device, format));
-        if let Err(error) = pass.ensure(&device, key, wgsl.as_deref()) {
-            tracing::error!(target: "almadar::game_renderer", %error, "sdf material not drawn");
-            return None;
+        match pass.ensure(&device, key, wgsl.as_deref(), self.new_materials_per_frame) {
+            Ok(true) => {}
+            Ok(false) => {
+                self.materials_pending = true;
+                return None;
+            }
+            Err(error) => {
+                tracing::error!(target: "almadar::game_renderer", %error, "sdf material not drawn");
+                self.material_error = Some(error);
+                return None;
+            }
         }
         pass.ensure_backdrop(&device);
         let bind_group = pass.bind_group(&device, &queue, &[instance]);

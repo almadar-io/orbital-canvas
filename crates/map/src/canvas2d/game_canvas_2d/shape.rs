@@ -607,9 +607,8 @@ pub(super) fn paint_sdf_shape(
                 None => wgsl
                     .and_then(Value::as_str)
                     .ok_or_else(|| invalid("material.wgsl", "needs the program's WGSL text"))
-                    .map(orbital_canvas_base::shaders::checked_material)?,
-            }
-            .map_err(|detail| invalid("material.wgsl", detail))?;
+                    .map(orbital_canvas_base::shaders::held_material)?,
+            };
             let anchor_ms = match spec.get("anchor").filter(|a| !a.is_null()) {
                 None => None,
                 Some(anchor) => {

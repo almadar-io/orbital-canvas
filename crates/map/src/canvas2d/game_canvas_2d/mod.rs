@@ -88,7 +88,7 @@ pub struct Gathered {
     pub semantic: Vec<crate::scene::SemanticNode>,
     /// Each `draw-text` id's painted text, and each semantic node a `labelledBy` names: resolved once every node is
     /// walked, so a label painted after its control still names it.
-    texts: std::collections::HashMap<String, String>,
+    texts: orbital_canvas_base::targets::FrameMap<String, String>,
     labelled: Vec<(usize, String)>,
     valued: Vec<(usize, String)>,
     /// Command ranges of `fixed` drawables, which stay put when the page scrolls.
@@ -524,7 +524,7 @@ pub struct PreparedDoc {
 #[derive(Debug, Clone, Default)]
 pub struct ThemeMemo {
     theme: Option<Value>,
-    themed: std::collections::HashMap<usize, (std::sync::Weak<Value>, std::sync::Arc<Value>)>,
+    themed: orbital_canvas_base::targets::FrameMap<usize, (std::sync::Weak<Value>, std::sync::Arc<Value>)>,
 }
 
 /// [`prepare_canvas_node`] of a split node: a drawable themed by an earlier call under the same theme is reused.
@@ -543,7 +543,7 @@ pub fn prepare_doc(doc: &SceneDoc, memo: &mut ThemeMemo) -> Result<PreparedDoc, 
         memo.theme = Some(theme.clone());
     }
     let families = crate::theme_refs::families(&theme);
-    let mut themed = std::collections::HashMap::with_capacity(listed.len());
+    let mut themed = orbital_canvas_base::targets::FrameMap::with_capacity_and_hasher(listed.len(), Default::default());
     let drawables = listed
         .iter()
         .map(|drawable| {

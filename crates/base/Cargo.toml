@@ -18,6 +18,7 @@ thiserror = "1.0"
 tracing = "0.1"
 glam = "0.30"
 xxhash-rust = { version = "0.8.15", default-features = false, features = ["xxh3"] }
+foldhash = { version = "0.2", default-features = false }
 
 [dev-dependencies]
 pretty_assertions = "1.4"

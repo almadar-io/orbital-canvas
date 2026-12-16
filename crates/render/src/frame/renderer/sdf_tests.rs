@@ -179,6 +179,81 @@ fn an_eight_point_star_has_tips_and_notches_a_regular_polygon_does_not() {
 }
 
 #[test]
+fn with_a_budget_of_one_new_material_a_frame_the_second_appears_the_next_frame() {
+    let Some(mut r) = renderer() else { return };
+    let tinted = |rgb: &str, x: f32| {
+        let mut command = with_material(&format!("fn shade(px: Pixel) -> vec4<f32> {{ return vec4<f32>({rgb}, 1.0); }}"));
+        if let DrawCommand::Sdf { rect, .. } = &mut command {
+            *rect = Rect { x, y: 0.0, w: 32.0, h: 64.0 };
+        }
+        command
+    };
+    let frame = packet(vec![tinted("1.0, 0.0, 0.0", 0.0), tinted("0.0, 1.0, 0.0", 32.0)], 0.0, None);
+    r.set_new_materials_per_frame(Some(1));
+    let Some(first) = draw(&mut r, &frame, 64) else { return };
+    assert_eq!(px(&first, 64, 16, 32), [255, 0, 0, 255], "the first material is made and drawn");
+    assert!(!painted(&first, 48, 32), "the second waits for the next frame");
+    assert!(r.materials_pending(), "and the renderer says a material waits");
+    let Some(second) = draw(&mut r, &frame, 64) else { return };
+    assert_eq!(px(&second, 64, 48, 32), [0, 255, 0, 255], "the next frame draws it");
+    assert_eq!(px(&second, 64, 16, 32), [255, 0, 0, 255], "edge: the first stays drawn");
+    assert!(!r.materials_pending(), "nothing waits once both are made");
+    let Some(mut free) = renderer() else { return };
+    let Some(all) = draw(&mut free, &frame, 64) else { return };
+    assert_eq!(px(&all, 64, 48, 32), [0, 255, 0, 255], "control: with no budget both draw in the first frame");
+    assert!(!free.materials_pending(), "control: and nothing waits");
+}
+
+#[test]
+fn a_material_that_does_not_check_is_not_drawn_and_says_why() {
+    let Some(mut r) = renderer() else { return };
+    let target = r.device().create_texture(&wgpu::TextureDescriptor {
+        label: Some("bad material target"),
+        size: wgpu::Extent3d {
+            width: 64,
+            height: 64,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    assert!(
+        !r.render_packet_to_texture(
+            &packet(vec![with_material("fn nope() {}")], 0.0, None),
+            &target
+        ),
+        "a material that does not check draws nothing"
+    );
+    let why = r.take_material_error();
+    assert!(
+        why.as_deref().is_some_and(|e| !e.is_empty()),
+        "and the renderer says why: {why:?}"
+    );
+    assert_eq!(
+        r.take_material_error(),
+        None,
+        "edge: the reason is handed over once"
+    );
+    let good = "fn shade(px: Pixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0); }";
+    let Some(drawn) = draw(&mut r, &packet(vec![with_material(good)], 0.0, None), 64) else {
+        return;
+    };
+    assert!(
+        painted(&drawn, 32, 32),
+        "control: a material that checks draws"
+    );
+    assert_eq!(
+        r.take_material_error(),
+        None,
+        "control: and reports nothing"
+    );
+}
+
+#[test]
 fn a_material_reading_time_changes_pixels_between_two_times() {
     let Some(mut r) = renderer() else { return };
     let wgsl =
@@ -235,6 +310,30 @@ fn a_material_reads_the_page_scroll() {
         px(&half, 64, 32, 32)
     );
     assert_eq!(px(&top, 64, 32, 32)[0], 0, "control: at the top");
+}
+
+#[test]
+fn quad_runs_split_by_a_shape_draw_from_one_kept_vertex_buffer() {
+    let Some(mut r) = renderer() else { return };
+    let left = DrawCommand::Quad {
+        rect: Rect { x: 0.0, y: 0.0, w: 32.0, h: 64.0 },
+        color: [0.0, 0.0, 1.0, 1.0],
+    };
+    let right = DrawCommand::Quad {
+        rect: Rect { x: 32.0, y: 0.0, w: 32.0, h: 64.0 },
+        color: [0.0, 1.0, 0.0, 1.0],
+    };
+    let small = shape(SdfKind::Rect, Rect { x: 28.0, y: 0.0, w: 8.0, h: 8.0 });
+    let frame = packet(vec![left, small, right], 0.0, None);
+    let Some(first) = draw(&mut r, &frame, 64) else { return };
+    assert!(r.vertex_buffers_made() > 0, "the first frame makes the vertex buffer");
+    let made = r.vertex_buffers_made();
+    let Some(again) = draw(&mut r, &frame, 64) else { return };
+    assert_eq!(r.vertex_buffers_made(), made, "a frame that fits the kept buffer makes none");
+    for (x, y, want) in [(16, 32, [0, 0, 255, 255]), (48, 32, [0, 255, 0, 255])] {
+        assert_eq!(px(&first, 64, x, y), want, "each run draws its own range at ({x}, {y})");
+        assert_eq!(px(&again, 64, x, y), want, "control: and again from the kept buffer");
+    }
 }
 
 #[test]

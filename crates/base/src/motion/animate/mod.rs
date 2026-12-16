@@ -4,8 +4,8 @@
 //! not elapsed and a finished animation all draw it unchanged.
 
 use crate::packet::{
-    Animation, AnimationClock, TextRun, DrawCommand, Easing, FillPattern, GameRenderPacket,
-    Gradient, Halo, PathSegment, Stroke, Vec2,
+    Animation, AnimationClock, DrawCommand, Easing, FillPattern, GameRenderPacket, Gradient, Halo,
+    PathSegment, Stroke, TextRun, Vec2,
 };
 use serde_json::Value;
 use std::borrow::Cow;
@@ -116,7 +116,9 @@ pub fn drawable_track(animation: &Value, time_ms: f64, key: &str) -> Option<Valu
         }
     };
     let easing_of = |value: Option<&Value>| -> Option<Easing> {
-        value.cloned().and_then(|v| serde_json::from_value::<Easing>(v).ok())
+        value
+            .cloned()
+            .and_then(|v| serde_json::from_value::<Easing>(v).ok())
     };
     let default_easing = easing_of(animation.get("easing")).unwrap_or(Easing::Linear);
     let mut defined: Vec<_> = frames
@@ -148,7 +150,11 @@ pub fn drawable_track(animation: &Value, time_ms: f64, key: &str) -> Option<Valu
                 1.0
             };
             // a keyframe's easing shapes the interval it begins (CSS); the animation's easing is the default
-            let fraction = if *easing == Easing::Linear { fraction } else { f64::from(easing.apply(fraction as f32)) };
+            let fraction = if *easing == Easing::Linear {
+                fraction
+            } else {
+                f64::from(easing.apply(fraction as f32))
+            };
             serde_json::Number::from_f64(a + (b - a) * fraction).map(Value::Number)
         }
         // a list of numbers the same length at both ends moves element by element (a dash that draws on)
@@ -157,8 +163,16 @@ pub fn drawable_track(animation: &Value, time_ms: f64, key: &str) -> Option<Valu
                 if from.len() == to.len() && from.iter().chain(to.iter()).all(Value::is_number) =>
             {
                 let span = next_at - at;
-                let fraction = if span > 0.0 { (progress - at) / span } else { 1.0 };
-                let fraction = if *easing == Easing::Linear { fraction } else { f64::from(easing.apply(fraction as f32)) };
+                let fraction = if span > 0.0 {
+                    (progress - at) / span
+                } else {
+                    1.0
+                };
+                let fraction = if *easing == Easing::Linear {
+                    fraction
+                } else {
+                    f64::from(easing.apply(fraction as f32))
+                };
                 from.iter()
                     .zip(to)
                     .map(|(a, b)| {
@@ -1031,7 +1045,13 @@ pub fn transform_group_commands(
 /// Replace each command of `first..end` in the list `path` leads to (a folded command's children at each step; an
 /// `SdfBlend`'s shapes are children 0 and 1) by `f` of it.
 /// Copy back from `source` the top-level command a nested `path` reaches, or the `first..end` range at the top.
-fn restore_range(kept: &mut [DrawCommand], source: &[DrawCommand], path: &[usize], first: usize, end: usize) {
+fn restore_range(
+    kept: &mut [DrawCommand],
+    source: &[DrawCommand],
+    path: &[usize],
+    first: usize,
+    end: usize,
+) {
     match path.first() {
         Some(&at) => {
             if let (Some(to), Some(from)) = (kept.get_mut(at), source.get(at)) {
@@ -1141,9 +1161,22 @@ impl GameRenderPacket {
     /// [`Self::resolved_at_scroll`] written into `kept`, a frame of this packet resolved before (a clone of it at
     /// first): only the commands an animation touches are copied back from the packet and played again, so a frame
     /// costs the animated commands, not the whole packet. `kept` must have this packet's commands outside them.
-    pub fn resolve_into(&self, kept: &mut GameRenderPacket, t_ms: f64, epoch_ms: f64, motion: bool, scroll: f32) {
+    pub fn resolve_into(
+        &self,
+        kept: &mut GameRenderPacket,
+        t_ms: f64,
+        epoch_ms: f64,
+        motion: bool,
+        scroll: f32,
+    ) {
         for a in &self.animations {
-            restore_range(&mut kept.draw_commands, &self.draw_commands, &a.path, a.first, a.end);
+            restore_range(
+                &mut kept.draw_commands,
+                &self.draw_commands,
+                &a.path,
+                a.first,
+                a.end,
+            );
         }
         kept.scroll = scroll;
         let epoch = |a: &Animation| matches!(a.clock, AnimationClock::Epoch { .. });
@@ -1162,10 +1195,16 @@ impl GameRenderPacket {
             };
             let x = Xform::new(a, a.sample_progress(progress));
             let outline = a.morph_at(progress).map(|c| crate::morph::segments(&c));
-            play_range(&mut kept.draw_commands, &a.path, a.first, a.end, &mut |command| match &outline {
-                Some(outline) => x.command(&crate::morph::with_outline(command, outline)),
-                None => x.command(command),
-            });
+            play_range(
+                &mut kept.draw_commands,
+                &a.path,
+                a.first,
+                a.end,
+                &mut |command| match &outline {
+                    Some(outline) => x.command(&crate::morph::with_outline(command, outline)),
+                    None => x.command(command),
+                },
+            );
         }
     }
 

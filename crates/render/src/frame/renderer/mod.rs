@@ -3,7 +3,6 @@
 
 use orbital_canvas_base::packet::{DrawCommand, GameRenderPacket, Rect, Vec2};
 use std::sync::Arc;
-use wgpu::util::DeviceExt;
 
 /// Lazily-initialized GPU resources needed for offscreen rendering.
 pub struct DeviceResources {
@@ -101,7 +100,7 @@ pub struct SharedDeviceRenderer {
     masked_sprite_pipeline: wgpu::RenderPipeline,
     masked_sprite_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    sprites: std::collections::HashMap<SpriteKey, GpuSprite>,
+    sprites: orbital_canvas_base::targets::FrameMap<SpriteKey, GpuSprite>,
     /// Bumped on every sprite request; stamps `GpuSprite::last_used`.
     use_clock: u64,
     /// `use_clock` when the current frame began: sprites stamped after it are
@@ -114,6 +113,16 @@ pub struct SharedDeviceRenderer {
     scene3d: Option<crate::scene3d::Renderer3D>,
     /// Why the last packet's 3D scene was not drawn; a host with no log sink reports it ([`Self::take_scene3d_error`]).
     scene3d_error: Option<String>,
+    /// Why a 2D material was not drawn: its WGSL is checked where it first draws ([`Self::take_material_error`]).
+    material_error: Option<String>,
+    /// The vertex buffer a frame's quad and sprite runs are written into, kept while it holds them.
+    vertex_arena: Option<wgpu::Buffer>,
+    /// How many new 2D material pipelines one frame makes; none means every one it draws.
+    new_materials_per_frame: Option<usize>,
+    /// A material of the last frame waited for its pipeline ([`Self::set_new_materials_per_frame`]).
+    materials_pending: bool,
+    #[cfg(test)]
+    vertex_buffers_made: usize,
     format: wgpu::TextureFormat,
     particles: Option<crate::particles::ParticlePass>,
     sdf: Option<crate::sdf::SdfPass>,
@@ -130,7 +139,7 @@ pub struct SharedDeviceRenderer {
     /// Layers clip groups paint into, kept across frames; one per clip group of a frame.
     clip_layers: Vec<clip::ClipLayer>,
     /// Clip masks by shape relative to their box, kept while drawn.
-    clip_masks: std::collections::HashMap<u64, clip::ClipMask>,
+    clip_masks: orbital_canvas_base::targets::FrameMap<u64, clip::ClipMask>,
     /// Top-level frames rendered; stamps what a frame used.
     frame_count: u64,
     /// Buffers made for one frame's draws; destroyed after that frame's submit (wgpu's web backend never frees on drop).
@@ -203,13 +212,19 @@ impl SharedDeviceRenderer {
             masked_sprite_pipeline,
             masked_sprite_layout,
             sampler,
-            sprites: std::collections::HashMap::new(),
+            sprites: orbital_canvas_base::targets::FrameMap::default(),
             use_clock: 0,
             frame_epoch: 0,
             render_depth: 0,
             #[cfg(test)]
             culled: 0,
             scene3d_error: None,
+            material_error: None,
+            vertex_arena: None,
+            new_materials_per_frame: None,
+            materials_pending: false,
+            #[cfg(test)]
+            vertex_buffers_made: 0,
             scene3d: None,
             format,
             particles: None,
@@ -223,7 +238,7 @@ impl SharedDeviceRenderer {
             targets: Default::default(),
             target_sprite_pipeline,
             clip_layers: Vec::new(),
-            clip_masks: std::collections::HashMap::new(),
+            clip_masks: orbital_canvas_base::targets::FrameMap::default(),
             frame_count: 0,
             transient: Default::default(),
             glyph_buffers_made: Default::default(),
@@ -311,6 +326,73 @@ impl SharedDeviceRenderer {
         self.scene3d_error.take()
     }
 
+    #[cfg(test)]
+    pub(crate) fn vertex_buffers_made(&self) -> usize {
+        self.vertex_buffers_made
+    }
+
+    /// Write every vertex run of `draws` into the kept vertex buffer, growing it when they do not fit: the range
+    /// each draw reads, by its place in `draws`. Each render call submits before the next writes, so one buffer serves
+    /// a frame and the render targets drawn inside it.
+    fn write_vertex_arena(&mut self, draws: &[Draw]) -> Vec<std::ops::Range<u64>> {
+        let mut bytes: Vec<u8> = Vec::new();
+        let ranges = draws
+            .iter()
+            .map(|draw| {
+                let data: &[u8] = match draw {
+                    Draw::Quads(vertices) => bytemuck::cast_slice(vertices),
+                    Draw::Sprite { verts, .. } => bytemuck::cast_slice(verts),
+                    Draw::TargetSprite { verts, .. } | Draw::MaskedSprite { verts, .. } => {
+                        bytemuck::cast_slice(verts)
+                    }
+                    _ => &[],
+                };
+                let start = bytes.len() as u64;
+                bytes.extend_from_slice(data);
+                start..bytes.len() as u64
+            })
+            .collect();
+        if bytes.is_empty() {
+            return ranges;
+        }
+        let needed = (bytes.len() as u64).next_power_of_two().max(4096);
+        if self.vertex_arena.as_ref().is_none_or(|kept| kept.size() < needed) {
+            #[cfg(test)]
+            {
+                self.vertex_buffers_made += 1;
+            }
+            if let Some(outgrown) = self.vertex_arena.take() {
+                self.keep(&outgrown);
+            }
+            self.vertex_arena = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("game vertex arena"),
+                size: needed,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        if let Some(arena) = self.vertex_arena.as_ref() {
+            self.queue.write_buffer(arena, 0, &bytes);
+        }
+        ranges
+    }
+
+    /// Make at most `most` new 2D material pipelines a frame, so a scene showing many materials at once spreads
+    /// their making over frames; the rest wait and draw once made. None makes every one a frame draws.
+    pub fn set_new_materials_per_frame(&mut self, most: Option<usize>) {
+        self.new_materials_per_frame = most;
+    }
+
+    /// Whether a material of the last frame waited for its pipeline: the host asks for another frame.
+    pub fn materials_pending(&self) -> bool {
+        self.materials_pending
+    }
+
+    /// Why a 2D material of the frames drawn since the last call was not drawn.
+    pub fn take_material_error(&mut self) -> Option<String> {
+        self.material_error.take()
+    }
+
     pub fn render_packet_to_texture(
         &mut self,
         packet: &GameRenderPacket,
@@ -343,6 +425,7 @@ impl SharedDeviceRenderer {
             if let Some(sdf) = self.sdf.as_mut() {
                 sdf.begin_frame();
             }
+            self.materials_pending = false;
         }
         self.render_depth += 1;
         let transient_mark = self.transient_len();
@@ -773,6 +856,8 @@ impl SharedDeviceRenderer {
         }
         let draws = self.finalize_sdf(draws, packet);
         let draws = self.finalize_glyphs(draws);
+        let ranges = self.write_vertex_arena(&draws);
+        let arena = self.vertex_arena.clone();
 
         let mut segment_start = 0;
         let mut first_segment = true;
@@ -803,7 +888,11 @@ impl SharedDeviceRenderer {
                 });
                 first_segment = false;
 
-                for draw in &draws[segment_start..segment_end] {
+                for (draw, range) in draws[segment_start..segment_end]
+                    .iter()
+                    .zip(&ranges[segment_start..segment_end])
+                {
+                    let run = || arena.as_ref().filter(|_| !range.is_empty()).map(|a| a.slice(range.clone()));
                     match draw {
                         Draw::Particles(particles) => {
                             if let Some(pipeline) = self
@@ -819,16 +908,9 @@ impl SharedDeviceRenderer {
                             }
                         }
                         Draw::Quads(vertices) => {
-                            let buffer =
-                                self.device
-                                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                                        label: Some("game quad batch"),
-                                        contents: bytemuck::cast_slice(vertices),
-                                        usage: wgpu::BufferUsages::VERTEX,
-                                    });
-                            self.keep(&buffer);
                             pass.set_pipeline(&self.pipeline);
-                            pass.set_vertex_buffer(0, buffer.slice(..));
+                            let Some(run) = run() else { continue };
+                            pass.set_vertex_buffer(0, run);
                             pass.draw(0..vertices.len() as u32, 0..1);
                             drew = true;
                         }
@@ -841,14 +923,6 @@ impl SharedDeviceRenderer {
                             let Some(sprite) = self.sprites.get(key) else {
                                 continue;
                             };
-                            let buffer =
-                                self.device
-                                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                                        label: Some("game sprite verts"),
-                                        contents: bytemuck::cast_slice(verts),
-                                        usage: wgpu::BufferUsages::VERTEX,
-                                    });
-                            self.keep(&buffer);
                             pass.set_pipeline(if *additive {
                                 &self.additive_sprite_pipeline
                             } else if *tinted {
@@ -857,23 +931,17 @@ impl SharedDeviceRenderer {
                                 &self.sprite_pipeline
                             });
                             pass.set_bind_group(0, &sprite.bind_group, &[]);
-                            pass.set_vertex_buffer(0, buffer.slice(..));
+                            let Some(run) = run() else { continue };
+                            pass.set_vertex_buffer(0, run);
                             pass.draw(0..verts.len() as u32, 0..1);
                             drew = true;
                         }
                         Draw::SdfRun { .. } | Draw::GlyphRun { .. } | Draw::Backdrop(_) => {}
-                        Draw::TargetSprite { bind_group, verts } => {
-                            let buffer =
-                                self.device
-                                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                                        label: Some("render target sprite verts"),
-                                        contents: bytemuck::cast_slice(verts),
-                                        usage: wgpu::BufferUsages::VERTEX,
-                                    });
-                            self.keep(&buffer);
+                        Draw::TargetSprite { bind_group, .. } => {
                             pass.set_pipeline(&self.target_sprite_pipeline);
                             pass.set_bind_group(0, bind_group, &[]);
-                            pass.set_vertex_buffer(0, buffer.slice(..));
+                            let Some(run) = run() else { continue };
+                            pass.set_vertex_buffer(0, run);
                             pass.draw(0..6, 0..1);
                             drew = true;
                         }
@@ -910,18 +978,11 @@ impl SharedDeviceRenderer {
                             pass.draw(0..6, 0..*count);
                             drew = true;
                         }
-                        Draw::MaskedSprite { bind_group, verts } => {
-                            let buffer =
-                                self.device
-                                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                                        label: Some("game clipped group vertices"),
-                                        contents: bytemuck::cast_slice(verts),
-                                        usage: wgpu::BufferUsages::VERTEX,
-                                    });
-                            self.keep(&buffer);
+                        Draw::MaskedSprite { bind_group, .. } => {
                             pass.set_pipeline(&self.masked_sprite_pipeline);
                             pass.set_bind_group(0, bind_group, &[]);
-                            pass.set_vertex_buffer(0, buffer.slice(..));
+                            let Some(run) = run() else { continue };
+                            pass.set_vertex_buffer(0, run);
                             pass.draw(0..6, 0..1);
                             drew = true;
                         }

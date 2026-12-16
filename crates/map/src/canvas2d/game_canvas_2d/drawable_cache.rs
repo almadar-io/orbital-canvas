@@ -4,8 +4,11 @@
 //! origin places it, so a drawable whose origin moved is replayed and placed at the new offset.
 
 use super::*;
-use std::collections::HashMap;
+use orbital_canvas_base::targets::FrameMap as HashMap;
 use std::sync::Arc;
+
+/// Walks a drawable into the commands, gathering what it asks for.
+type WalkInto<'a> = dyn FnMut(&mut Gathered, &mut Vec<DrawCommand>) -> Result<(), CanvasSceneError> + 'a;
 
 /// A top-level drawable as the walk reads it: a plain value, or a shared one whose handle tells an unchanged drawable
 /// from a changed one without comparing them.
@@ -167,7 +170,7 @@ fn walk_kept(
     children: HashMap<String, Segment>,
     gathered: &mut Gathered,
     out: &mut Vec<DrawCommand>,
-    walk: &mut dyn FnMut(&mut Gathered, &mut Vec<DrawCommand>) -> Result<(), CanvasSceneError>,
+    walk: &mut WalkInto<'_>,
 ) -> Result<Option<Segment>, CanvasSceneError> {
     let moves_until = match super::animation::clocked_span(node) {
         (true, until) => Some(until.unwrap_or(f64::INFINITY)),
@@ -177,7 +180,7 @@ fn walk_kept(
     let texts = std::mem::take(&mut gathered.texts);
     let labelled = std::mem::take(&mut gathered.labelled);
     let valued = std::mem::take(&mut gathered.valued);
-    gathered.children.frames.push(ChildFrame { previous: children, next: HashMap::new() });
+    gathered.children.frames.push(ChildFrame { previous: children, next: HashMap::default() });
     let walked = walk(gathered, out);
     let frame = gathered.children.frames.pop().unwrap_or_default();
     let own_texts = std::mem::replace(&mut gathered.texts, texts);
@@ -224,7 +227,7 @@ pub(super) fn paint_child(
     index: usize,
     gathered: &mut Gathered,
     out: &mut Vec<DrawCommand>,
-    walk: &mut dyn FnMut(&mut Gathered, &mut Vec<DrawCommand>) -> Result<(), CanvasSceneError>,
+    walk: &mut WalkInto<'_>,
 ) -> Result<(), CanvasSceneError> {
     let Some(frame) = gathered.children.frames.last_mut() else {
         return walk(gathered, out);

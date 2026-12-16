@@ -1746,14 +1746,13 @@ fn corners_a_material_and_the_new_kinds_map_to_sdf_and_a_plain_rect_keeps_its_qu
 }
 
 #[test]
-fn invalid_sdf_fields_are_scene_errors_and_a_bad_wgsl_names_material_wgsl() {
-    let bad = from_props(&free_props(json!([rect_shape(
+fn invalid_sdf_fields_are_scene_errors_and_a_material_is_checked_where_it_draws() {
+    let unchecked = packet_for(free_props(json!([rect_shape(
         json!({"material": {"wgsl": "fn nope() {}", "params": [], "live": false}})
-    )])))
-    .unwrap_err();
+    )])));
     assert!(
-        matches!(&bad, CanvasSceneError::InvalidProp { field, .. } if field == "material.wgsl"),
-        "{bad:?}"
+        matches!(sdf_commands(&unchecked).as_slice(), [DrawCommand::Sdf { material: Some(m), .. }] if m.wgsl.as_str() == "fn nope() {}"),
+        "a material's WGSL is checked by the renderer when it first draws, not when the scene maps"
     );
     let good = packet_for(free_props(json!([rect_shape(json!({"material": {
         "wgsl": "fn shade(px: Pixel) -> vec4<f32> { return px.color; }",

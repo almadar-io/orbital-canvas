@@ -1,7 +1,7 @@
 //! Springs for a canvas scene's drawables: a drawable with an `id` and a `spring`
 //! `{ stiffness, damping }` moves its animatable fields to a new scene's values instead of jumping.
 
-use std::collections::HashMap;
+use crate::targets::{FrameMap as HashMap, FrameSet};
 
 use serde_json::{Number, Value};
 
@@ -23,6 +23,12 @@ const SCALAR_FIELDS: [&str; 11] = [
 const CHILD_KEYS: [&str; 3] = ["drawables", "children", "items"];
 const STEP: f64 = 1.0 / 120.0;
 const REST: f64 = 0.01;
+/// How far a target may move from a channel at rest and still be the same place: rounding, never a move anyone sees.
+const ROUNDING: f64 = 1e-9;
+
+fn within_rounding(a: &[f64; 4], b: &[f64; 4]) -> bool {
+    a.iter().zip(b).all(|(x, y)| (x - y).abs() <= ROUNDING * x.abs().max(y.abs()).max(1.0))
+}
 
 #[derive(Debug, Clone)]
 struct Channel {
@@ -223,7 +229,7 @@ enum Undo {
 pub struct SpringBank {
     channels: HashMap<(String, String), Channel>,
     /// The channels not at rest (off their target or moving): every other channel shows its target, settled.
-    unrested: std::collections::HashSet<(String, String)>,
+    unrested: FrameSet<(String, String)>,
     motion: bool,
     /// The fields the last retarget read.
     #[cfg(test)]
@@ -359,8 +365,8 @@ impl SpringBank {
         Self {
             #[cfg(test)]
             retargeted: 0,
-            channels: HashMap::new(),
-            unrested: std::collections::HashSet::new(),
+            channels: HashMap::default(),
+            unrested: FrameSet::default(),
             motion: true,
         }
     }
@@ -511,6 +517,14 @@ impl SpringBank {
         let key = (field.id.clone(), field.pointer.clone());
         let (target, stiffness, damping, color) = (field.target, field.stiffness, field.damping, field.color);
         let mut channel = match self.channels.get(&key) {
+            Some(old) if old.color == color && old.at_rest() && within_rounding(&old.target, &target) => Channel {
+                color,
+                value: target,
+                velocity: [0.0; 4],
+                target,
+                stiffness,
+                damping,
+            },
             Some(old) if old.color == color => Channel {
                 target,
                 stiffness,
@@ -533,7 +547,7 @@ impl SpringBank {
     }
 
     fn retarget_fields<'a>(&mut self, fields: impl Iterator<Item = &'a SpringField>) {
-        let mut next = HashMap::new();
+        let mut next = HashMap::default();
         #[cfg(test)]
         {
             self.retargeted = 0;
@@ -594,7 +608,7 @@ impl SpringBank {
         if self.channels.is_empty() {
             return shown;
         }
-        let mut by_id: HashMap<&str, Vec<(&str, &Channel)>> = HashMap::new();
+        let mut by_id: HashMap<&str, Vec<(&str, &Channel)>> = HashMap::default();
         for ((id, pointer), channel) in &self.channels {
             by_id
                 .entry(id.as_str())
@@ -638,7 +652,7 @@ impl SpringBank {
         if self.channels.is_empty() {
             return doc.clone();
         }
-        let mut by_id: HashMap<&str, Vec<(&str, &Channel)>> = HashMap::new();
+        let mut by_id: HashMap<&str, Vec<(&str, &Channel)>> = HashMap::default();
         for (id, pointer) in &self.unrested {
             if let Some(channel) = self.channels.get(&(id.clone(), pointer.clone())).filter(|channel| !channel.at_rest()) {
                 by_id.entry(id.as_str()).or_default().push((pointer.as_str(), channel));
@@ -696,6 +710,11 @@ impl SpringBank {
     }
 
     /// Whether every spring rests at its target.
+    /// Every channel shows its target and is still: applying the bank changes nothing.
+    pub fn at_rest(&self) -> bool {
+        self.unrested.is_empty()
+    }
+
     pub fn settled(&self) -> bool {
         self.unrested.iter().all(|key| self.channels.get(key).is_none_or(Channel::settled))
     }

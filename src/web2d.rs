@@ -22,12 +22,11 @@ impl WebSceneCanvas {
         // No viewport yet: the element's size until the page lays it out is the browser's default, not the
         // surface's. `resize` gives the measured one with its scale.
         let host = SceneHost::new();
+        let mut renderer = SharedDeviceRenderer::new(opened.device.clone(), opened.queue.clone(), config.format);
+        // a page opening on many materials makes one pipeline a frame and draws the rest as they are made
+        renderer.set_new_materials_per_frame(Some(1));
         Ok(Self {
-            renderer: SharedDeviceRenderer::new(
-                opened.device.clone(),
-                opened.queue.clone(),
-                config.format,
-            ),
+            renderer,
             surface: opened.surface,
             config,
             queue: opened.queue,
@@ -87,7 +86,7 @@ impl WebSceneCanvas {
         self.host.set_clock(now_ms);
         self.host.set_epoch_clock(epoch_ms);
         self.host.refresh_assets();
-        self.host.wants_frames()
+        self.host.wants_frames() || self.renderer.materials_pending()
     }
 
     pub fn render(&mut self) -> Result<(), String> {
@@ -97,7 +96,10 @@ impl WebSceneCanvas {
                 let frame = surface.get_current_texture().map_err(|e| e.to_string())?;
                 renderer.render_packet_to_texture(packet, &frame.texture);
                 frame.present();
-                Ok(())
+                match renderer.take_material_error() {
+                    Some(error) => Err(format!("material not drawn: {error}")),
+                    None => Ok(()),
+                }
             })
             .unwrap_or(Ok(()))
     }

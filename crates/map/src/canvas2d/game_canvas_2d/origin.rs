@@ -4,7 +4,7 @@
 //! output at the new offset and scale.
 
 use super::*;
-use std::collections::HashMap;
+use orbital_canvas_base::targets::FrameMap as HashMap;
 
 /// Where an origin places its drawables: its offset from the page, its scale on the page, and the page-space rect clip
 /// that cuts them.
@@ -21,12 +21,12 @@ pub(super) struct Placement {
 /// positive, is refused.
 pub(super) fn resolve_origins(props: &Value) -> Result<HashMap<String, Placement>, CanvasSceneError> {
     let Some(table) = props.get("origins").filter(|o| !o.is_null()) else {
-        return Ok(HashMap::new());
+        return Ok(HashMap::default());
     };
     let table = table
         .as_object()
         .ok_or_else(|| invalid("origins", "origins is an object of { x, y, scale?, origin?, clip? } by id"))?;
-    let mut resolved = HashMap::with_capacity(table.len());
+    let mut resolved = HashMap::with_capacity_and_hasher(table.len(), Default::default());
     for (id, own) in table {
         let mut at = (0.0f32, 0.0f32);
         let mut scale = 1.0f32;
