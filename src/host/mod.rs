@@ -298,7 +298,7 @@ impl SceneHost {
         } else {
             orbital_canvas_base::scene_doc::SceneDoc::whole(doc.node())
         };
-        self.set_scene_doc(doc).map_err(|e| e.to_string())
+        self.set_scene_doc_read(doc, true).map_err(|e| e.to_string())
     }
 
     /// Drops the held values (EXEC-DIST-16) the page let go of; a later scene names none of them.
@@ -312,6 +312,18 @@ impl SceneHost {
         &mut self,
         node: orbital_canvas_base::scene_doc::SceneDoc,
     ) -> std::result::Result<(), mappers::error::CanvasSceneError> {
+        self.set_scene_doc_read(node, false)
+    }
+
+    /// [`Self::set_scene_doc`]; `from_text` when [`Self::set_scene_text`] read it, so a drawable it does not share with
+    /// the last scene changed and is walked without being compared.
+    fn set_scene_doc_read(
+        &mut self,
+        node: orbital_canvas_base::scene_doc::SceneDoc,
+        from_text: bool,
+    ) -> std::result::Result<(), mappers::error::CanvasSceneError> {
+        self.memory.drawables.changed_unless_shared = from_text;
+        self.memory.drawables.materials = std::sync::Arc::clone(&self.scene_text.materials);
         let generation = asset::generation();
         let previous = (!self.spring_parts.unchanged(&node)).then(|| {
             let mut bank = self.springs.clone();

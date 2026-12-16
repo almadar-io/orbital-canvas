@@ -186,6 +186,10 @@ pub(crate) struct SdfPass {
     empty: wgpu::TextureView,
     pool: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
     used: usize,
+    /// The group-1 bind group of a draw with no backdrop and no target: the same every frame.
+    plain_aux: Option<wgpu::BindGroup>,
+    #[cfg(test)]
+    aux_made: usize,
 }
 
 /// A backdrop's two pipelines: the first clears the frame where the shape covers, the second adds the blurred frame.
@@ -297,17 +301,29 @@ impl SdfPass {
             empty,
             pool: Vec::new(),
             used: 0,
+            plain_aux: None,
+            #[cfg(test)]
+            aux_made: 0,
         }
     }
 
     /// The group-1 bind group: the backdrop texture and the first render target, each an empty texel when absent.
     pub(crate) fn aux_group(
-        &self,
+        &mut self,
         device: &wgpu::Device,
         behind: Option<&wgpu::TextureView>,
         target: Option<&wgpu::TextureView>,
     ) -> wgpu::BindGroup {
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
+        if behind.is_none() && target.is_none() {
+            if let Some(kept) = &self.plain_aux {
+                return kept.clone();
+            }
+        }
+        #[cfg(test)]
+        {
+            self.aux_made += 1;
+        }
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("sdf aux bind group"),
             layout: &self.aux_layout,
             entries: &[
@@ -324,7 +340,11 @@ impl SdfPass {
                     resource: wgpu::BindingResource::Sampler(&self.sampler),
                 },
             ],
-        })
+        });
+        if behind.is_none() && target.is_none() {
+            self.plain_aux = Some(group.clone());
+        }
+        group
     }
 
     /// Build the cut and add pipelines of backdrop shapes once.
@@ -395,6 +415,11 @@ impl SdfPass {
             buffer.destroy();
         }
         self.used = 0;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn aux_made(&self) -> usize {
+        self.aux_made
     }
 
     #[cfg(test)]

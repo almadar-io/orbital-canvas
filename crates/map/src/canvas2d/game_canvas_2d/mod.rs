@@ -98,6 +98,8 @@ pub struct Gathered {
     scene3d_count: usize,
     /// The embedded 3D scenes that play by themselves, to re-map alone per frame.
     pub live_scenes3d: Vec<LiveScene3d>,
+    /// The draw-shape materials a [`orbital_canvas_base::scene_doc::HELD_MATERIAL`] reference names.
+    materials: std::sync::Arc<orbital_canvas_base::scene_doc::HeldMaterials>,
 }
 
 fn invalid(field: &str, detail: impl Into<String>) -> CanvasSceneError {
@@ -215,7 +217,7 @@ fn map_drawables<D: SharedDrawable>(
     generations: (u64, u64),
     cache: &mut DrawableCache,
 ) -> Result<(GameRenderPacket, Gathered), CanvasSceneError> {
-    let mut gathered = Gathered::default();
+    let mut gathered = Gathered { materials: std::sync::Arc::clone(&cache.materials), ..Gathered::default() };
     // An orbital-painter canvas is sized by its declared world, as the web host sizes it.
     let orbital = props.get("painter").and_then(Value::as_str) == Some("orbital");
     let (width_key, height_key) = if orbital {

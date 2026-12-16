@@ -671,6 +671,50 @@ fn text_scene(label: &str) -> String {
     )
 }
 
+fn held_material_scene(material: &str, x: u32) -> String {
+    format!(
+        r##"{{"type":"canvas","mode":"2d","projection":"free","scale":1.0,"drawables":[{{"type":"draw-group","id":"tiles","position":{{"x":0,"y":0}},"items":[{{"type":"draw-shape","id":"t{x}","shape":"rect","anchor":"top-left","position":{{"x":{x},"y":0}},"width":10,"height":10,"fill":"#00000000","material":{{"wgsl":{material},"params":[],"live":false}}}},{{"type":"draw-shape","id":"u","shape":"rect","anchor":"top-left","position":{{"x":20,"y":0}},"width":10,"height":10,"fill":"#00000000","material":{{"wgsl":{{"$held":7}},"params":[],"live":false}}}}]}},{{"type":"draw-text","id":"label","text":{{"$held":8,"value":"a label"}},"position":{{"x":5,"y":5}}}}]}}"##
+    )
+}
+
+#[test]
+fn a_shapes_held_material_is_kept_by_reference_and_paints_as_its_text() {
+    const SHADE: &str = "fn shade(px: Pixel) -> vec4<f32> { return px.color * 0.25; }";
+    let quoted = serde_json::to_string(SHADE).unwrap();
+    let mut held = SceneHost::new();
+    held.set_scene_text(&held_material_scene(&format!(r#"{{"$held":7,"value":{quoted}}}"#), 0)).unwrap();
+    let mut plain = SceneHost::new();
+    plain.set_scene_text(&held_material_scene(&quoted, 0).replace(r#"{"$held":7}"#, &quoted).replace(r#"{"$held":8,"value":"a label"}"#, r#""a label""#)).unwrap();
+    let packet = |r: &SceneHost| serde_json::to_value(r.frame_packet().unwrap()).unwrap();
+    assert_eq!(packet(&held), packet(&plain), "the same frame as from the plain text");
+    let kept = held.scene.clone().unwrap();
+    let tiles = &kept.drawables.as_ref().unwrap()[0];
+    for item in tiles["items"].as_array().unwrap() {
+        assert!(!item["material"]["wgsl"].is_string(), "a draw-shape's held material stays a reference: {item}");
+    }
+    assert_eq!(kept.drawables.as_ref().unwrap()[1]["text"], serde_json::json!("a label"), "control: other held text is read in place");
+    held.set_scene_text(&held_material_scene(r#"{"$held":7}"#, 1)).unwrap();
+    plain.set_scene_text(&held_material_scene(&quoted, 1).replace(r#"{"$held":7}"#, &quoted).replace(r#"{"$held":8,"value":"a label"}"#, r#""a label""#)).unwrap();
+    assert_eq!(packet(&held), packet(&plain), "edge: a later scene naming it by id alone paints it too");
+    held.release_held(&[7]);
+    assert!(held.set_scene_text(&held_material_scene(r#"{"$held":7}"#, 2)).is_err(), "edge: a released material is refused");
+}
+
+#[test]
+fn a_scene_read_from_text_walks_its_changed_drawables_without_comparing_and_a_parsed_scene_still_compares() {
+    let reordered = text_scene("one").replace(r#""type":"draw-shape","id":"box""#, r#""id":"box","type":"draw-shape""#);
+    let mut from_text = SceneHost::new();
+    from_text.set_scene_text(&text_scene("one")).unwrap();
+    from_text.set_scene_text(&reordered).unwrap();
+    assert_eq!(from_text.memory.drawables.reused, 1, "the box's text changed: walked, never compared; the label's did not: replayed");
+    let mut from_node = SceneHost::new();
+    from_node.set_scene(serde_json::from_str::<serde_json::Value>(&text_scene("one")).unwrap()).unwrap();
+    from_node.set_scene(serde_json::from_str::<serde_json::Value>(&reordered).unwrap()).unwrap();
+    assert_eq!(from_node.memory.drawables.reused, 2, "control: a parsed scene shares nothing, so equal drawables are found by comparing");
+    from_text.set_scene(serde_json::from_str::<serde_json::Value>(&text_scene("one")).unwrap()).unwrap();
+    assert_eq!(from_text.memory.drawables.reused, 2, "edge: a parsed scene after text ones compares again");
+}
+
 #[test]
 fn a_scene_set_from_text_draws_what_its_parsed_node_draws_and_keeps_the_drawables_that_did_not_change() {
     let mut from_text = SceneHost::new();

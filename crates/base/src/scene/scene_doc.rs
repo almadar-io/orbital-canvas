@@ -83,12 +83,56 @@ pub struct SceneTextMemo {
     drawables: std::collections::HashMap<Box<str>, Arc<Value>>,
     /// The values the page handed over by reference (EXEC-DIST-16), which a later scene's text names by id.
     held: orbital_core_base::held_values::HeldReader,
+    /// Each draw-shape material's WGSL the page handed over by reference, checked, by the id it arrived under: the
+    /// shape keeps naming it by [`HELD_MATERIAL`], so its node never carries the text.
+    pub materials: Arc<HeldMaterials>,
+}
+
+/// A draw-shape material's WGSL by the id it was handed over under, or why it does not make a module.
+pub type HeldMaterials = std::collections::HashMap<u64, Result<crate::shaders::Wgsl, String>>;
+
+/// Key of a draw-shape `material.wgsl` the canvas holds in [`SceneTextMemo::materials`]: `{ "$heldMaterial": id }`.
+pub const HELD_MATERIAL: &str = "$heldMaterial";
+
+/// Turns each draw-shape's `material.wgsl` that names a held value into a [`HELD_MATERIAL`] reference, keeping a
+/// handed-over text in `materials` and handing it to the reader too (as `handed`), since another place may name it.
+/// A material named by an id `materials` lacks is left for the reader to resolve in place.
+fn keep_held_materials(node: &mut Value, materials: &mut Arc<HeldMaterials>, handed: &mut Vec<Value>) {
+    match node {
+        Value::Object(fields) => {
+            if fields.get("type").and_then(Value::as_str) == Some("draw-shape") {
+                if let Some(wgsl) = fields.get_mut("material").and_then(|m| m.get_mut("wgsl")) {
+                    let id = wgsl.get(orbital_core_base::held_values::HELD_MARKER).and_then(Value::as_u64);
+                    if let Some(id) = id {
+                        if let Some(text) = wgsl.get("value").and_then(Value::as_str) {
+                            if !materials.contains_key(&id) {
+                                Arc::make_mut(materials).insert(id, crate::shaders::checked_material(text));
+                            }
+                            handed.push(std::mem::take(wgsl));
+                        }
+                        if materials.contains_key(&id) {
+                            *wgsl = serde_json::json!({ HELD_MATERIAL: id });
+                        }
+                    }
+                }
+            }
+            fields.values_mut().for_each(|v| keep_held_materials(v, materials, handed));
+        }
+        Value::Array(items) => items.iter_mut().for_each(|v| keep_held_materials(v, materials, handed)),
+        _ => {}
+    }
 }
 
 impl SceneTextMemo {
     /// Drops the held values the page let go of.
     pub fn release_held(&mut self, ids: &[u64]) {
         self.held.release(ids);
+        if ids.iter().any(|id| self.materials.contains_key(id)) {
+            let materials = Arc::make_mut(&mut self.materials);
+            ids.iter().for_each(|id| {
+                materials.remove(id);
+            });
+        }
     }
 }
 
@@ -101,10 +145,14 @@ impl SceneDoc {
         let parse = |piece: &str| serde_json::from_str::<Value>(piece).map_err(|e| e.to_string());
         let Some((list, items)) = text_drawables(text) else {
             let held = std::mem::take(&mut memo.held);
-            *memo = SceneTextMemo { held, ..SceneTextMemo::default() };
+            let materials = std::mem::take(&mut memo.materials);
+            *memo = SceneTextMemo { held, materials, ..SceneTextMemo::default() };
             let mut node = parse(text)?;
             if names_held {
-                memo.held.resolve(&mut [&mut node])?;
+                let mut handed = Vec::new();
+                keep_held_materials(&mut node, &mut memo.materials, &mut handed);
+                let mut docs: Vec<&mut Value> = std::iter::once(&mut node).chain(handed.iter_mut()).collect();
+                memo.held.resolve(&mut docs)?;
             }
             let doc = Self::split(node);
             memo.parsed = doc.drawables.as_ref().map_or(0, |listed| listed.len());
@@ -146,7 +194,12 @@ impl SceneDoc {
             listed.push((drawable, piece));
         }
         if names_held {
-            let mut docs: Vec<&mut Value> = new_frame.iter_mut().chain(fresh.iter_mut().map(|(_, v)| v)).collect();
+            let mut handed = Vec::new();
+            for (_, value) in fresh.iter_mut() {
+                keep_held_materials(value, &mut memo.materials, &mut handed);
+            }
+            let mut docs: Vec<&mut Value> =
+                new_frame.iter_mut().chain(fresh.iter_mut().map(|(_, v)| v)).chain(handed.iter_mut()).collect();
             memo.held.resolve(&mut docs)?;
         }
         let parsed = fresh.len();

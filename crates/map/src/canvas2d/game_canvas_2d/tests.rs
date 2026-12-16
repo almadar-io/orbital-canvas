@@ -4672,6 +4672,44 @@ fn a_drawable_replayed_from_an_equal_copy_is_held_as_that_copy_so_the_next_frame
     assert_eq!(std::sync::Arc::strong_count(&old[0]), held_before - 1, "and let the old one go");
 }
 
+fn text_scene(box_text: &str) -> String {
+    format!(
+        r##"{{"type":"canvas","mode":"2d","projection":"free","scale":1,"width":200,"height":100,"drawables":[{box_text},{{"id":"label","type":"draw-text","text":"one","font":"12px sans-serif","position":{{"x":5,"y":5}}}}]}}"##
+    )
+}
+
+#[test]
+fn a_drawable_read_from_changed_scene_text_is_walked_without_being_compared_to_the_last_one() {
+    let first = r##"{"id":"box","type":"draw-shape","shape":"rect","position":{"x":1,"y":2},"width":10,"height":5,"fill":"#112233"}"##;
+    let reordered = r##"{"type":"draw-shape","id":"box","shape":"rect","position":{"x":1,"y":2},"width":10,"height":5,"fill":"#112233"}"##;
+    let mut memo = orbital_canvas_base::scene_doc::SceneTextMemo::default();
+    let mut themes = ThemeMemo::default();
+    let mut cache = DrawableCache::default();
+    cache.changed_unless_shared = true;
+    let doc = SceneDoc::split_text(&text_scene(first), &mut memo).unwrap();
+    from_prepared_doc_cached(&prepare_doc(&doc, &mut themes).unwrap(), Some((200.0, 100.0)), 0.0, &mut cache).unwrap();
+    let doc = SceneDoc::split_text(&text_scene(reordered), &mut memo).unwrap();
+    let prepared = prepare_doc(&doc, &mut themes).unwrap();
+    let mapped = from_prepared_doc_cached(&prepared, Some((200.0, 100.0)), 0.0, &mut cache).unwrap();
+    assert_eq!(cache.reused, 1, "the label's text is the one last read: replayed; the box's text changed: walked, never compared");
+    let plain = from_prepared_doc_cached(&prepared, Some((200.0, 100.0)), 0.0, &mut DrawableCache::default()).unwrap();
+    same_mapping(&mapped, &plain);
+}
+
+#[test]
+fn control_scene_text_read_again_unchanged_replays_every_drawable() {
+    let first = r##"{"id":"box","type":"draw-shape","shape":"rect","position":{"x":1,"y":2},"width":10,"height":5,"fill":"#112233"}"##;
+    let mut memo = orbital_canvas_base::scene_doc::SceneTextMemo::default();
+    let mut themes = ThemeMemo::default();
+    let mut cache = DrawableCache::default();
+    for _ in 0..2 {
+        let doc = SceneDoc::split_text(&text_scene(first), &mut memo).unwrap();
+        from_prepared_doc_cached(&prepare_doc(&doc, &mut themes).unwrap(), Some((200.0, 100.0)), 0.0, &mut cache).unwrap();
+        cache.changed_unless_shared = true;
+    }
+    assert_eq!(cache.reused, 2);
+}
+
 fn clocked_scene(looping: bool) -> Value {
     free_props(json!([
         rect_shape(json!({"id": "still"})),

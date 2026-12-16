@@ -82,6 +82,12 @@ pub struct DrawableCache {
     segments: HashMap<String, Segment>,
     /// How many drawables the last mapping replayed instead of walking.
     pub reused: usize,
+    /// Set while the scene mapped was read from text, where a drawable whose text is unchanged is handed back as the
+    /// value it was read to: a shared drawable that is not the one last kept then changed, and is walked without
+    /// comparing the two.
+    pub changed_unless_shared: bool,
+    /// The held draw-shape materials of the scene text mapped ([`orbital_canvas_base::scene_doc::SceneTextMemo::materials`]).
+    pub materials: Arc<orbital_canvas_base::scene_doc::HeldMaterials>,
 }
 
 fn key(node: &Value, index: usize) -> String {
@@ -131,7 +137,7 @@ impl DrawableCache {
         let (out_start, semantic_start) = (out.len(), gathered.semantic.len());
         let (region_start, measured_start, hit_start) = (gathered.regions.len(), gathered.measured.len(), gathered.text_hits.len());
         let identical = node.shared().is_some_and(|shared| Arc::ptr_eq(shared, &segment.node));
-        let same = identical || *segment.node == *node.value();
+        let same = identical || (!(self.changed_unless_shared && node.shared().is_some()) && *segment.node == *node.value());
         if same && !identical && node.shared().is_some() {
             // Hold the copy just shown: the next mapping of it matches by identity, not by a deep comparison.
             segment.node = node.to_shared();
