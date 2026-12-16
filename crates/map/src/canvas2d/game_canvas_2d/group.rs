@@ -56,16 +56,12 @@ pub(super) fn paint_group(
         hits: hits_start,
         semantic: semantic_start,
     };
-    for child in items_by_z(node) {
-        walk(
-            child,
-            projector,
-            to_screen,
-            zoom,
-            epoch_now_ms,
-            gathered,
-            out,
-        )?;
+    let children = items(node);
+    for index in z_order(children.iter()) {
+        let child = &children[index];
+        super::drawable_cache::paint_child(child, index, gathered, out, &mut |gathered, out| {
+            walk(child, projector, to_screen, zoom, epoch_now_ms, gathered, out)
+        })?;
     }
     if let Some(spec) = node.get("target").filter(|t| !t.is_null()) {
         gathered.regions.truncate(region_start);

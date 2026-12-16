@@ -1320,3 +1320,80 @@ fn placed_commands_bake_a_layer_scale_into_geometry_and_strokes() {
         other => panic!("not a stroked path: {other:?}"),
     }
 }
+
+#[test]
+fn a_kept_frame_resolved_in_place_is_the_fresh_resolution_at_every_time() {
+    let group = DrawCommand::ClipGroup {
+        clip: Vec::new(),
+        commands: vec![circle(5.0), circle(15.0)],
+    };
+    let p = packet(
+        vec![circle(10.0), circle(40.0), group, circle(20.0)],
+        vec![
+            Animation {
+                first: 1,
+                end: 2,
+                path: Vec::new(),
+                delay_ms: 0.0,
+                ..pulse()
+            },
+            Animation {
+                first: 0,
+                end: 2,
+                path: Vec::new(),
+                delay_ms: 300.0,
+                iterations: Some(1),
+                ..pulse()
+            },
+            Animation {
+                first: 1,
+                end: 2,
+                path: vec![2],
+                delay_ms: 0.0,
+                ..pulse()
+            },
+            Animation {
+                first: 3,
+                end: 9,
+                path: Vec::new(),
+                delay_ms: 0.0,
+                ..pulse()
+            },
+        ],
+    );
+    let mut kept = p.clone();
+    for t in [0.0, 250.0, 700.0, 1500.0, 2600.0, 9000.0, 400.0] {
+        p.resolve_into(&mut kept, t, 0.0, true, 0.0);
+        let fresh = p.resolved_at_scroll(t, 0.0, true, 0.0).into_owned();
+        assert_eq!(
+            serde_json::to_value(&kept).unwrap(),
+            serde_json::to_value(&fresh).unwrap(),
+            "at {t} ms"
+        );
+    }
+    p.resolve_into(&mut kept, 0.0, 0.0, false, 0.0);
+    assert_eq!(
+        serde_json::to_value(&kept).unwrap(),
+        serde_json::to_value(&p).unwrap(),
+        "motion off, the kept frame is the packet again"
+    );
+    let mut unrestored = p.resolved_at_scroll(700.0, 0.0, true, 0.0).into_owned();
+    let fresh = p.resolved_at_scroll(1500.0, 0.0, true, 0.0).into_owned();
+    for a in &p.animations {
+        if let Some(progress) = a.progress_at(1500.0, 0.0, 0.0) {
+            let x = Xform::new(a, a.sample_progress(progress));
+            play_range(
+                &mut unrestored.draw_commands,
+                &a.path,
+                a.first,
+                a.end,
+                &mut |c| x.command(c),
+            );
+        }
+    }
+    assert_ne!(
+        serde_json::to_value(&unrestored.draw_commands).unwrap(),
+        serde_json::to_value(&fresh.draw_commands).unwrap(),
+        "control: played over the last frame without restoring, it compounds"
+    );
+}

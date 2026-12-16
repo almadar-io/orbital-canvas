@@ -70,8 +70,9 @@ pub struct Region {
     pub fixed: bool,
     /// The drawable declared `drag: true`: a press on it keeps the pointer's travel, the page does not scroll.
     pub drag: bool,
-    /// The resolved offset of the frame origin its top-level drawable named (`origin`), `None` on the page.
-    pub origin: Option<(f32, f32)>,
+    /// The resolved offset and scale (`x`, `y`, `scale`) of the frame origin its top-level drawable named (`origin`),
+    /// `None` on the page.
+    pub origin: Option<(f32, f32, f32)>,
     /// The text the drawable declared as its press text (`hitText`), resolved where it was painted; a press carries it.
     pub hit_text: Option<String>,
     /// The 3D scene this region shows, when it is a `draw-scene3d`: a press resolves to the drawable under it.
@@ -87,7 +88,7 @@ pub struct Gathered {
     pub semantic: Vec<crate::scene::SemanticNode>,
     /// Each `draw-text` id's painted text, and each semantic node a `labelledBy` names: resolved once every node is
     /// walked, so a label painted after its control still names it.
-    texts: std::collections::HashMap<String, String>,
+    texts: orbital_canvas_base::targets::FrameMap<String, String>,
     labelled: Vec<(usize, String)>,
     valued: Vec<(usize, String)>,
     /// Command ranges of `fixed` drawables, which stay put when the page scrolls.
@@ -100,6 +101,11 @@ pub struct Gathered {
     pub live_scenes3d: Vec<LiveScene3d>,
     /// The draw-shape materials a [`orbital_canvas_base::scene_doc::HELD_MATERIAL`] reference names.
     materials: std::sync::Arc<orbital_canvas_base::scene_doc::HeldMaterials>,
+    /// The last clipped group an origin placed, by its index in the draw list: the next drawable in the same origin
+    /// that follows it joins it rather than starting a group of its own.
+    origin_group: Option<usize>,
+    /// The kept outputs of the children of the groups being walked (empty after a walk).
+    children: drawable_cache::ChildCaches,
 }
 
 fn invalid(field: &str, detail: impl Into<String>) -> CanvasSceneError {
@@ -166,10 +172,10 @@ fn from_props_sized(
 
 /// The frame's `origins` resolved to their page offsets, sorted by id: what a canvas reports (`originsEvent`) so the
 /// program can read a placed rect's page position without resolving origin chains itself.
-pub fn frame_origins(props: &Value) -> Result<Vec<(String, f32, f32)>, CanvasSceneError> {
-    let mut resolved: Vec<(String, f32, f32)> = origin::resolve_origins(props)?
+pub fn frame_origins(props: &Value) -> Result<Vec<(String, f32, f32, f32)>, CanvasSceneError> {
+    let mut resolved: Vec<(String, f32, f32, f32)> = origin::resolve_origins(props)?
         .into_iter()
-        .map(|(id, placed)| (id, placed.offset.0, placed.offset.1))
+        .map(|(id, placed)| (id, placed.offset.0, placed.offset.1, placed.scale))
         .collect();
     resolved.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(resolved)
@@ -248,7 +254,8 @@ fn map_drawables<D: SharedDrawable>(
     // layouts, 0 for square/free.
     let mut max_x = 0.0f32;
     let mut max_y = 0.0f32;
-    for node in drawables {
+    // a free projection frames no grid and offsets nothing by its extent
+    for node in drawables.iter().filter(|_| !matches!(projection, Projection::Free)) {
         collect_positions(node.value(), &mut |p| {
             if p.x > max_x {
                 max_x = p.x;
@@ -518,7 +525,7 @@ pub struct PreparedDoc {
 #[derive(Debug, Clone, Default)]
 pub struct ThemeMemo {
     theme: Option<Value>,
-    themed: std::collections::HashMap<usize, (std::sync::Weak<Value>, std::sync::Arc<Value>)>,
+    themed: orbital_canvas_base::targets::FrameMap<usize, (std::sync::Weak<Value>, std::sync::Arc<Value>)>,
 }
 
 /// [`prepare_canvas_node`] of a split node: a drawable themed by an earlier call under the same theme is reused.
@@ -537,7 +544,7 @@ pub fn prepare_doc(doc: &SceneDoc, memo: &mut ThemeMemo) -> Result<PreparedDoc, 
         memo.theme = Some(theme.clone());
     }
     let families = crate::theme_refs::families(&theme);
-    let mut themed = std::collections::HashMap::with_capacity(listed.len());
+    let mut themed = orbital_canvas_base::targets::FrameMap::with_capacity_and_hasher(listed.len(), Default::default());
     let drawables = listed
         .iter()
         .map(|drawable| {

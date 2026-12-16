@@ -180,7 +180,7 @@ impl SharedDeviceRenderer {
             (mask_box.3 - mask_box.1) as u32,
         );
         let (ox, oy) = (mask_box.0 as f32 / sx, mask_box.1 as f32 / sy);
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let mut hasher = orbital_canvas_base::targets::ContentHasher::new();
         std::hash::Hash::hash(&(mw, mh, sx.to_bits(), sy.to_bits()), &mut hasher);
         let outline = DrawCommand::Path {
             segments: clip.to_vec(),

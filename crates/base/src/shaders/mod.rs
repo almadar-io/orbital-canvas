@@ -110,21 +110,21 @@ pub fn check_material(wgsl: &str) -> Result<(), String> {
     crate::shader_check::check_module("material", wgsl, || material_source(wgsl))
 }
 
-/// A 2D material's WGSL checked as [`check_material`] checks it, keyed once, and held once however often equal text
-/// arrives: a scene maps every frame, and each node of a changed drawable carries its material's text anew.
-pub fn checked_material(wgsl: &str) -> Result<Wgsl, String> {
+/// A 2D material's WGSL keyed once and held once however often equal text arrives: a scene maps every frame, and
+/// each node of a changed drawable carries its material's text anew. The renderer checks it ([`check_material`]) when
+/// it first draws it, so a scene pays only for the materials it shows.
+pub fn held_material(wgsl: &str) -> Wgsl {
     static HELD: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u64, Wgsl>>> =
         std::sync::OnceLock::new();
     let key = wgsl_key(wgsl);
-    crate::shader_check::check_module_keyed("material", key, || material_source(wgsl))?;
     let held = HELD.get_or_init(Default::default);
     let mut held = held.lock().unwrap_or_else(|p| p.into_inner());
     match held.get(&key) {
-        Some(kept) if kept.as_str() == wgsl => Ok(kept.clone()),
+        Some(kept) if kept.as_str() == wgsl => kept.clone(),
         _ => {
             let made = Wgsl { text: wgsl.into(), key };
             held.insert(key, made.clone());
-            Ok(made)
+            made
         }
     }
 }
@@ -142,15 +142,15 @@ mod wgsl_tests {
     #[test]
     fn a_material_read_again_from_equal_text_shares_the_text_read_before() {
         let shade = "fn shade(px: Pixel) -> vec4<f32> { return px.color * 0.5; }";
-        let first = checked_material(&String::from(shade)).unwrap();
-        let again = checked_material(&String::from(shade)).unwrap();
+        let first = held_material(&String::from(shade));
+        let again = held_material(&String::from(shade));
         assert!(std::sync::Arc::ptr_eq(&first.text, &again.text), "equal text made apart is held once");
         assert_eq!(first.key(), wgsl_key(shade));
-        let other = checked_material("fn shade(px: Pixel) -> vec4<f32> { return px.color; }").unwrap();
+        let other = held_material("fn shade(px: Pixel) -> vec4<f32> { return px.color; }");
         assert!(!std::sync::Arc::ptr_eq(&first.text, &other.text), "control: other text is its own");
         assert_ne!(first, other);
-        assert!(checked_material("fn other() -> f32 { return 1.0; }").is_err(), "edge: a missing shade is refused");
-        assert!(checked_material("fn other() -> f32 { return 1.0; }").is_err(), "edge: and refused again");
+        assert!(check_material("fn other() -> f32 { return 1.0; }").is_err(), "edge: a missing shade is refused where it draws");
+        assert!(check_material("fn other() -> f32 { return 1.0; }").is_err(), "edge: and refused again");
     }
 
     #[test]

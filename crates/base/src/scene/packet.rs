@@ -204,15 +204,21 @@ impl Animation {
     /// Re-address the range after a group folded `draw_commands[start..]` into the one command at `start`; a range
     /// below `start` is untouched. Nested folds compose.
     pub fn folded_under(&mut self, start: usize) {
+        self.folded_into(start, start, 0);
+    }
+
+    /// Re-address the range after `draw_commands[start..]` moved into the group command at `group`, after the `held`
+    /// commands it already held; a range below `start` is untouched.
+    pub fn folded_into(&mut self, start: usize, group: usize, held: usize) {
         match self.path.first_mut() {
             Some(top) if *top >= start => {
-                *top -= start;
-                self.path.insert(0, start);
+                *top = *top - start + held;
+                self.path.insert(0, group);
             }
             None if self.first >= start => {
-                self.first -= start;
-                self.end -= start;
-                self.path.push(start);
+                self.first = self.first - start + held;
+                self.end = self.end - start + held;
+                self.path.push(group);
             }
             _ => {}
         }

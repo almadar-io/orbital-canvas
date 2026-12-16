@@ -83,13 +83,13 @@ pub struct SceneTextMemo {
     drawables: std::collections::HashMap<Box<str>, Arc<Value>>,
     /// The values the page handed over by reference (EXEC-DIST-16), which a later scene's text names by id.
     held: orbital_core_base::held_values::HeldReader,
-    /// Each draw-shape material's WGSL the page handed over by reference, checked, by the id it arrived under: the
+    /// Each draw-shape material's WGSL the page handed over by reference, by the id it arrived under: the
     /// shape keeps naming it by [`HELD_MATERIAL`], so its node never carries the text.
     pub materials: Arc<HeldMaterials>,
 }
 
-/// A draw-shape material's WGSL by the id it was handed over under, or why it does not make a module.
-pub type HeldMaterials = std::collections::HashMap<u64, Result<crate::shaders::Wgsl, String>>;
+/// A draw-shape material's WGSL by the id it was handed over under.
+pub type HeldMaterials = std::collections::HashMap<u64, crate::shaders::Wgsl>;
 
 /// Key of a draw-shape `material.wgsl` the canvas holds in [`SceneTextMemo::materials`]: `{ "$heldMaterial": id }`.
 pub const HELD_MATERIAL: &str = "$heldMaterial";
@@ -106,7 +106,7 @@ fn keep_held_materials(node: &mut Value, materials: &mut Arc<HeldMaterials>, han
                     if let Some(id) = id {
                         if let Some(text) = wgsl.get("value").and_then(Value::as_str) {
                             if !materials.contains_key(&id) {
-                                Arc::make_mut(materials).insert(id, crate::shaders::checked_material(text));
+                                Arc::make_mut(materials).insert(id, crate::shaders::held_material(text));
                             }
                             handed.push(std::mem::take(wgsl));
                         }
@@ -573,5 +573,51 @@ mod tests {
             "a kept springless drawable that shares a driven id is still written, as a fresh read writes it"
         );
         assert!(std::sync::Arc::ptr_eq(&shown.drawables.as_ref().unwrap()[1], &next.drawables.as_ref().unwrap()[1]), "control: one with no driven id is shared");
+    }
+
+    #[test]
+    fn a_run_of_scenes_retargets_only_the_drawables_that_changed_and_shows_what_a_fresh_read_shows() {
+        let spring = json!({"stiffness": 170, "damping": 26});
+        let shape = |id: &str, w: f64| std::sync::Arc::new(json!({"id": id, "type": "draw-shape", "width": w, "spring": spring}));
+        let doc_of = |items: &[&std::sync::Arc<serde_json::Value>], kid: f64| {
+            let mut doc = SceneDoc::split(json!({"type": "canvas", "drawables": [],
+                "children": [{"id": "kid", "type": "draw-shape", "width": kid, "spring": spring}]}));
+            doc.drawables = Some(std::sync::Arc::new(items.iter().map(|d| std::sync::Arc::clone(d)).collect()));
+            doc
+        };
+        let (a, b, c) = (shape("a", 10.0), shape("b", 20.0), shape("c", 30.0));
+        let (b2, d, a2, dup) = (shape("b", 60.0), shape("d", 5.0), shape("a", 90.0), shape("d", 7.0));
+        let run: Vec<(SceneDoc, Option<usize>, &str)> = vec![
+            (doc_of(&[&a, &b, &c], 1.0), None, "the first read"),
+            (doc_of(&[&a, &b2, &c], 1.0), Some(2), "one changed drawable and the frame's child"),
+            (doc_of(&[&a, &b2, &d], 1.0), Some(2), "one removed, one added"),
+            (doc_of(&[&a2, &b2, &d], 4.0), Some(2), "a drawable read anew under its id keeps moving from where it shows"),
+            (doc_of(&[&a2, &b2, &d, &dup], 4.0), None, "a second drawable with a driven id: the later one wins, as a fresh read"),
+            (doc_of(&[&a2, &b2, &d], 4.0), None, "and back"),
+        ];
+        let mut fresh = crate::spring::SpringBank::new();
+        let mut kept = crate::spring::SpringBank::new();
+        let mut parts = crate::spring::SpringParts::default();
+        for (doc, retargeted, what) in &run {
+            fresh.retarget_doc(doc);
+            let (mut tried, mut tried_parts) = (kept.clone(), parts.clone());
+            let undo = tried.retarget_doc_with(doc, &mut tried_parts);
+            tried.undo(undo);
+            assert_eq!(tried.settled(), tried.settled_by_scan(), "{what}: the moving set after an undo");
+            kept.retarget_doc_with(doc, &mut parts);
+            assert_eq!(kept.settled(), kept.settled_by_scan(), "{what}: the moving set after a retarget");
+            if let Some(n) = retargeted {
+                assert_eq!(kept.retargeted, *n, "{what}: only these fields are retargeted");
+            }
+            fresh.step(0.05);
+            kept.step(0.05);
+            assert_eq!(kept.apply_doc_with(doc, &parts).node(), fresh.apply_doc(doc).node(), "{what}: the same displayed values");
+            assert_eq!(kept.settled(), fresh.settled(), "{what}");
+            assert_eq!(kept.settled(), kept.settled_by_scan(), "{what}: the moving set after a step");
+        }
+        for _ in 0..200 {
+            kept.step(0.05);
+        }
+        assert!(kept.settled() && kept.settled_by_scan(), "control: a run left alone comes to rest");
     }
 }

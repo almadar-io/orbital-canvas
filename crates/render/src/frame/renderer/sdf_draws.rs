@@ -72,21 +72,33 @@ impl SharedDeviceRenderer {
         let pass = self
             .sdf
             .get_or_insert_with(|| crate::sdf::SdfPass::new(&device, format));
-        if let Err(error) = pass.ensure(&device, run.key, run.wgsl.as_deref()) {
-            tracing::error!(target: "almadar::game_renderer", %error, "sdf material not drawn");
-            return;
+        match pass.ensure(&device, run.key, run.wgsl.as_deref(), self.new_materials_per_frame) {
+            Ok(true) => {}
+            Ok(false) => {
+                self.materials_pending = true;
+                return;
+            }
+            Err(error) => {
+                tracing::error!(target: "almadar::game_renderer", %error, "sdf material not drawn");
+                self.material_error = Some(error);
+                return;
+            }
         }
-        let aux = pass.aux_group(&device, None, run.target.as_ref().map(|t| &t.view));
+        let header = crate::sdf::frame_header(
+            (packet.width, packet.height),
+            packet.time_ms,
+            packet.pointer,
+            packet.scroll,
+        );
+        let aux = pass.aux_group(
+            &device,
+            &queue,
+            header,
+            None,
+            run.target.as_ref().map(|t| &t.view),
+        );
         for chunk in crate::sdf::batches(&run.instances) {
-            let bind_group = pass.bind_group(
-                &device,
-                &queue,
-                chunk,
-                (packet.width, packet.height),
-                packet.time_ms,
-                packet.pointer,
-                packet.scroll,
-            );
+            let bind_group = pass.bind_group(&device, &queue, chunk);
             out.push(Draw::Sdf {
                 key: run.key,
                 bind_group,

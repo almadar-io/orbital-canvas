@@ -179,6 +179,81 @@ fn an_eight_point_star_has_tips_and_notches_a_regular_polygon_does_not() {
 }
 
 #[test]
+fn with_a_budget_of_one_new_material_a_frame_the_second_appears_the_next_frame() {
+    let Some(mut r) = renderer() else { return };
+    let tinted = |rgb: &str, x: f32| {
+        let mut command = with_material(&format!("fn shade(px: Pixel) -> vec4<f32> {{ return vec4<f32>({rgb}, 1.0); }}"));
+        if let DrawCommand::Sdf { rect, .. } = &mut command {
+            *rect = Rect { x, y: 0.0, w: 32.0, h: 64.0 };
+        }
+        command
+    };
+    let frame = packet(vec![tinted("1.0, 0.0, 0.0", 0.0), tinted("0.0, 1.0, 0.0", 32.0)], 0.0, None);
+    r.set_new_materials_per_frame(Some(1));
+    let Some(first) = draw(&mut r, &frame, 64) else { return };
+    assert_eq!(px(&first, 64, 16, 32), [255, 0, 0, 255], "the first material is made and drawn");
+    assert!(!painted(&first, 48, 32), "the second waits for the next frame");
+    assert!(r.materials_pending(), "and the renderer says a material waits");
+    let Some(second) = draw(&mut r, &frame, 64) else { return };
+    assert_eq!(px(&second, 64, 48, 32), [0, 255, 0, 255], "the next frame draws it");
+    assert_eq!(px(&second, 64, 16, 32), [255, 0, 0, 255], "edge: the first stays drawn");
+    assert!(!r.materials_pending(), "nothing waits once both are made");
+    let Some(mut free) = renderer() else { return };
+    let Some(all) = draw(&mut free, &frame, 64) else { return };
+    assert_eq!(px(&all, 64, 48, 32), [0, 255, 0, 255], "control: with no budget both draw in the first frame");
+    assert!(!free.materials_pending(), "control: and nothing waits");
+}
+
+#[test]
+fn a_material_that_does_not_check_is_not_drawn_and_says_why() {
+    let Some(mut r) = renderer() else { return };
+    let target = r.device().create_texture(&wgpu::TextureDescriptor {
+        label: Some("bad material target"),
+        size: wgpu::Extent3d {
+            width: 64,
+            height: 64,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    assert!(
+        !r.render_packet_to_texture(
+            &packet(vec![with_material("fn nope() {}")], 0.0, None),
+            &target
+        ),
+        "a material that does not check draws nothing"
+    );
+    let why = r.take_material_error();
+    assert!(
+        why.as_deref().is_some_and(|e| !e.is_empty()),
+        "and the renderer says why: {why:?}"
+    );
+    assert_eq!(
+        r.take_material_error(),
+        None,
+        "edge: the reason is handed over once"
+    );
+    let good = "fn shade(px: Pixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0); }";
+    let Some(drawn) = draw(&mut r, &packet(vec![with_material(good)], 0.0, None), 64) else {
+        return;
+    };
+    assert!(
+        painted(&drawn, 32, 32),
+        "control: a material that checks draws"
+    );
+    assert_eq!(
+        r.take_material_error(),
+        None,
+        "control: and reports nothing"
+    );
+}
+
+#[test]
 fn a_material_reading_time_changes_pixels_between_two_times() {
     let Some(mut r) = renderer() else { return };
     let wgsl =
@@ -235,6 +310,30 @@ fn a_material_reads_the_page_scroll() {
         px(&half, 64, 32, 32)
     );
     assert_eq!(px(&top, 64, 32, 32)[0], 0, "control: at the top");
+}
+
+#[test]
+fn quad_runs_split_by_a_shape_draw_from_one_kept_vertex_buffer() {
+    let Some(mut r) = renderer() else { return };
+    let left = DrawCommand::Quad {
+        rect: Rect { x: 0.0, y: 0.0, w: 32.0, h: 64.0 },
+        color: [0.0, 0.0, 1.0, 1.0],
+    };
+    let right = DrawCommand::Quad {
+        rect: Rect { x: 32.0, y: 0.0, w: 32.0, h: 64.0 },
+        color: [0.0, 1.0, 0.0, 1.0],
+    };
+    let small = shape(SdfKind::Rect, Rect { x: 28.0, y: 0.0, w: 8.0, h: 8.0 });
+    let frame = packet(vec![left, small, right], 0.0, None);
+    let Some(first) = draw(&mut r, &frame, 64) else { return };
+    assert!(r.vertex_buffers_made() > 0, "the first frame makes the vertex buffer");
+    let made = r.vertex_buffers_made();
+    let Some(again) = draw(&mut r, &frame, 64) else { return };
+    assert_eq!(r.vertex_buffers_made(), made, "a frame that fits the kept buffer makes none");
+    for (x, y, want) in [(16, 32, [0, 0, 255, 255]), (48, 32, [0, 255, 0, 255])] {
+        assert_eq!(px(&first, 64, x, y), want, "each run draws its own range at ({x}, {y})");
+        assert_eq!(px(&again, 64, x, y), want, "control: and again from the kept buffer");
+    }
 }
 
 #[test]
@@ -497,6 +596,47 @@ fn edge_two_runs_in_one_frame_get_two_pooled_buffers() {
     assert!(pool_len(&r) >= 2);
 }
 
+fn instance_writes(r: &SharedDeviceRenderer) -> usize {
+    r.sdf.as_ref().map_or(0, |pass| pass.instance_writes())
+}
+
+#[test]
+fn a_frame_whose_shapes_did_not_change_writes_no_shape_data_and_paints_the_same() {
+    let Some(mut r) = renderer() else { return };
+    let frame = packet(vec![coloured(RED)], 0.0, None);
+    let Some(first) = draw(&mut r, &frame, 64) else {
+        return;
+    };
+    let written = instance_writes(&r);
+    let later = packet(vec![coloured(RED)], 500.0, None);
+    let Some(second) = draw(&mut r, &later, 64) else {
+        return;
+    };
+    assert_eq!(
+        instance_writes(&r),
+        written,
+        "the same shapes are not written again; only the frame header is"
+    );
+    assert_eq!(
+        px(&first, 64, 32, 32),
+        px(&second, 64, 32, 32),
+        "and the retained frame paints as the fresh one"
+    );
+    let blue = [0.0, 0.0, 1.0, 1.0];
+    let Some(third) = draw(&mut r, &packet(vec![coloured(blue)], 500.0, None), 64) else {
+        return;
+    };
+    assert_eq!(
+        instance_writes(&r),
+        written + 1,
+        "control: a changed shape is written"
+    );
+    assert!(
+        px(&third, 64, 32, 32)[2] > 200 && px(&third, 64, 32, 32)[0] < 50,
+        "control: and painted"
+    );
+}
+
 fn aux_made(r: &SharedDeviceRenderer) -> usize {
     r.sdf.as_ref().map_or(0, |pass| pass.aux_made())
 }
@@ -506,9 +646,75 @@ fn frames_of_shapes_that_name_no_target_share_one_aux_bind_group() {
     let Some(mut r) = renderer() else { return };
     let blue = [0.0, 0.0, 1.0, 1.0];
     for fill in [RED, blue, RED] {
-        if draw(&mut r, &packet(vec![coloured(fill), coloured(blue)], 0.0, None), 64).is_none() {
+        if draw(
+            &mut r,
+            &packet(vec![coloured(fill), coloured(blue)], 0.0, None),
+            64,
+        )
+        .is_none()
+        {
             return;
         }
     }
-    assert_eq!(aux_made(&r), 1, "the empty backdrop and target never change, so their bind group is made once");
+    assert_eq!(
+        aux_made(&r),
+        1,
+        "the empty backdrop and target never change, so their bind group is made once"
+    );
+}
+
+fn at(x: f32, y: f32) -> DrawCommand {
+    shape(
+        SdfKind::Rect,
+        Rect {
+            x,
+            y,
+            w: 16.0,
+            h: 16.0,
+        },
+    )
+}
+
+fn culled(r: &SharedDeviceRenderer) -> usize {
+    r.culled
+}
+
+#[test]
+fn commands_outside_the_target_are_not_drawn_and_the_frame_paints_the_same() {
+    let Some(mut r) = renderer() else { return };
+    let off: Vec<DrawCommand> = (0..20)
+        .map(|i| at(200.0 + i as f32 * 20.0, 8.0))
+        .chain([at(8.0, -100.0), at(-50.0, 8.0)])
+        .collect();
+    let edge = at(-8.0, 40.0);
+    let mut with_off = vec![at(8.0, 8.0), edge.clone()];
+    with_off.extend(off.iter().cloned());
+    let Some(culled_frame) = draw(&mut r, &packet(with_off, 0.0, None), 64) else {
+        return;
+    };
+    assert_eq!(
+        culled(&r),
+        off.len(),
+        "every shape wholly outside the 64 by 64 target is skipped"
+    );
+    let Some(mut fresh) = renderer() else { return };
+    let Some(plain) = draw(&mut fresh, &packet(vec![at(8.0, 8.0), edge], 0.0, None), 64) else {
+        return;
+    };
+    assert_eq!(
+        culled_frame, plain,
+        "and the frame paints exactly as one without them"
+    );
+    assert!(
+        painted(&culled_frame, 4, 44),
+        "control: a shape straddling the edge is drawn"
+    );
+    let clipped = DrawCommand::ClipGroup {
+        clip: super::vector_layer_tests::rect(0.0, 0.0, 64.0, 64.0),
+        commands: vec![at(8.0, 8.0), at(300.0, 8.0), at(8.0, 300.0)],
+    };
+    let Some(_) = draw(&mut r, &packet(vec![clipped], 0.0, None), 64) else {
+        return;
+    };
+    assert_eq!(culled(&r), 2, "inside a clipped group too");
 }

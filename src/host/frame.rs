@@ -10,6 +10,7 @@ impl SceneHost {
         self.clock_epoch.get_or_insert(ms);
         let elapsed = ((ms - self.clock_ms) / 1000.0).max(0.0);
         let dt = elapsed as f32;
+        self.prev_clock_ms = if first { f64::NEG_INFINITY } else { self.clock_ms };
         self.clock_ms = ms;
         if !first && self.springs.step(elapsed) {
             self.relayout();
@@ -20,6 +21,12 @@ impl SceneHost {
         if let Some(view) = self.view3d.as_mut() {
             self.view3d_moving = view.advance(dt);
         }
+    }
+
+    /// Whether a clocked material declaring frames every `period` ms is due: the clock crossed into a new period since
+    /// the tick before it. A period of 0 is due every tick.
+    fn period_due(&self, period: f64) -> bool {
+        period <= 0.0 || (self.clock_ms / period).floor() != (self.prev_clock_ms / period).floor()
     }
 
     pub fn set_epoch_clock(&mut self, epoch_ms: f64) {
@@ -90,9 +97,10 @@ impl SceneHost {
         self.liveness
             .materials
             .iter()
-            .any(|&(live, anchored, rows)| {
+            .any(|&(live, anchored, rows, period)| {
                 let counts = live || (anchored && self.epoch_clock_ms > 0.0);
                 counts
+                    && self.period_due(period)
                     && match (view, rows) {
                         (Some(height), Some((top, bottom, fixed))) => {
                             let offset = if fixed { 0.0 } else { self.page_scroll.offset };
@@ -106,6 +114,64 @@ impl SceneHost {
     /// The current packet as it draws at the clock's scene time.
     pub fn frame_packet(&self) -> Option<GameRenderPacket> {
         self.frame_packet_at(false)
+    }
+
+    /// Hand `draw` the current frame, as [`Self::frame_packet`] would make it. A packet drawn at no page scroll, not
+    /// re-mapped by the clock and showing no live 3D scene is kept between frames: only its animated commands and its
+    /// clock, pointer and material times are brought up to date. On a page that scrolls it keeps the commands far
+    /// from the view too, which the renderer skips as off its target: it paints as [`Self::frame_packet`].
+    pub fn with_frame_packet<R>(&self, draw: impl FnOnce(&GameRenderPacket) -> R) -> Option<R> {
+        let timed = self.motion
+            && self.epoch_clock_ms > 0.0
+            && self.liveness.timed
+            && self.scene.as_ref().is_some_and(|scene| {
+                matches!(scene.frame.get("type").and_then(serde_json::Value::as_str), Some("canvas" | "canvas-2d"))
+            });
+        let kept = self.live_scenes3d.is_empty()
+            && self.page_scroll.offset == 0.0
+            && self.view3d.as_ref().and_then(scene3d::Scene3DView::camera).is_none()
+            && !(timed && self.liveness.live_at(self.epoch_clock_ms));
+        if !kept {
+            return self.frame_packet_at(false).map(|packet| draw(&packet));
+        }
+        // a timed scene at rest draws the packet mapped when it settled, any other the installed packet
+        let settled = self.settled.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (packet, key) = if timed {
+            match settled.as_ref().filter(|(mapped_under, _)| *mapped_under == asset::generation()) {
+                Some((_, packet)) => (packet, (true, self.settled_generation.load(std::sync::atomic::Ordering::Relaxed))),
+                None => {
+                    drop(settled);
+                    return self.frame_packet_at(false).map(|packet| draw(&packet));
+                }
+            }
+        } else {
+            match self.packet.as_ref() {
+                Some(packet) => (packet, (false, self.packet_generation)),
+                None => return None,
+            }
+        };
+        let mut presented = self.presented.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if presented.as_ref().is_none_or(|(from, _, _)| *from != key) {
+            let cut = match self.scroll_declared() {
+                Some(_) => near_the_view(std::borrow::Cow::Borrowed(packet), -packet.height, 2.0 * packet.height),
+                None => packet.clone(),
+            };
+            // the unplayed commands are kept only where animations are played over the frame
+            let source = (!cut.animations.is_empty()).then(|| cut.clone());
+            let stale = presented.replace((key, source, cut));
+            super::retire::retire(stale);
+        }
+        let (_, source, frame) = presented.as_mut()?;
+        if let Some(source) = source {
+            source.resolve_into(frame, self.scene_time(), self.epoch_clock_ms, self.motion, 0.0);
+        }
+        frame.scroll = 0.0;
+        frame.time_ms = self.scene_time();
+        if self.epoch_clock_ms > 0.0 {
+            crate::targets::stamp_since(&mut frame.draw_commands, self.epoch_clock_ms);
+        }
+        frame.pointer = self.pointer.map(|(x, y)| packet::Vec2 { x, y });
+        Some(draw(frame))
     }
 
     /// [`Self::frame_packet`] with every command of the page, the ones scrolled far from the view too (the audits read it).
@@ -185,6 +251,7 @@ impl SceneHost {
                 if let Some(Ok(packet)) = remapped {
                     if !live {
                         *settled = Some((generation, packet.clone()));
+                        self.settled_generation.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     }
                     return Some(self.present(&packet, whole));
                 }
@@ -317,8 +384,9 @@ fn near_the_view(
     out
 }
 
-/// A top-level drawable with a clocked material: live, anchored, and the rows it covers (top, bottom, fixed) when plain to read.
-pub(crate) type ClockedMaterial = (bool, bool, Option<(f32, f32, bool)>);
+/// A top-level drawable with a clocked material: live, anchored, the rows it covers (top, bottom, fixed) when plain to
+/// read, and the shortest frame period its clocked materials declare (`fps`), 0 for every frame.
+pub(crate) type ClockedMaterial = (bool, bool, Option<(f32, f32, bool)>, f64);
 
 /// What keeps a scene moving, read once when it is set: the epoch instant its fx, emitters, text reveals and
 /// `startMs` animations have all ended by (infinite while one runs on), whether it has any of them, and each top-level
@@ -343,8 +411,8 @@ pub(crate) struct LivenessPart {
 impl LivenessPart {
     pub(crate) fn read(drawable: &serde_json::Value) -> Self {
         let Liveness { until, timed, .. } = Liveness::scan(drawable);
-        let (live, anchored) = clocked(drawable);
-        Self { until, timed, material: (live || anchored).then(|| (live, anchored, placed_rows(drawable))) }
+        let (live, anchored, period) = clocked(drawable);
+        Self { until, timed, material: (live || anchored).then(|| (live, anchored, placed_rows(drawable), period.unwrap_or(0.0))) }
     }
 }
 
@@ -393,8 +461,8 @@ impl Liveness {
             .filter_map(|key| root.get(key).and_then(serde_json::Value::as_array))
             .flatten()
             .filter_map(|drawable| {
-                let (live, anchored) = clocked(drawable);
-                (live || anchored).then(|| (live, anchored, placed_rows(drawable)))
+                let (live, anchored, period) = clocked(drawable);
+                (live || anchored).then(|| (live, anchored, placed_rows(drawable), period.unwrap_or(0.0)))
             })
             .collect();
         Self {
@@ -456,35 +524,46 @@ fn replace_in(
 }
 
 /// Whether `drawable` or anything under it paints a live material or live target, and whether one carries an anchor.
-fn clocked(drawable: &serde_json::Value) -> (bool, bool) {
+fn clocked(drawable: &serde_json::Value) -> (bool, bool, Option<f64>) {
     let flag = |pointer: &str| {
         drawable
             .pointer(pointer)
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false)
     };
-    let mut live = flag("/material/live") || flag("/target/live");
+    let material_live = flag("/material/live");
     let mut anchored = drawable
         .pointer("/material/anchor")
         .is_some_and(|anchor| anchor.as_f64().is_some());
+    let target_live = flag("/target/live");
+    let mut live = material_live || target_live;
+    let material_period = drawable
+        .pointer("/material/fps")
+        .and_then(serde_json::Value::as_f64)
+        .filter(|fps| fps.is_finite() && *fps > 0.0)
+        .map_or(0.0, |fps| 1000.0 / fps);
+    let mut period = match (material_live || anchored, target_live) {
+        (_, true) => Some(0.0),
+        (true, false) => Some(material_period),
+        (false, false) => None,
+    };
     for key in ["props", "drawables", "children", "items"] {
+        let mut take = |item: &serde_json::Value| {
+            let (l, a, p) = clocked(item);
+            live |= l;
+            anchored |= a;
+            period = match (period, p) {
+                (Some(own), Some(theirs)) => Some(own.min(theirs)),
+                (own, theirs) => own.or(theirs),
+            };
+        };
         match drawable.get(key) {
-            Some(serde_json::Value::Array(items)) => {
-                for item in items {
-                    let (l, a) = clocked(item);
-                    live |= l;
-                    anchored |= a;
-                }
-            }
-            Some(child @ serde_json::Value::Object(_)) => {
-                let (l, a) = clocked(child);
-                live |= l;
-                anchored |= a;
-            }
+            Some(serde_json::Value::Array(items)) => items.iter().for_each(&mut take),
+            Some(child @ serde_json::Value::Object(_)) => take(child),
             _ => {}
         }
     }
-    (live, anchored)
+    (live, anchored, period)
 }
 
 /// The rows a top-level drawable covers and whether it is fixed, when that is plain to read: a `draw-shape` anchored

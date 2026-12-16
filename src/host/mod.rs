@@ -36,9 +36,20 @@ impl PointerKind {
 /// A scene host: the mapped canvas scene, its tappable/draggable regions, layout memory, clock and
 /// pointer state. [`Canvas`] wraps one for the mobile surfaces; the desktop clients use it directly
 /// and paint [`SceneHost::frame_packet`] on their own device.
+/// The packet a frame was drawn from (settled or not, and its generation), its commands before animations played
+/// when it has any, and the frame drawn.
+pub(crate) type PresentedFrame = ((bool, u64), Option<GameRenderPacket>, GameRenderPacket);
+
 pub struct SceneHost {
     /// Last submitted display-list packet.
     pub(crate) packet: Option<GameRenderPacket>,
+    /// Counts the packets installed, so a frame kept from one is known stale once another replaces it.
+    pub(crate) packet_generation: u64,
+    /// Counts the settled packets mapped, as `packet_generation` counts the installed ones.
+    pub(crate) settled_generation: std::sync::atomic::AtomicU64,
+    /// The last frame drawn, with the packet it was drawn from (`settled` or not, and that packet's generation): the
+    /// next frame plays its animations again over it instead of copying the whole packet.
+    pub(crate) presented: std::sync::Mutex<Option<PresentedFrame>>,
     /// A timed scene mapped at the epoch clock once nothing in it plays any more, with the asset generation it was
     /// mapped under; dropped when a new mapping is installed.
     pub(crate) settled: std::sync::Mutex<Option<(u64, GameRenderPacket)>>,
@@ -92,6 +103,8 @@ pub struct SceneHost {
     /// The host's frame clock (ms) at the latest frame, and its value at the first one: scene time
     /// counts from there, so an animation keeps its phase when a new scene arrives.
     pub(crate) clock_ms: f64,
+    /// The clock of the tick before the current one, which a material's declared frame rate is paced against.
+    pub(crate) prev_clock_ms: f64,
     pub(crate) clock_epoch: Option<f64>,
     /// Epoch milliseconds from the host paint clock, for `bornAt` world FX.
     pub(crate) epoch_clock_ms: f64,
@@ -127,7 +140,7 @@ pub struct SceneHost {
     #[cfg(test)]
     pub(crate) semantic_json_builds: std::sync::atomic::AtomicUsize,
     /// The resolved page offset of every frame origin the last `originsEvent` reported.
-    pub(crate) origins_reported: Vec<(String, f32, f32)>,
+    pub(crate) origins_reported: Vec<(String, f32, f32, f32)>,
     /// The semantic tree of the latest layout, and the size last sent as `resizeEvent`.
     pub(crate) semantic: Vec<mappers::scene::SemanticNode>,
     pub(crate) resize_reported: Option<(f32, f32)>,
@@ -172,6 +185,9 @@ impl SceneHost {
     pub fn new() -> Self {
         Self {
             packet: None,
+            packet_generation: 0,
+            settled_generation: std::sync::atomic::AtomicU64::new(0),
+            presented: std::sync::Mutex::new(None),
             input_queue: Vec::new(),
             viewport: None,
             density: 1.0,
@@ -188,6 +204,7 @@ impl SceneHost {
             hold: None,
             scene_events: Vec::new(),
             clock_ms: 0.0,
+            prev_clock_ms: f64::NEG_INFINITY,
             clock_epoch: None,
             epoch_clock_ms: 0.0,
             settled: std::sync::Mutex::new(None),
@@ -295,6 +312,7 @@ impl SceneHost {
         self.liveness = frame::Liveness::default();
         self.live_scenes3d.clear();
         self.packet = Some(packet);
+        self.packet_generation += 1;
     }
 
     /// Map a `canvas` render-ui node to the current packet. With a known viewport the scene is
@@ -386,23 +404,19 @@ impl SceneHost {
         self.memory.drawables.changed_unless_shared = from_text;
         self.memory.drawables.materials = std::sync::Arc::clone(&self.scene_text.materials);
         let generation = asset::generation();
-        let previous = (!self.spring_parts.unchanged(&node)).then(|| {
-            let mut bank = self.springs.clone();
-            bank.retarget_doc_with(&node, &mut self.spring_parts);
-            std::mem::replace(&mut self.springs, bank)
-        });
+        let undo = (!self.spring_parts.unchanged(&node)).then(|| self.springs.retarget_doc_with(&node, &mut self.spring_parts));
         let mapped = match self.map_scene(&node) {
             Ok(mapped) => mapped,
             Err(err) => {
-                if let Some(previous) = previous {
-                    self.springs = previous;
+                if let Some(undo) = undo {
+                    self.springs.undo(undo);
                 }
                 return Err(err);
             }
         };
         self.asset_generation = generation;
-        self.live_material = spring::has_live_material_doc(&node);
         self.liveness = self.read_liveness(&node);
+        self.live_material = self.liveness.materials.iter().any(|&(live, ..)| live);
         #[cfg(test)]
         self.liveness_reads
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -474,6 +488,7 @@ impl SceneHost {
             None => self.view3d = None,
         }
         retire::retire(self.packet.replace(mapped.packet));
+        self.packet_generation += 1;
         self.hits = mapped.hits;
         self.drags = mapped.drags;
         self.double_hits = mapped.double_hits;

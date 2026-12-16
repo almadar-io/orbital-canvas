@@ -604,9 +604,8 @@ pub(super) fn paint_sdf_shape(
                 None => wgsl
                     .and_then(Value::as_str)
                     .ok_or_else(|| invalid("material.wgsl", "needs the program's WGSL text"))
-                    .map(orbital_canvas_base::shaders::checked_material)?,
-            }
-            .map_err(|detail| invalid("material.wgsl", detail))?;
+                    .map(orbital_canvas_base::shaders::held_material)?,
+            };
             let anchor_ms = match spec.get("anchor").filter(|a| !a.is_null()) {
                 None => None,
                 Some(anchor) => {
@@ -618,6 +617,11 @@ pub(super) fn paint_sdf_shape(
                     })?)
                 }
             };
+            if let Some(fps) = spec.get("fps").filter(|f| !f.is_null()) {
+                if !fps.as_f64().is_some_and(|f| f.is_finite() && f > 0.0) {
+                    return Err(invalid("material.fps", "is the frames per second a clocked material asks for: a number above 0"));
+                }
+            }
             let since = match anchor_ms {
                 Some(anchor) if epoch_now_ms > 0.0 => ((epoch_now_ms - anchor) / 1000.0) as f32,
                 _ => 0.0,

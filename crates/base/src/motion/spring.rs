@@ -1,7 +1,7 @@
 //! Springs for a canvas scene's drawables: a drawable with an `id` and a `spring`
 //! `{ stiffness, damping }` moves its animatable fields to a new scene's values instead of jumping.
 
-use std::collections::HashMap;
+use crate::targets::{FrameMap as HashMap, FrameSet};
 
 use serde_json::{Number, Value};
 
@@ -23,6 +23,12 @@ const SCALAR_FIELDS: [&str; 11] = [
 const CHILD_KEYS: [&str; 3] = ["drawables", "children", "items"];
 const STEP: f64 = 1.0 / 120.0;
 const REST: f64 = 0.01;
+/// How far a target may move from a channel at rest and still be the same place: rounding, never a move anyone sees.
+const ROUNDING: f64 = 1e-9;
+
+fn within_rounding(a: &[f64; 4], b: &[f64; 4]) -> bool {
+    a.iter().zip(b).all(|(x, y)| (x - y).abs() <= ROUNDING * x.abs().max(y.abs()).max(1.0))
+}
 
 #[derive(Debug, Clone)]
 struct Channel {
@@ -121,9 +127,13 @@ impl DrawableSprings {
 /// drawables and the frame's own spring fields the last read saw.
 #[derive(Debug, Clone, Default)]
 pub struct SpringParts {
-    by_drawable: HashMap<usize, (std::sync::Weak<Value>, std::sync::Arc<DrawableSprings>)>,
+    by_drawable: crate::ptr_map::AddressMap<(std::sync::Weak<Value>, std::sync::Arc<DrawableSprings>)>,
     order: Vec<std::sync::Weak<Value>>,
     own: Option<Vec<SpringField>>,
+    /// How many of the fields read (drawables and the frame's own) drive each channel.
+    owners: HashMap<(String, String), u32>,
+    /// The channels the last count left with no field driving them.
+    gone: Vec<(String, String)>,
 }
 
 impl SpringParts {
@@ -143,6 +153,38 @@ impl SpringParts {
             visit_items(children, &mut |d| spring_fields(d, &mut now));
         }
         &now == own
+    }
+
+    /// Count the `retired` fields out and the `admitted` ones in, leaving in `gone` the channels no field drives any
+    /// more. False when a channel touched is driven by more than one field, which only a read in order settles.
+    fn retire_and_admit<'a>(
+        &mut self,
+        retired: impl Iterator<Item = &'a SpringField>,
+        admitted: impl Iterator<Item = &'a SpringField>,
+    ) -> bool {
+        let mut shared = false;
+        let mut emptied = Vec::new();
+        for field in retired {
+            let key = (field.id.clone(), field.pointer.clone());
+            match self.owners.get_mut(&key) {
+                Some(n) if *n > 1 => {
+                    *n -= 1;
+                    shared = true;
+                }
+                Some(_) => {
+                    self.owners.remove(&key);
+                    emptied.push(key);
+                }
+                None => shared = true,
+            }
+        }
+        for field in admitted {
+            let n = self.owners.entry((field.id.clone(), field.pointer.clone())).or_insert(0);
+            *n += 1;
+            shared |= *n > 1;
+        }
+        self.gone = emptied.into_iter().filter(|key| !self.owners.contains_key(key)).collect();
+        !shared
     }
 
     fn kept(&self, drawable: &std::sync::Arc<Value>) -> Option<&DrawableSprings> {
@@ -171,11 +213,27 @@ fn spring_fields(d: &Value, out: &mut Vec<SpringField>) {
     }
 }
 
+/// What a retarget changed in a [`SpringBank`], to put back when the scene it was for is refused: the channels it
+/// replaced, or each channel it touched as it was.
+#[derive(Debug)]
+pub struct SpringUndo(Undo);
+
+#[derive(Debug)]
+enum Undo {
+    Whole(HashMap<(String, String), Channel>),
+    Keys(Vec<((String, String), Option<Channel>)>),
+}
+
 /// The displayed value of every spring-driven field of a scene.
 #[derive(Debug, Clone)]
 pub struct SpringBank {
     channels: HashMap<(String, String), Channel>,
+    /// The channels not at rest (off their target or moving): every other channel shows its target, settled.
+    unrested: FrameSet<(String, String)>,
     motion: bool,
+    /// The fields the last retarget read.
+    #[cfg(test)]
+    pub(crate) retargeted: usize,
 }
 
 impl Default for SpringBank {
@@ -245,11 +303,6 @@ pub fn has_live_material(scene: &Value) -> bool {
     live_material_in(&mut |f| drawables(scene, f))
 }
 
-/// [`has_live_material`] of a split scene.
-pub fn has_live_material_doc(doc: &crate::scene_doc::SceneDoc) -> bool {
-    live_material_in(&mut |f| doc.for_each_drawable(f))
-}
-
 fn live_material_in(visit: VisitDrawables<'_>) -> bool {
     let mut live = false;
     visit(&mut |d| {
@@ -310,7 +363,10 @@ impl SpringBank {
     /// An empty bank with motion allowed.
     pub fn new() -> Self {
         Self {
-            channels: HashMap::new(),
+            #[cfg(test)]
+            retargeted: 0,
+            channels: HashMap::default(),
+            unrested: FrameSet::default(),
             motion: true,
         }
     }
@@ -323,6 +379,7 @@ impl SpringBank {
     /// Drop every spring.
     pub fn clear(&mut self) {
         self.channels.clear();
+        self.unrested.clear();
     }
 
     /// Reduced motion (`false`) settles every spring at its target now and keeps them settled.
@@ -332,6 +389,7 @@ impl SpringBank {
             for channel in self.channels.values_mut() {
                 channel.snap();
             }
+            self.unrested.clear();
         }
     }
 
@@ -352,65 +410,173 @@ impl SpringBank {
         self.retarget_fields(fields.iter());
     }
 
-    /// [`Self::retarget_doc`] reading each top-level drawable's spring fields from `parts` when it is unchanged.
-    pub fn retarget_doc_with(&mut self, doc: &crate::scene_doc::SceneDoc, parts: &mut SpringParts) {
+    /// [`Self::retarget_doc`] reading each top-level drawable's spring fields from `parts` when it is unchanged, and
+    /// retargeting only the channels of the drawables that changed and of the frame's own children. A channel two
+    /// fields drive is retargeted with every field in order, as a fresh read does.
+    pub fn retarget_doc_with(&mut self, doc: &crate::scene_doc::SceneDoc, parts: &mut SpringParts) -> SpringUndo {
         let Some(listed) = &doc.drawables else {
             *parts = SpringParts::default();
-            return self.retarget_doc(doc);
+            let before = self.channels.clone();
+            self.retarget_doc(doc);
+            return SpringUndo(Undo::Whole(before));
         };
-        let mut kept = HashMap::with_capacity(listed.len());
-        let mut own = Vec::new();
+        let mut previous = std::mem::take(&mut parts.by_drawable);
+        let mut kept = crate::ptr_map::address_map(listed.len());
+        let mut added = Vec::new();
+        let mut listed_twice = false;
         for drawable in listed.iter() {
             let at = std::sync::Arc::as_ptr(drawable) as usize;
-            let fields = parts
-                .by_drawable
+            let entry = match previous
                 .remove(&at)
                 .filter(|(from, _)| from.upgrade().is_some_and(|from| std::sync::Arc::ptr_eq(&from, drawable)))
-                .map(|(_, part)| part)
-                .unwrap_or_else(|| std::sync::Arc::new(DrawableSprings::read(drawable)));
-            kept.insert(at, (std::sync::Arc::downgrade(drawable), fields));
+            {
+                Some(entry) => entry,
+                None => {
+                    let part = std::sync::Arc::new(DrawableSprings::read(drawable));
+                    added.push(std::sync::Arc::clone(&part));
+                    (std::sync::Arc::downgrade(drawable), part)
+                }
+            };
+            listed_twice |= kept.insert(at, entry).is_some();
         }
+        let removed: Vec<std::sync::Arc<DrawableSprings>> = previous.into_values().map(|(_, part)| part).collect();
+        let mut own = Vec::new();
         if let Some(children) = doc.root().get("children") {
             visit_items(children, &mut |d| spring_fields(d, &mut own));
         }
         parts.by_drawable = kept;
         parts.order = listed.iter().map(std::sync::Arc::downgrade).collect();
-        parts.own = Some(own.clone());
+        let old_own = parts.own.replace(own.clone());
+        let incremental = old_own.is_some()
+            && !listed_twice
+            && parts.retire_and_admit(
+                removed.iter().flat_map(|p| p.fields.iter()).chain(old_own.iter().flatten()),
+                added.iter().flat_map(|p| p.fields.iter()).chain(own.iter()),
+            );
+        if incremental {
+            let fields: Vec<&SpringField> = added.iter().flat_map(|p| p.fields.iter()).chain(own.iter()).collect();
+            let mut undo = Vec::new();
+            for gone in std::mem::take(&mut parts.gone) {
+                let was = self.channels.remove(&gone);
+                self.unrested.remove(&gone);
+                undo.push((gone, was));
+            }
+            #[cfg(test)]
+            {
+                self.retargeted = fields.len();
+            }
+            for field in fields {
+                let (key, channel) = self.moved_channel(field);
+                let was = self.channels.insert(key.clone(), channel);
+                self.track(&key);
+                undo.push((key, was));
+            }
+            return SpringUndo(Undo::Keys(undo));
+        }
+        parts.gone.clear();
         let ordered: Vec<&SpringField> = listed
             .iter()
             .flat_map(|d| parts.by_drawable.get(&(std::sync::Arc::as_ptr(d) as usize)).map(|(_, p)| p.fields.iter()).into_iter().flatten())
             .chain(own.iter())
             .collect();
+        parts.owners.clear();
+        for field in &ordered {
+            *parts.owners.entry((field.id.clone(), field.pointer.clone())).or_insert(0) += 1;
+        }
+        let before = std::mem::take(&mut self.channels);
+        self.channels = before.clone();
         self.retarget_fields(ordered.into_iter());
+        SpringUndo(Undo::Whole(before))
+    }
+
+    /// Put back what a [`Self::retarget_doc_with`] changed.
+    pub fn undo(&mut self, undo: SpringUndo) {
+        match undo.0 {
+            Undo::Whole(channels) => {
+                self.channels = channels;
+                self.refresh_unrested();
+            }
+            Undo::Keys(keys) => {
+                for (key, was) in keys.into_iter().rev() {
+                    match was {
+                        Some(channel) => {
+                            self.channels.insert(key.clone(), channel);
+                        }
+                        None => {
+                            self.channels.remove(&key);
+                        }
+                    }
+                    self.track(&key);
+                }
+            }
+        }
+    }
+
+    /// The channel `field` drives, moving from what the bank shows toward the field's target.
+    fn moved_channel(&self, field: &SpringField) -> ((String, String), Channel) {
+        let key = (field.id.clone(), field.pointer.clone());
+        let (target, stiffness, damping, color) = (field.target, field.stiffness, field.damping, field.color);
+        let mut channel = match self.channels.get(&key) {
+            Some(old) if old.color == color && old.at_rest() && within_rounding(&old.target, &target) => Channel {
+                color,
+                value: target,
+                velocity: [0.0; 4],
+                target,
+                stiffness,
+                damping,
+            },
+            Some(old) if old.color == color => Channel {
+                target,
+                stiffness,
+                damping,
+                ..old.clone()
+            },
+            _ => Channel {
+                color,
+                value: target,
+                velocity: [0.0; 4],
+                target,
+                stiffness,
+                damping,
+            },
+        };
+        if !self.motion {
+            channel.snap();
+        }
+        (key, channel)
     }
 
     fn retarget_fields<'a>(&mut self, fields: impl Iterator<Item = &'a SpringField>) {
-        let mut next = HashMap::new();
+        let mut next = HashMap::default();
+        #[cfg(test)]
+        {
+            self.retargeted = 0;
+        }
         for field in fields {
-            let key = (field.id.clone(), field.pointer.clone());
-            let (target, stiffness, damping, color) = (field.target, field.stiffness, field.damping, field.color);
-            let mut channel = match self.channels.get(&key) {
-                Some(old) if old.color == color => Channel {
-                    target,
-                    stiffness,
-                    damping,
-                    ..old.clone()
-                },
-                _ => Channel {
-                    color,
-                    value: target,
-                    velocity: [0.0; 4],
-                    target,
-                    stiffness,
-                    damping,
-                },
-            };
-            if !self.motion {
-                channel.snap();
+            #[cfg(test)]
+            {
+                self.retargeted += 1;
             }
+            let (key, channel) = self.moved_channel(field);
             next.insert(key, channel);
         }
         self.channels = next;
+        self.refresh_unrested();
+    }
+
+    fn refresh_unrested(&mut self) {
+        self.unrested = self.channels.iter().filter(|(_, c)| !c.at_rest()).map(|(k, _)| k.clone()).collect();
+    }
+
+    fn track(&mut self, key: &(String, String)) {
+        match self.channels.get(key) {
+            Some(channel) if !channel.at_rest() => {
+                self.unrested.insert(key.clone());
+            }
+            _ => {
+                self.unrested.remove(key);
+            }
+        }
     }
 
     /// Advance every spring by `dt_seconds` (mass 1, semi-implicit Euler, in fixed substeps).
@@ -420,7 +586,7 @@ impl SpringBank {
             return false;
         }
         let mut remaining = dt_seconds;
-        while remaining > 0.0 && !self.settled() {
+        while remaining > 0.0 && !self.channels.values().all(Channel::settled) {
             let h = remaining.min(STEP);
             for channel in self.channels.values_mut() {
                 channel.integrate(h);
@@ -432,6 +598,7 @@ impl SpringBank {
                 channel.snap();
             }
         }
+        self.refresh_unrested();
         true
     }
 
@@ -441,7 +608,7 @@ impl SpringBank {
         if self.channels.is_empty() {
             return shown;
         }
-        let mut by_id: HashMap<&str, Vec<(&str, &Channel)>> = HashMap::new();
+        let mut by_id: HashMap<&str, Vec<(&str, &Channel)>> = HashMap::default();
         for ((id, pointer), channel) in &self.channels {
             by_id
                 .entry(id.as_str())
@@ -485,9 +652,11 @@ impl SpringBank {
         if self.channels.is_empty() {
             return doc.clone();
         }
-        let mut by_id: HashMap<&str, Vec<(&str, &Channel)>> = HashMap::new();
-        for ((id, pointer), channel) in self.channels.iter().filter(|(_, channel)| !channel.at_rest()) {
-            by_id.entry(id.as_str()).or_default().push((pointer.as_str(), channel));
+        let mut by_id: HashMap<&str, Vec<(&str, &Channel)>> = HashMap::default();
+        for (id, pointer) in &self.unrested {
+            if let Some(channel) = self.channels.get(&(id.clone(), pointer.clone())).filter(|channel| !channel.at_rest()) {
+                by_id.entry(id.as_str()).or_default().push((pointer.as_str(), channel));
+            }
         }
         if by_id.is_empty() {
             return doc.clone();
@@ -541,7 +710,17 @@ impl SpringBank {
     }
 
     /// Whether every spring rests at its target.
+    /// Every channel shows its target and is still: applying the bank changes nothing.
+    pub fn at_rest(&self) -> bool {
+        self.unrested.is_empty()
+    }
+
     pub fn settled(&self) -> bool {
+        self.unrested.iter().all(|key| self.channels.get(key).is_none_or(Channel::settled))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn settled_by_scan(&self) -> bool {
         self.channels.values().all(Channel::settled)
     }
 }

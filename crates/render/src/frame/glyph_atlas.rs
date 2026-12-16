@@ -9,7 +9,7 @@
 
 use orbital_canvas_base::packet::DrawCommand;
 use orbital_canvas_paint::vector::{self, FontId};
-use std::collections::HashMap;
+use wgpu::util::DeviceExt;
 
 const SHADER: &str = include_str!("glyph_atlas.wgsl");
 const PAGE_SIZE: u32 = 1024;
@@ -88,7 +88,7 @@ pub(crate) struct GlyphPass {
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     pages: Vec<Page>,
-    entries: HashMap<GlyphKey, Entry>,
+    entries: orbital_canvas_base::targets::FrameMap<GlyphKey, Entry>,
     page_size: u32,
     max_pages: usize,
     frame: u64,
@@ -182,7 +182,7 @@ impl GlyphPass {
             layout,
             sampler,
             pages: Vec::new(),
-            entries: HashMap::new(),
+            entries: orbital_canvas_base::targets::FrameMap::default(),
             page_size,
             max_pages,
             frame: 1,

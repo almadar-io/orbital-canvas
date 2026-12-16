@@ -131,9 +131,9 @@ pub struct PointerRegion {
     pub fixed: bool,
     /// The drawable declared `drag: true`: a press on it keeps the pointer's travel, the page does not scroll.
     pub drag: bool,
-    /// The resolved offset of the frame origin its drawable named, `None` on the page: a pointer payload carries it so
-    /// the program reads the press in that origin's space.
-    pub origin: Option<(f32, f32)>,
+    /// The resolved offset and scale (`x`, `y`, `scale`) of the frame origin its drawable named, `None` on the page: a
+    /// pointer payload carries them so the program reads the press in that origin's space.
+    pub origin: Option<(f32, f32, f32)>,
     /// The drawable declared `hitText`: a press on it carries that text as `text`.
     pub hit_text: Option<String>,
     /// The 3D scene this region shows, when it is a `draw-scene3d`: a press resolves to the drawable under it.

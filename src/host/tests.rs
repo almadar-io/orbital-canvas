@@ -794,6 +794,42 @@ fn a_kept_scene_paints_as_its_whole_text_and_converts_only_the_drawables_the_ker
     assert!(kept.set_scene_kept(&frame(&first), &K::Null).is_err(), "edge: drawables that are not a list are refused");
 }
 
+#[test]
+fn a_drawable_the_kernel_rebuilt_equal_is_shared_with_the_last_scene_and_replayed() {
+    use orbital_core_base::value::{Shared, Value as K};
+    let shade = K::String(Shared::new("fn shade(px: Pixel) -> vec4<f32> { return px.color * 0.5; }".to_string()));
+    let frame = {
+        let mut node = mappers::scene::host_node("canvas", serde_json::to_value(kernel_scene_props(0.0, K::Null, &shade)).unwrap(), None);
+        node.as_object_mut().unwrap().remove("drawables");
+        node.to_string()
+    };
+    let list = |tiles: &K, label: &str| {
+        let fresh = kernel_scene_props(0.0, K::String(Shared::new(label.to_string())), &shade);
+        let K::Object(p) = fresh else { unreachable!() };
+        let Some(K::Array(d)) = p.get("drawables") else { unreachable!() };
+        K::Array(Shared::new(vec![tiles.clone(), d[1].clone()]))
+    };
+    let first = kernel_scene_props(0.0, K::String(Shared::new("one".to_string())), &shade);
+    let tiles = match &first { K::Object(p) => match p.get("drawables") { Some(K::Array(d)) => d[0].clone(), _ => unreachable!() }, _ => unreachable!() };
+    let mut kept = SceneHost::new();
+    kept.set_scene_kept(&frame, &list(&tiles, "one")).unwrap();
+    let label = |r: &SceneHost| std::sync::Arc::clone(&r.scene.as_ref().unwrap().drawables.as_ref().unwrap()[1]);
+    let before = label(&kept);
+    kept.set_scene_kept(&frame, &list(&tiles, "one")).unwrap();
+    assert_eq!(kept.kernel_scene.converted, 1, "the rebuilt label is a new kernel value, so it is read");
+    assert!(std::sync::Arc::ptr_eq(&before, &label(&kept)), "read equal to the last one, it is that one");
+    assert_eq!(kept.memory.drawables.reused, 2, "so it is replayed, not walked");
+    kept.set_scene_kept(&frame, &list(&tiles, "two")).unwrap();
+    assert!(!std::sync::Arc::ptr_eq(&before, &label(&kept)), "control: a label rebuilt with new text is new");
+    assert_eq!(kept.memory.drawables.reused, 1, "control: and walked");
+    let mut text = SceneHost::new();
+    let mut whole: serde_json::Value = serde_json::from_str(&frame).unwrap();
+    whole["drawables"] = serde_json::to_value(list(&tiles, "two")).unwrap();
+    text.set_scene_text(&whole.to_string()).unwrap();
+    let packet = |r: &SceneHost| serde_json::to_value(r.frame_packet().unwrap()).unwrap();
+    assert_eq!(packet(&kept), packet(&text), "the same frame as the whole scene's text");
+}
+
 fn held_material_scene(material: &str, x: u32) -> String {
     format!(
         r##"{{"type":"canvas","mode":"2d","projection":"free","scale":1.0,"drawables":[{{"type":"draw-group","id":"tiles","position":{{"x":0,"y":0}},"items":[{{"type":"draw-shape","id":"t{x}","shape":"rect","anchor":"top-left","position":{{"x":{x},"y":0}},"width":10,"height":10,"fill":"#00000000","material":{{"wgsl":{material},"params":[],"live":false}}}},{{"type":"draw-shape","id":"u","shape":"rect","anchor":"top-left","position":{{"x":20,"y":0}},"width":10,"height":10,"fill":"#00000000","material":{{"wgsl":{{"$held":7}},"params":[],"live":false}}}}]}},{{"type":"draw-text","id":"label","text":{{"$held":8,"value":"a label"}},"position":{{"x":5,"y":5}}}}]}}"##
@@ -1019,6 +1055,17 @@ fn a_spring_moves_to_the_new_width_and_settles() {
 }
 
 #[test]
+fn a_spring_at_rest_takes_a_target_off_by_rounding_without_moving() {
+    let mut r = SceneHost::new();
+    r.set_scene(sprung(100.0, 170.0)).unwrap();
+    r.set_scene(sprung(100.0 + 1e-12, 170.0)).unwrap();
+    assert!(r.springs.at_rest(), "a target off by rounding leaves the spring at rest");
+    assert_eq!(shown_width(&r), 100.0 + 1e-12, "it shows the new target");
+    r.set_scene(sprung(101.0, 170.0)).unwrap();
+    assert!(!r.springs.at_rest(), "control: a target a pixel away sets it moving");
+}
+
+#[test]
 fn a_drawable_without_a_spring_jumps() {
     let mut r = SceneHost::new();
     let mut a = sprung(100.0, 170.0);
@@ -1096,6 +1143,91 @@ fn a_live_material_asks_for_frames_and_a_static_one_does_not() {
         !still.live_material && still.springs.settled(),
         "control: not live"
     );
+}
+
+fn live_at_rate(fps: Option<f64>) -> serde_json::Value {
+    let mut material = serde_json::json!({"wgsl": "fn shade(px: Pixel) -> vec4<f32> { return px.color; }", "params": [], "live": true});
+    if let Some(fps) = fps {
+        material["fps"] = serde_json::json!(fps);
+    }
+    serde_json::json!({
+        "type": "canvas", "mode": "2d", "projection": "free", "scale": 1.0,
+        "drawables": [{"type": "draw-shape", "id": "m", "shape": "rect",
+            "position": {"x": 0, "y": 0}, "width": 10, "height": 10, "material": material}]
+    })
+}
+
+fn frames_asked(r: &mut SceneHost, ticks: impl IntoIterator<Item = f64>) -> usize {
+    ticks
+        .into_iter()
+        .filter(|&ms| {
+            r.set_clock(ms);
+            r.wants_frames()
+        })
+        .count()
+}
+
+#[test]
+fn a_live_material_at_a_declared_rate_asks_for_frames_only_at_that_rate() {
+    let sixty = (1..=60).map(|n| 1000.0 + f64::from(n) * 1000.0 / 60.0);
+    let mut paced = SceneHost::new();
+    paced.set_scene(live_at_rate(Some(15.0))).unwrap();
+    paced.set_clock(1000.0);
+    assert_eq!(frames_asked(&mut paced, sixty.clone()), 15, "fifteen frames in a second of sixty ticks");
+    let mut every = SceneHost::new();
+    every.set_scene(live_at_rate(None)).unwrap();
+    every.set_clock(1000.0);
+    assert_eq!(frames_asked(&mut every, sixty), 60, "control: without a rate every tick asks");
+}
+
+#[test]
+fn a_material_rate_that_is_not_a_positive_number_is_refused() {
+    for bad in [0.0, -5.0] {
+        let err = SceneHost::new().set_scene(live_at_rate(Some(bad))).unwrap_err();
+        assert!(format!("{err:?}").contains("material.fps"), "{err:?}");
+    }
+}
+
+#[test]
+fn a_refused_scene_leaves_the_springs_as_they_were() {
+    let scene = |w: f64, origin: &str| {
+        serde_json::json!({
+            "type": "canvas", "mode": "2d", "projection": "free", "scale": 1.0,
+            "drawables": [
+                {"type": "draw-shape", "id": "card", "shape": "rect", "position": {"x": 0, "y": 0}, "width": w, "height": 10,
+                    "fill": "#000000", "spring": {"stiffness": 170, "damping": 26}},
+                {"type": "draw-shape", "id": "dot", "shape": "rect", "origin": origin, "position": {"x": 0, "y": 0}, "width": 2, "height": 2, "fill": "#000000"}
+            ]
+        })
+    };
+    let mut r = SceneHost::new();
+    r.set_scene(scene(10.0, "")).unwrap();
+    r.set_scene(scene(10.0, "")).unwrap();
+    assert!(r.springs.settled());
+    assert!(r.set_scene(scene(50.0, "missing")).is_err(), "a drawable naming an origin the frame lacks is refused");
+    assert!(r.springs.settled(), "the refused scene's spring target is put back");
+    let mut moved = SceneHost::new();
+    moved.set_scene(scene(10.0, "")).unwrap();
+    moved.set_scene(scene(10.0, "")).unwrap();
+    moved.set_scene(scene(50.0, "")).unwrap();
+    assert!(!moved.springs.settled(), "control: the same move in a scene that maps sets the spring moving");
+}
+
+#[test]
+fn a_live_material_inside_a_group_marks_the_scene_live() {
+    let scene = |live: bool| {
+        serde_json::json!({
+            "type": "canvas", "mode": "2d", "projection": "free", "scale": 1.0,
+            "drawables": [{"type": "draw-group", "id": "g", "position": {"x": 0, "y": 0}, "items": [
+                {"type": "draw-shape", "id": "m", "shape": "rect", "position": {"x": 0, "y": 0}, "width": 10, "height": 10,
+                    "material": {"wgsl": "fn shade(px: Pixel) -> vec4<f32> { return px.color; }", "params": [], "live": live}}]}]
+        })
+    };
+    let mut r = SceneHost::new();
+    r.set_scene(scene(true)).unwrap();
+    assert!(r.live_material && r.wants_frames());
+    r.set_scene(scene(false)).unwrap();
+    assert!(!r.live_material, "control: the same group with a still material");
 }
 
 #[test]
@@ -3948,9 +4080,10 @@ fn a_press_on_a_drawable_in_an_origin_reports_that_origins_offset_and_a_page_dra
     assert_eq!(
         (
             down[0].payload["originX"].clone(),
-            down[0].payload["originY"].clone()
+            down[0].payload["originY"].clone(),
+            down[0].payload["originScale"].clone()
         ),
-        (serde_json::json!(100.0), serde_json::json!(50.0))
+        (serde_json::json!(100.0), serde_json::json!(50.0), serde_json::json!(1.0))
     );
     r.input("touch-up", 110.0, 55.0, 0, None);
     r.take_scene_events();
@@ -3960,6 +4093,31 @@ fn a_press_on_a_drawable_in_an_origin_reports_that_origins_offset_and_a_page_dra
     assert!(
         down[0].payload.get("originX").is_none(),
         "control: a page drawable's press names no origin"
+    );
+}
+
+#[test]
+fn a_press_in_a_scaled_origin_carries_the_origin_scale_and_lands_on_the_scaled_drawable() {
+    let mut r = SceneHost::new();
+    r.set_scene(serde_json::json!({
+        "type": "canvas", "mode": "2d", "projection": "free", "camera": {"zoom": 1}, "pointerDownEvent": "DOWN",
+        "origins": {"view": {"x": 100, "y": 50, "scale": 2}},
+        "drawables": [
+            {"type": "draw-shape", "id": "in", "shape": "rect", "anchor": "top-left", "origin": "view",
+             "position": {"x": 10, "y": 0}, "width": 20, "height": 10, "fill": "#000000", "hit": true}]
+    }))
+    .unwrap();
+    r.input("touch-down", 150.0, 65.0, 0, None);
+    let down = r.take_scene_events();
+    assert_eq!(down[0].payload["target"], "in", "the drawable covers 120..160 by 50..70 on the page");
+    assert_eq!(down[0].payload["originScale"], serde_json::json!(2.0));
+    r.input("touch-up", 150.0, 65.0, 0, None);
+    r.take_scene_events();
+    r.input("touch-down", 115.0, 55.0, 0, None);
+    let missed = r.take_scene_events();
+    assert!(
+        missed.iter().all(|e| e.payload["target"] != "in"),
+        "control: left of the scaled drawable, where its unscaled box would reach, is not a hit"
     );
 }
 
@@ -3988,7 +4146,7 @@ fn a_canvas_reports_its_resolved_origins_once_per_change_and_a_canvas_without_th
     assert_eq!(sent.len(), 1);
     assert_eq!(
         sent[0].payload,
-        serde_json::json!({"offsets": {"card": {"x": 100.0, "y": 10.0}, "inner": {"x": 105.0, "y": 15.0}}})
+        serde_json::json!({"offsets": {"card": {"x": 100.0, "y": 10.0, "scale": 1.0}, "inner": {"x": 105.0, "y": 15.0, "scale": 1.0}}})
     );
     r.set_scene(scene(100.0, true)).unwrap();
     assert!(
@@ -4003,7 +4161,7 @@ fn a_canvas_reports_its_resolved_origins_once_per_change_and_a_canvas_without_th
         .collect();
     assert_eq!(
         moved[0].payload["offsets"]["inner"],
-        serde_json::json!({"x": 145.0, "y": 15.0})
+        serde_json::json!({"x": 145.0, "y": 15.0, "scale": 1.0})
     );
     let mut quiet = SceneHost::new();
     quiet.set_scene(scene(100.0, false)).unwrap();
@@ -4461,4 +4619,65 @@ fn control_a_press_on_a_region_without_hit_text_carries_no_text() {
     let events = r.take_scene_events();
     let down = events.iter().find(|e| e.event == "DOWN").expect("a press on the region");
     assert!(down.payload.get("text").is_none());
+}
+
+#[test]
+fn a_kept_frame_draws_as_a_fresh_frame_across_clocks_and_a_new_scene() {
+    let mut host = SceneHost::new();
+    host.set_scene(pulse_scene()).unwrap();
+    let drawn = |host: &SceneHost| serde_json::to_value(host.with_frame_packet(|p| p.clone()).unwrap()).unwrap();
+    let fresh = |host: &SceneHost| serde_json::to_value(host.frame_packet().unwrap()).unwrap();
+    let mut seen = Vec::new();
+    for t in [0.0, 300.0, 900.0, 1700.0, 4100.0, 250.0] {
+        host.set_clock(t);
+        assert_eq!(drawn(&host), fresh(&host), "at {t} ms");
+        seen.push(drawn(&host));
+    }
+    assert_ne!(seen[0], seen[2], "control: the kept frame moves with the clock");
+    host.set_scene(serde_json::json!({
+        "type": "canvas", "mode": "2d", "projection": "free", "scale": 1,
+        "drawables": [{"type": "draw-shape", "shape": "rect", "id": "a", "anchor": "top-left",
+            "position": {"x": 5, "y": 5}, "width": 10, "height": 10, "fill": "#ff0000",
+            "animation": {"startMs": 5000, "durationMs": 1000, "loop": true,
+                "keyframes": [{"at": 0, "opacity": 1}, {"at": 1, "opacity": 0.25}]}}]
+    }))
+    .unwrap();
+    host.input("touch-move", 7.0, 8.0, 0, None);
+    for epoch in [5100.0, 5600.0, 7300.0] {
+        host.set_epoch_clock(epoch);
+        assert_eq!(drawn(&host), fresh(&host), "a new scene, at epoch {epoch}");
+    }
+    assert_ne!(drawn(&host), seen[seen.len() - 1], "control: the new scene is drawn, not the kept one");
+    host.set_scene(serde_json::json!({
+        "type": "canvas", "mode": "2d", "projection": "free", "scale": 1,
+        "drawables": [{"type": "draw-text", "text": "hi", "color": "#000000", "font": "12px sans-serif",
+            "position": {"x": 5, "y": 5},
+            "animation": {"startMs": 5000, "durationMs": 1000, "loop": false,
+                "keyframes": [{"at": 0, "opacity": 1}, {"at": 1, "opacity": 0.25}]}},
+            {"type": "draw-shape", "shape": "rect", "id": "b", "anchor": "top-left",
+            "position": {"x": 20, "y": 5}, "width": 10, "height": 10, "fill": "#00ff00"}]
+    }))
+    .unwrap();
+    for epoch in [5200.0, 5700.0, 6500.0, 8000.0, 9000.0] {
+        host.set_epoch_clock(epoch);
+        assert_eq!(drawn(&host), fresh(&host), "a timed scene, at epoch {epoch}");
+    }
+    let mut page = SceneHost::new();
+    page.set_viewport(200, 100);
+    page.set_scene(serde_json::json!({
+        "type": "canvas", "mode": "2d", "projection": "free", "scale": 1, "scroll": {"height": 2000},
+        "drawables": [
+            {"type": "draw-shape", "shape": "rect", "id": "near", "anchor": "top-left",
+             "position": {"x": 5, "y": 5}, "width": 10, "height": 10, "fill": "#ff0000"},
+            {"type": "draw-shape", "shape": "rect", "id": "far", "anchor": "top-left",
+             "position": {"x": 5, "y": 1500}, "width": 10, "height": 10, "fill": "#0000ff"}]
+    }))
+    .unwrap();
+    for _ in 0..2 {
+        assert_eq!(drawn(&page), fresh(&page), "a page that scrolls keeps the commands near its view");
+    }
+    assert!(
+        page.frame_packet().unwrap().draw_commands.len() < page.whole_frame_packet().unwrap().draw_commands.len(),
+        "control: the far command is cut"
+    );
 }

@@ -188,7 +188,7 @@ pub struct Renderer3D {
 }
 
 fn mesh_key(mesh: &MeshData) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut hasher = orbital_canvas_base::targets::ContentHasher::new();
     bytemuck::cast_slice::<[f32; 3], u8>(&mesh.positions).hash(&mut hasher);
     bytemuck::cast_slice::<[f32; 3], u8>(&mesh.normals).hash(&mut hasher);
     bytemuck::cast_slice::<[f32; 2], u8>(&mesh.uvs).hash(&mut hasher);
@@ -244,7 +244,7 @@ fn color3(rgb: [f32; 3], scale: f32, w: f32) -> [f32; 4] {
 }
 
 fn surface_key(wgsl: &str) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut hasher = orbital_canvas_base::targets::ContentHasher::new();
     wgsl.hash(&mut hasher);
     hasher.finish()
 }

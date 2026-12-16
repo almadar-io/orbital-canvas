@@ -215,6 +215,15 @@ fn hash_scene3d(scene: &crate::scene3d::Scene3D, state: &mut impl Hasher) -> ser
     Ok(())
 }
 
+/// The hasher a cache's content key is made with: keys of drawn content, never of a map a caller fills.
+pub type ContentHasher = xxhash_rust::xxh3::Xxh3;
+
+/// A map the canvas looks up every frame. Its keys come from the scene it draws, so a fixed seed is enough.
+pub type FrameMap<K, V> = std::collections::HashMap<K, V, foldhash::fast::FixedState>;
+
+/// The set form of [`FrameMap`].
+pub type FrameSet<K> = std::collections::HashSet<K, foldhash::fast::FixedState>;
+
 /// Steps per unit a number is rounded to in [`hash_commands_from`]: finer than any pixel or 8-bit colour step.
 const HASH_STEPS_PER_UNIT: f64 = 4096.0;
 
@@ -660,7 +669,7 @@ mod tests {
             stroke: None,
         };
         let key = |command: DrawCommand, x: f32, y: f32| {
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            let mut hasher = ContentHasher::new();
             hash_commands_from([&command], Vec2 { x, y }, &mut hasher).expect("serializable");
             hasher.finish()
         };
@@ -695,7 +704,7 @@ mod tests {
             stroke: None,
         };
         let key = |commands: &[DrawCommand]| {
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            let mut hasher = ContentHasher::new();
             hash_commands_from(commands, Vec2::default(), &mut hasher).expect("serializable");
             hasher.finish()
         };
@@ -737,7 +746,7 @@ mod tests {
     #[test]
     fn hashed_commands_follow_their_content() {
         let key = |commands: &[DrawCommand]| {
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            let mut hasher = ContentHasher::new();
             hash_commands(commands, &mut hasher).expect("serializable");
             hasher.finish()
         };
@@ -796,7 +805,7 @@ mod tests {
             }
         };
         let key = |command: DrawCommand| {
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            let mut hasher = ContentHasher::new();
             hash_commands(&[command], &mut hasher).expect("serializable");
             hasher.finish()
         };
@@ -815,7 +824,7 @@ mod tests {
             stroke: None,
         };
         let key = |commands: &[DrawCommand]| {
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            let mut hasher = ContentHasher::new();
             hash_commands(commands, &mut hasher).expect("serializable");
             hasher.finish()
         };

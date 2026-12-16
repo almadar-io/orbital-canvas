@@ -5,7 +5,7 @@
 use orbital_canvas_base::scene_doc::{HeldMaterials, SceneDoc, HELD_MATERIAL};
 use orbital_core_base::value::{Shared, Value as KernelValue};
 use serde_json::Value;
-use std::collections::HashMap;
+use orbital_canvas_base::targets::FrameMap as HashMap;
 use std::sync::Arc;
 
 /// Marks a [`HELD_MATERIAL`] id taken from a kernel string's allocation, apart from the ids a page hands over.
@@ -13,9 +13,13 @@ const KERNEL_MATERIAL: u64 = 1 << 63;
 
 /// What the last scene read from kernel values was converted to, by the kernel allocation each part came from. The
 /// kernel values are kept, so an allocation is never reused for another value while its conversion is held.
+/// The frame last converted: its kernel value, the theme it was read under, whether it was kept, the node made and the
+/// material ids it names.
+type KeptFrame = (KernelValue, Option<Value>, bool, Arc<Value>, Vec<u64>);
+
 #[derive(Default)]
 pub struct KernelSceneMemo {
-    frame: Option<(KernelValue, Option<Value>, bool, Arc<Value>, Vec<u64>)>,
+    frame: Option<KeptFrame>,
     drawables: HashMap<usize, (KernelValue, Arc<Value>, Vec<u64>)>,
     strings: HashMap<u64, Shared<String>>,
     /// The material ids the value being converted names.
@@ -109,9 +113,14 @@ impl KernelSceneMemo {
     }
 
     /// Each of the kernel's drawables `listed` as canvas JSON, converted only when its kernel allocation is new since
-    /// the last list; the kernel strings neither these nor `frame_names` name any more are let go.
+    /// the last list, and handed back as the last list's drawable of its id when it converts equal to it; the kernel
+    /// strings neither these nor `frame_names` name any more are let go.
     pub fn drawables(&mut self, listed: &[KernelValue], frame_names: &[u64], materials: &mut Arc<HeldMaterials>) -> Vec<Arc<Value>> {
         let mut before = std::mem::take(&mut self.drawables);
+        let last: HashMap<String, Arc<Value>> = before
+            .values()
+            .filter_map(|(_, json, _)| json.get("id").and_then(Value::as_str).map(|id| (id.to_string(), Arc::clone(json))))
+            .collect();
         let mut converted = 0;
         let drawables: Vec<Arc<Value>> = listed
             .iter()
@@ -123,7 +132,13 @@ impl KernelSceneMemo {
                     None => {
                         converted += 1;
                         self.naming.clear();
-                        let json = Arc::new(orbital_canvas_base::exact_ints::exact_ints(self.convert(item, materials)));
+                        let read = orbital_canvas_base::exact_ints::exact_ints(self.convert(item, materials));
+                        // A value the kernel rebuilt equal to the last one is that one, so every pass after this one
+                        // knows it unchanged by identity.
+                        let json = match read.get("id").and_then(Value::as_str).and_then(|id| last.get(id)) {
+                            Some(same) if **same == read => Arc::clone(same),
+                            _ => Arc::new(read),
+                        };
                         (json, std::mem::take(&mut self.naming))
                     }
                 };
@@ -174,7 +189,7 @@ impl KernelSceneMemo {
 
     /// Lets go of every kernel string no part of the scene names any more, and its material.
     fn prune<'a>(&mut self, named: impl Iterator<Item = &'a u64>, materials: &mut Arc<HeldMaterials>) {
-        let named: std::collections::HashSet<u64> = named.copied().collect();
+        let named: orbital_canvas_base::targets::FrameSet<u64> = named.copied().collect();
         let gone: Vec<u64> = self.strings.keys().filter(|id| !named.contains(id)).copied().collect();
         if gone.is_empty() {
             return;
@@ -192,9 +207,9 @@ impl KernelSceneMemo {
         }
         let id = KERNEL_MATERIAL | Shared::as_ptr(text) as u64;
         self.naming.push(id);
-        if !self.strings.contains_key(&id) {
-            self.strings.insert(id, text.clone());
-            Arc::make_mut(materials).insert(id, orbital_canvas_base::shaders::checked_material(text.as_str()));
+        if let std::collections::hash_map::Entry::Vacant(slot) = self.strings.entry(id) {
+            slot.insert(text.clone());
+            Arc::make_mut(materials).insert(id, orbital_canvas_base::shaders::held_material(text.as_str()));
         }
         serde_json::json!({ HELD_MATERIAL: id })
     }
