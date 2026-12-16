@@ -500,7 +500,7 @@ pub struct SdfShadow {
 /// A 2D material: the program's WGSL (declares `fn shade(px: Pixel) -> vec4<f32>`) and its parameters.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SdfMaterial {
-    pub wgsl: String,
+    pub wgsl: crate::shaders::Wgsl,
     /// At most 8; `Pixel.a` holds the first four, `Pixel.b` the next four, zero-filled.
     #[serde(default)]
     pub params: Vec<f32>,

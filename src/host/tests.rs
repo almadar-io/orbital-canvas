@@ -680,6 +680,164 @@ fn text_scene(label: &str) -> String {
     )
 }
 
+fn kernel_scene_props(tile_x: f64, label: orbital_core_base::value::Value, shade: &orbital_core_base::value::Value) -> orbital_core_base::value::Value {
+    let json = serde_json::json!({
+        "mode": "2d", "projection": "free", "scale": 1.0,
+        "drawables": [
+            {"type": "draw-group", "id": "tiles", "position": {"x": 0, "y": 0}, "items": [
+                {"type": "draw-shape", "id": "t", "shape": "rect", "anchor": "top-left", "position": {"x": tile_x, "y": 0}, "width": 10, "height": 10, "fill": "#00000000", "material": {"wgsl": "", "params": [], "live": false}}
+            ]},
+            {"type": "draw-text", "id": "label", "text": "", "position": {"x": 5, "y": 5}}
+        ]
+    });
+    let mut props: orbital_core_base::value::Value = serde_json::from_value(json).unwrap();
+    use orbital_core_base::value::Value as K;
+    if let K::Object(fields) = &mut props {
+        fields.edit(|fields| {
+            if let Some(K::Array(drawables)) = fields.get_mut("drawables") {
+                drawables.edit(|drawables| {
+                    if let K::Object(text) = &mut drawables[1] {
+                        text.edit(|text| { text.insert("text".into(), label.clone()); });
+                    }
+                    if let K::Object(group) = &mut drawables[0] {
+                        group.edit(|group| {
+                            if let Some(K::Array(items)) = group.get_mut("items") {
+                                items.edit(|items| {
+                                    if let K::Object(tile) = &mut items[0] {
+                                        tile.edit(|tile| {
+                                            if let Some(K::Object(material)) = tile.get_mut("material") {
+                                                material.edit(|m| { m.insert("wgsl".into(), shade.clone()); });
+                                            }
+                                        });
+                                    }
+                                });
+                            }
+                        });
+                    }
+                });
+            }
+        });
+    }
+    props
+}
+
+#[test]
+fn a_scene_handed_over_as_kernel_values_converts_only_new_drawables_and_holds_the_material_as_the_kernel_string() {
+    use orbital_core_base::value::{Shared, Value as K};
+    let shade = K::String(Shared::new("fn shade(px: Pixel) -> vec4<f32> { return px.color * 0.5; }".to_string()));
+    let first = kernel_scene_props(0.0, K::String(Shared::new("one".to_string())), &shade);
+    let mut kernel = SceneHost::new();
+    kernel.set_scene_kernel("canvas", &first, None).unwrap();
+    let mut plain = SceneHost::new();
+    plain.set_scene(mappers::scene::host_node("canvas", serde_json::to_value(&first).unwrap(), None)).unwrap();
+    let packet = |r: &SceneHost| serde_json::to_value(r.frame_packet().unwrap()).unwrap();
+    assert_eq!(packet(&kernel), packet(&plain), "the same frame as the scene's JSON");
+    assert_eq!(kernel.kernel_scene.converted, 2);
+    let tiles = kernel.scene.as_ref().unwrap().drawables.as_ref().unwrap()[0].clone();
+    assert!(!tiles["items"][0]["material"]["wgsl"].is_string(), "the material is the kernel's string by reference: {tiles}");
+    let mut second = first.clone();
+    if let (K::Object(fields), K::Object(old)) = (&mut second, &first) {
+        let mut drawables = match old.get("drawables") { Some(K::Array(d)) => (**d).clone(), _ => unreachable!() };
+        drawables[1] = match kernel_scene_props(0.0, K::String(Shared::new("two".to_string())), &shade) {
+            K::Object(p) => match p.get("drawables") { Some(K::Array(d)) => d[1].clone(), _ => unreachable!() },
+            _ => unreachable!(),
+        };
+        fields.edit(|f| { f.insert("drawables".into(), K::Array(Shared::new(drawables))); });
+    }
+    kernel.set_scene_kernel("canvas", &second, None).unwrap();
+    assert_eq!(kernel.kernel_scene.converted, 1, "the tiles the kernel did not rebuild are shared; the new label is converted");
+    plain.set_scene(mappers::scene::host_node("canvas", serde_json::to_value(&second).unwrap(), None)).unwrap();
+    assert_eq!(packet(&kernel), packet(&plain), "control: the changed label paints as from JSON");
+    let rebuilt = kernel_scene_props(3.0, K::String(Shared::new("two".to_string())), &K::String(Shared::new("fn shade(px: Pixel) -> vec4<f32> { return px.color; }".to_string())));
+    kernel.set_scene_kernel("canvas", &rebuilt, None).unwrap();
+    assert_eq!(kernel.scene_text.materials.len(), 1, "edge: a material no drawable names any more is let go");
+}
+
+#[test]
+fn a_kept_scene_paints_as_its_whole_text_and_converts_only_the_drawables_the_kernel_rebuilt() {
+    use orbital_core_base::value::{Shared, Value as K};
+    let shade = K::String(Shared::new("fn shade(px: Pixel) -> vec4<f32> { return px.color * 0.5; }".to_string()));
+    let first = kernel_scene_props(0.0, K::String(Shared::new("one".to_string())), &shade);
+    let list = match &first { K::Object(p) => p.get("drawables").cloned().unwrap(), _ => unreachable!() };
+    let frame = |props: &K| {
+        let mut node = mappers::scene::host_node("canvas", serde_json::to_value(props).unwrap(), None);
+        node.as_object_mut().unwrap().remove("drawables");
+        node.to_string()
+    };
+    let whole = |props: &K| mappers::scene::host_node("canvas", serde_json::to_value(props).unwrap(), None).to_string();
+    let packet = |r: &SceneHost| serde_json::to_value(r.frame_packet().unwrap()).unwrap();
+    let mut kept = SceneHost::new();
+    kept.set_scene_kept(&frame(&first), &list).unwrap();
+    let mut text = SceneHost::new();
+    text.set_scene_text(&whole(&first)).unwrap();
+    assert_eq!(packet(&kept), packet(&text), "the kept scene paints as its whole text");
+    assert_eq!(kept.kernel_scene.converted, 2);
+    let mut drawables = match &list { K::Array(d) => (**d).clone(), _ => unreachable!() };
+    drawables[1] = match kernel_scene_props(0.0, K::String(Shared::new("two".to_string())), &shade) {
+        K::Object(p) => match p.get("drawables") { Some(K::Array(d)) => d[1].clone(), _ => unreachable!() },
+        _ => unreachable!(),
+    };
+    let second = K::Array(Shared::new(drawables));
+    kept.set_scene_kept(&frame(&first), &second).unwrap();
+    assert_eq!(kept.kernel_scene.converted, 1, "only the rebuilt label is converted");
+    let mut second_props = first.clone();
+    if let K::Object(f) = &mut second_props { f.edit(|f| { f.insert("drawables".into(), second.clone()); }); }
+    text.set_scene_text(&whole(&second_props)).unwrap();
+    assert_eq!(packet(&kept), packet(&text), "control: the changed label paints as from text");
+    let mut own = serde_json::from_str::<serde_json::Value>(&frame(&first)).unwrap();
+    own["drawables"] = serde_json::json!([{"type": "draw-text", "id": "child", "text": "c", "position": {"x": 1, "y": 1}}]);
+    kept.set_scene_kept(&own.to_string(), &second).unwrap();
+    let mut joined = serde_json::from_str::<serde_json::Value>(&whole(&second_props)).unwrap();
+    joined["drawables"].as_array_mut().unwrap().push(own["drawables"][0].clone());
+    text.set_scene_text(&joined.to_string()).unwrap();
+    assert_eq!(packet(&kept), packet(&text), "edge: the frame's own drawables paint after the kernel's");
+    assert!(kept.set_scene_kept(&frame(&first), &K::Null).is_err(), "edge: drawables that are not a list are refused");
+}
+
+fn held_material_scene(material: &str, x: u32) -> String {
+    format!(
+        r##"{{"type":"canvas","mode":"2d","projection":"free","scale":1.0,"drawables":[{{"type":"draw-group","id":"tiles","position":{{"x":0,"y":0}},"items":[{{"type":"draw-shape","id":"t{x}","shape":"rect","anchor":"top-left","position":{{"x":{x},"y":0}},"width":10,"height":10,"fill":"#00000000","material":{{"wgsl":{material},"params":[],"live":false}}}},{{"type":"draw-shape","id":"u","shape":"rect","anchor":"top-left","position":{{"x":20,"y":0}},"width":10,"height":10,"fill":"#00000000","material":{{"wgsl":{{"$held":7}},"params":[],"live":false}}}}]}},{{"type":"draw-text","id":"label","text":{{"$held":8,"value":"a label"}},"position":{{"x":5,"y":5}}}}]}}"##
+    )
+}
+
+#[test]
+fn a_shapes_held_material_is_kept_by_reference_and_paints_as_its_text() {
+    const SHADE: &str = "fn shade(px: Pixel) -> vec4<f32> { return px.color * 0.25; }";
+    let quoted = serde_json::to_string(SHADE).unwrap();
+    let mut held = SceneHost::new();
+    held.set_scene_text(&held_material_scene(&format!(r#"{{"$held":7,"value":{quoted}}}"#), 0)).unwrap();
+    let mut plain = SceneHost::new();
+    plain.set_scene_text(&held_material_scene(&quoted, 0).replace(r#"{"$held":7}"#, &quoted).replace(r#"{"$held":8,"value":"a label"}"#, r#""a label""#)).unwrap();
+    let packet = |r: &SceneHost| serde_json::to_value(r.frame_packet().unwrap()).unwrap();
+    assert_eq!(packet(&held), packet(&plain), "the same frame as from the plain text");
+    let kept = held.scene.clone().unwrap();
+    let tiles = &kept.drawables.as_ref().unwrap()[0];
+    for item in tiles["items"].as_array().unwrap() {
+        assert!(!item["material"]["wgsl"].is_string(), "a draw-shape's held material stays a reference: {item}");
+    }
+    assert_eq!(kept.drawables.as_ref().unwrap()[1]["text"], serde_json::json!("a label"), "control: other held text is read in place");
+    held.set_scene_text(&held_material_scene(r#"{"$held":7}"#, 1)).unwrap();
+    plain.set_scene_text(&held_material_scene(&quoted, 1).replace(r#"{"$held":7}"#, &quoted).replace(r#"{"$held":8,"value":"a label"}"#, r#""a label""#)).unwrap();
+    assert_eq!(packet(&held), packet(&plain), "edge: a later scene naming it by id alone paints it too");
+    held.release_held(&[7]);
+    assert!(held.set_scene_text(&held_material_scene(r#"{"$held":7}"#, 2)).is_err(), "edge: a released material is refused");
+}
+
+#[test]
+fn a_scene_read_from_text_walks_its_changed_drawables_without_comparing_and_a_parsed_scene_still_compares() {
+    let reordered = text_scene("one").replace(r#""type":"draw-shape","id":"box""#, r#""id":"box","type":"draw-shape""#);
+    let mut from_text = SceneHost::new();
+    from_text.set_scene_text(&text_scene("one")).unwrap();
+    from_text.set_scene_text(&reordered).unwrap();
+    assert_eq!(from_text.memory.drawables.reused, 1, "the box's text changed: walked, never compared; the label's did not: replayed");
+    let mut from_node = SceneHost::new();
+    from_node.set_scene(serde_json::from_str::<serde_json::Value>(&text_scene("one")).unwrap()).unwrap();
+    from_node.set_scene(serde_json::from_str::<serde_json::Value>(&reordered).unwrap()).unwrap();
+    assert_eq!(from_node.memory.drawables.reused, 2, "control: a parsed scene shares nothing, so equal drawables are found by comparing");
+    from_text.set_scene(serde_json::from_str::<serde_json::Value>(&text_scene("one")).unwrap()).unwrap();
+    assert_eq!(from_text.memory.drawables.reused, 2, "edge: a parsed scene after text ones compares again");
+}
+
 #[test]
 fn a_scene_set_from_text_draws_what_its_parsed_node_draws_and_keeps_the_drawables_that_did_not_change() {
     let mut from_text = SceneHost::new();

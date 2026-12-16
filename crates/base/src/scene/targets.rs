@@ -549,7 +549,7 @@ pub mod fixtures {
             rotation: 0.0,
             opacity: 1.0,
             material: Some(SdfMaterial {
-                wgsl: String::new(),
+                wgsl: "".into(),
                 params: Vec::new(),
                 live,
                 since: 0.0,

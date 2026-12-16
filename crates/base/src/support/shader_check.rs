@@ -14,7 +14,16 @@ pub fn check_module(
     wgsl: &str,
     module: impl FnOnce() -> String,
 ) -> Result<(), String> {
-    let key = (kind, crate::shaders::wgsl_key(wgsl));
+    check_module_keyed(kind, crate::shaders::wgsl_key(wgsl), module)
+}
+
+/// [`check_module`] for a WGSL whose [`crate::shaders::wgsl_key`] is already read.
+pub fn check_module_keyed(
+    kind: &'static str,
+    wgsl_key: u64,
+    module: impl FnOnce() -> String,
+) -> Result<(), String> {
+    let key = (kind, wgsl_key);
     let checked = CHECKED.get_or_init(Default::default);
     if let Some(known) = checked.lock().unwrap_or_else(|p| p.into_inner()).get(&key) {
         return known.clone();

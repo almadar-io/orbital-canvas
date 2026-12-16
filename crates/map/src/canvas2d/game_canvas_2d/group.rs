@@ -613,7 +613,7 @@ pub(super) fn commands_bounds(commands: &[DrawCommand]) -> Option<Rect> {
 
 /// Re-address the packet animations recorded inside a group that just folded `out[start..]` into one command; a
 /// render target also moves its children by `-zero`, so their transform origins move with them.
-fn fold_animations(gathered: &mut Gathered, start: usize, target_zero: Option<(f32, f32)>) {
+pub(super) fn fold_animations(gathered: &mut Gathered, start: usize, target_zero: Option<(f32, f32)>) {
     for animation in &mut gathered.animations {
         let inside = animation.path.first().unwrap_or(&animation.first) >= &start;
         animation.folded_under(start);

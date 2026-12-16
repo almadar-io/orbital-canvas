@@ -46,13 +46,124 @@ pub fn wgsl_key(wgsl: &str) -> u64 {
     xxhash_rust::xxh3::xxh3_64(wgsl.as_bytes())
 }
 
+/// A material's WGSL: one text every copy of a command shares, with its [`wgsl_key`] read once when it is made.
+#[derive(Clone)]
+pub struct Wgsl {
+    text: std::sync::Arc<str>,
+    key: u64,
+}
+
+impl Wgsl {
+    pub fn new(text: &str) -> Self {
+        Self { key: wgsl_key(text), text: text.into() }
+    }
+
+    pub fn key(&self) -> u64 {
+        self.key
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+}
+
+impl std::ops::Deref for Wgsl {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+
+impl PartialEq for Wgsl {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key && (std::sync::Arc::ptr_eq(&self.text, &other.text) || self.text == other.text)
+    }
+}
+
+impl std::fmt::Debug for Wgsl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&*self.text, f)
+    }
+}
+
+impl From<&str> for Wgsl {
+    fn from(text: &str) -> Self {
+        Self::new(text)
+    }
+}
+
+impl serde::Serialize for Wgsl {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.text)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Wgsl {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Ok(Self::new(&text))
+    }
+}
+
 /// Whether a 2D material's WGSL makes a module every host runs.
 pub fn check_material(wgsl: &str) -> Result<(), String> {
     crate::shader_check::check_module("material", wgsl, || material_source(wgsl))
+}
+
+/// A 2D material's WGSL checked as [`check_material`] checks it, keyed once, and held once however often equal text
+/// arrives: a scene maps every frame, and each node of a changed drawable carries its material's text anew.
+pub fn checked_material(wgsl: &str) -> Result<Wgsl, String> {
+    static HELD: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u64, Wgsl>>> =
+        std::sync::OnceLock::new();
+    let key = wgsl_key(wgsl);
+    crate::shader_check::check_module_keyed("material", key, || material_source(wgsl))?;
+    let held = HELD.get_or_init(Default::default);
+    let mut held = held.lock().unwrap_or_else(|p| p.into_inner());
+    match held.get(&key) {
+        Some(kept) if kept.as_str() == wgsl => Ok(kept.clone()),
+        _ => {
+            let made = Wgsl { text: wgsl.into(), key };
+            held.insert(key, made.clone());
+            Ok(made)
+        }
+    }
 }
 
 /// Whether a 3D surface shader's WGSL makes a module every host runs: the mapper refuses a scene whose shader does
 /// not, so the device never sees it.
 pub fn check_surface(wgsl: &str) -> Result<(), String> {
     crate::shader_check::check_module("surface", wgsl, || surface_source(wgsl))
+}
+
+#[cfg(test)]
+mod wgsl_tests {
+    use super::*;
+
+    #[test]
+    fn a_material_read_again_from_equal_text_shares_the_text_read_before() {
+        let shade = "fn shade(px: Pixel) -> vec4<f32> { return px.color * 0.5; }";
+        let first = checked_material(&String::from(shade)).unwrap();
+        let again = checked_material(&String::from(shade)).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&first.text, &again.text), "equal text made apart is held once");
+        assert_eq!(first.key(), wgsl_key(shade));
+        let other = checked_material("fn shade(px: Pixel) -> vec4<f32> { return px.color; }").unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&first.text, &other.text), "control: other text is its own");
+        assert_ne!(first, other);
+        assert!(checked_material("fn other() -> f32 { return 1.0; }").is_err(), "edge: a missing shade is refused");
+        assert!(checked_material("fn other() -> f32 { return 1.0; }").is_err(), "edge: and refused again");
+    }
+
+    #[test]
+    fn a_wgsl_is_shared_by_its_copies_and_keyed_once() {
+        let made = Wgsl::new("fn shade() {}");
+        let copy = made.clone();
+        assert!(std::sync::Arc::ptr_eq(&made.text, &copy.text), "a copy shares the text");
+        assert_eq!(made.key(), wgsl_key("fn shade() {}"));
+        assert_eq!(made, Wgsl::new("fn shade() {}"), "equal texts made apart are equal");
+        assert_ne!(made, Wgsl::new("fn other() {}"), "control: other text is not");
+        let json = serde_json::to_value(&made).unwrap();
+        assert_eq!(json, serde_json::json!("fn shade() {}"), "it is written as its text");
+        let read: Wgsl = serde_json::from_value(json).unwrap();
+        assert_eq!(read.key(), made.key());
+    }
 }

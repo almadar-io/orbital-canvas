@@ -584,10 +584,10 @@ pub(super) fn paint_sdf_shape(
     let material = match node.get("material").filter(|m| !m.is_null()) {
         None => None,
         Some(spec) => {
-            let wgsl = spec
-                .get("wgsl")
-                .and_then(Value::as_str)
-                .ok_or_else(|| invalid("material.wgsl", "needs the program's WGSL text"))?;
+            let wgsl = spec.get("wgsl");
+            let held = wgsl
+                .and_then(|w| w.get(orbital_canvas_base::scene_doc::HELD_MATERIAL))
+                .and_then(Value::as_u64);
             let params = match spec.get("params").filter(|p| !p.is_null()) {
                 None => Vec::new(),
                 Some(params) => number_array(params, "material.params")?,
@@ -595,8 +595,18 @@ pub(super) fn paint_sdf_shape(
             if params.len() > 8 {
                 return Err(invalid("material.params", "at most 8 parameters"));
             }
-            orbital_canvas_base::shaders::check_material(wgsl)
-                .map_err(|detail| invalid("material.wgsl", detail))?;
+            let wgsl = match held {
+                Some(id) => gathered
+                    .materials
+                    .get(&id)
+                    .ok_or_else(|| invalid("material.wgsl", format!("names held material {id}, which the canvas does not hold")))?
+                    .clone(),
+                None => wgsl
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| invalid("material.wgsl", "needs the program's WGSL text"))
+                    .map(orbital_canvas_base::shaders::checked_material)?,
+            }
+            .map_err(|detail| invalid("material.wgsl", detail))?;
             let anchor_ms = match spec.get("anchor").filter(|a| !a.is_null()) {
                 None => None,
                 Some(anchor) => {
@@ -613,7 +623,7 @@ pub(super) fn paint_sdf_shape(
                 _ => 0.0,
             };
             Some(SdfMaterial {
-                wgsl: wgsl.to_owned(),
+                wgsl,
                 params,
                 live: spec.get("live").and_then(Value::as_bool).unwrap_or(false),
                 since,

@@ -98,6 +98,8 @@ pub struct Gathered {
     scene3d_count: usize,
     /// The embedded 3D scenes that play by themselves, to re-map alone per frame.
     pub live_scenes3d: Vec<LiveScene3d>,
+    /// The draw-shape materials a [`orbital_canvas_base::scene_doc::HELD_MATERIAL`] reference names.
+    materials: std::sync::Arc<orbital_canvas_base::scene_doc::HeldMaterials>,
 }
 
 fn invalid(field: &str, detail: impl Into<String>) -> CanvasSceneError {
@@ -167,7 +169,7 @@ fn from_props_sized(
 pub fn frame_origins(props: &Value) -> Result<Vec<(String, f32, f32)>, CanvasSceneError> {
     let mut resolved: Vec<(String, f32, f32)> = origin::resolve_origins(props)?
         .into_iter()
-        .map(|(id, (x, y))| (id, x, y))
+        .map(|(id, placed)| (id, placed.offset.0, placed.offset.1))
         .collect();
     resolved.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(resolved)
@@ -215,7 +217,7 @@ fn map_drawables<D: SharedDrawable>(
     generations: (u64, u64),
     cache: &mut DrawableCache,
 ) -> Result<(GameRenderPacket, Gathered), CanvasSceneError> {
-    let mut gathered = Gathered::default();
+    let mut gathered = Gathered { materials: std::sync::Arc::clone(&cache.materials), ..Gathered::default() };
     // An orbital-painter canvas is sized by its declared world, as the web host sizes it.
     let orbital = props.get("painter").and_then(Value::as_str) == Some("orbital");
     let (width_key, height_key) = if orbital {
@@ -333,14 +335,14 @@ fn map_drawables<D: SharedDrawable>(
     let origins = origin::resolve_origins(props)?;
     for index in z_order(drawables.iter().map(|d| d.value())) {
         let node = &drawables[index];
-        let offset = origin::offset_of(node.value(), &origins)?;
-        if cache.replay(node, index, offset, &mut gathered, &mut draw_commands) {
+        let placement = origin::placement_of(node.value(), &origins)?;
+        if cache.replay(node, index, placement, &projector, &to_screen, zoom, &mut gathered, &mut draw_commands)? {
             continue;
         }
         cache.walk(
             node,
             index,
-            offset,
+            placement,
             &projector,
             &to_screen,
             zoom,

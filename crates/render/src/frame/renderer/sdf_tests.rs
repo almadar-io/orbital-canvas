@@ -496,3 +496,19 @@ fn edge_two_runs_in_one_frame_get_two_pooled_buffers() {
     assert!(px(&out, 64, 48, 32)[2] > 200 && px(&out, 64, 48, 32)[0] < 50);
     assert!(pool_len(&r) >= 2);
 }
+
+fn aux_made(r: &SharedDeviceRenderer) -> usize {
+    r.sdf.as_ref().map_or(0, |pass| pass.aux_made())
+}
+
+#[test]
+fn frames_of_shapes_that_name_no_target_share_one_aux_bind_group() {
+    let Some(mut r) = renderer() else { return };
+    let blue = [0.0, 0.0, 1.0, 1.0];
+    for fill in [RED, blue, RED] {
+        if draw(&mut r, &packet(vec![coloured(fill), coloured(blue)], 0.0, None), 64).is_none() {
+            return;
+        }
+    }
+    assert_eq!(aux_made(&r), 1, "the empty backdrop and target never change, so their bind group is made once");
+}

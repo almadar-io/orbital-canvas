@@ -148,10 +148,13 @@ pub fn map_scene_doc_with(
         .or_else(|| fields.get("type"))
         .and_then(Value::as_str);
     if memory.pattern.as_deref() != pattern {
+        let kept = std::mem::take(&mut memory.drawables);
         *memory = SceneMemory {
             pattern: pattern.map(str::to_string),
             ..SceneMemory::default()
         };
+        memory.drawables.changed_unless_shared = kept.changed_unless_shared;
+        memory.drawables.materials = kept.materials;
     }
     let prepared = game_canvas_2d::prepare_doc(doc, &mut memory.themed)?;
     let (packet, gathered) =
