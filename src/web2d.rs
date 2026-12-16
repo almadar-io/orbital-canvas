@@ -91,17 +91,15 @@ impl WebSceneCanvas {
     }
 
     pub fn render(&mut self) -> Result<(), String> {
-        let Some(packet) = self.host.frame_packet() else {
-            return Ok(());
-        };
-        let frame = self
-            .surface
-            .get_current_texture()
-            .map_err(|e| e.to_string())?;
-        self.renderer
-            .render_packet_to_texture(&packet, &frame.texture);
-        frame.present();
-        Ok(())
+        let (surface, renderer) = (&self.surface, &mut self.renderer);
+        self.host
+            .with_frame_packet(|packet| {
+                let frame = surface.get_current_texture().map_err(|e| e.to_string())?;
+                renderer.render_packet_to_texture(packet, &frame.texture);
+                frame.present();
+                Ok(())
+            })
+            .unwrap_or(Ok(()))
     }
 
     /// A pointer event in CSS pixels (`touch-down`, `touch-move`, `touch-up`, `touch-cancel`, `wheel`, …) as

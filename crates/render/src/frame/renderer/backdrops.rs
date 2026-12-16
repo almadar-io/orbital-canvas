@@ -48,17 +48,21 @@ impl SharedDeviceRenderer {
             return None;
         }
         pass.ensure_backdrop(&device);
-        let bind_group = pass.bind_group(
-            &device,
-            &queue,
-            &[instance],
+        let bind_group = pass.bind_group(&device, &queue, &[instance]);
+        let header = crate::sdf::frame_header(
             (packet.width, packet.height),
             packet.time_ms,
             packet.pointer,
             packet.scroll,
         );
         let behind = set.b.create_view(&wgpu::TextureViewDescriptor::default());
-        let aux = pass.aux_group(&device, Some(&behind), target.as_ref().map(|t| &t.view));
+        let aux = pass.aux_group(
+            &device,
+            &queue,
+            header,
+            Some(&behind),
+            target.as_ref().map(|t| &t.view),
+        );
         Some(Draw::Backdrop(Box::new(BackdropDraw {
             job: crate::backdrop::BackdropJob {
                 frame: set.frame.clone(),

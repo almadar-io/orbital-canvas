@@ -53,5 +53,7 @@ pub mod diagnostics;
 pub mod exact_ints;
 #[path = "support/faces.rs"]
 pub mod faces;
+#[path = "support/ptr_map.rs"]
+pub mod ptr_map;
 #[path = "support/shader_check.rs"]
 pub mod shader_check;

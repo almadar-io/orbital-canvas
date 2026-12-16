@@ -109,9 +109,14 @@ impl KernelSceneMemo {
     }
 
     /// Each of the kernel's drawables `listed` as canvas JSON, converted only when its kernel allocation is new since
-    /// the last list; the kernel strings neither these nor `frame_names` name any more are let go.
+    /// the last list, and handed back as the last list's drawable of its id when it converts equal to it; the kernel
+    /// strings neither these nor `frame_names` name any more are let go.
     pub fn drawables(&mut self, listed: &[KernelValue], frame_names: &[u64], materials: &mut Arc<HeldMaterials>) -> Vec<Arc<Value>> {
         let mut before = std::mem::take(&mut self.drawables);
+        let last: HashMap<String, Arc<Value>> = before
+            .values()
+            .filter_map(|(_, json, _)| json.get("id").and_then(Value::as_str).map(|id| (id.to_string(), Arc::clone(json))))
+            .collect();
         let mut converted = 0;
         let drawables: Vec<Arc<Value>> = listed
             .iter()
@@ -123,7 +128,13 @@ impl KernelSceneMemo {
                     None => {
                         converted += 1;
                         self.naming.clear();
-                        let json = Arc::new(orbital_canvas_base::exact_ints::exact_ints(self.convert(item, materials)));
+                        let read = orbital_canvas_base::exact_ints::exact_ints(self.convert(item, materials));
+                        // A value the kernel rebuilt equal to the last one is that one, so every pass after this one
+                        // knows it unchanged by identity.
+                        let json = match read.get("id").and_then(Value::as_str).and_then(|id| last.get(id)) {
+                            Some(same) if **same == read => Arc::clone(same),
+                            _ => Arc::new(read),
+                        };
                         (json, std::mem::take(&mut self.naming))
                     }
                 };

@@ -108,6 +108,9 @@ pub struct SharedDeviceRenderer {
     /// referenced by this frame's draw list and must not be evicted.
     frame_epoch: u64,
     render_depth: usize,
+    /// Commands the last frames skipped as wholly outside their target.
+    #[cfg(test)]
+    pub(super) culled: usize,
     scene3d: Option<crate::scene3d::Renderer3D>,
     /// Why the last packet's 3D scene was not drawn; a host with no log sink reports it ([`Self::take_scene3d_error`]).
     scene3d_error: Option<String>,
@@ -204,6 +207,8 @@ impl SharedDeviceRenderer {
             use_clock: 0,
             frame_epoch: 0,
             render_depth: 0,
+            #[cfg(test)]
+            culled: 0,
             scene3d_error: None,
             scene3d: None,
             format,
@@ -391,7 +396,30 @@ impl SharedDeviceRenderer {
         let mut quad_batch: Vec<Vertex> = Vec::new();
         let mut vector_run: Vec<&DrawCommand> = Vec::new();
 
-        let mut pending = commands.iter().peekable();
+        // A command wholly outside the target paints nothing there; a backdrop samples around it, so a list
+        // holding one keeps every command.
+        let (view_w, view_h) = (packet.width, packet.height);
+        let shown: Vec<&DrawCommand> = if layer_set.is_some() {
+            commands.iter().collect()
+        } else {
+            commands
+                .iter()
+                .filter(
+                    |command| match orbital_canvas_paint::vector::command_bounds(command) {
+                        orbital_canvas_paint::vector::RunBounds::Empty => true,
+                        orbital_canvas_paint::vector::RunBounds::Anywhere => true,
+                        orbital_canvas_paint::vector::RunBounds::Box { x0, y0, x1, y1 } => {
+                            x1 >= 0.0 && y1 >= 0.0 && x0 <= view_w && y0 <= view_h
+                        }
+                    },
+                )
+                .collect()
+        };
+        #[cfg(test)]
+        {
+            self.culled = commands.len() - shown.len();
+        }
+        let mut pending = shown.iter().copied().peekable();
         while let Some(command) = pending.next() {
             match command {
                 DrawCommand::Faded {

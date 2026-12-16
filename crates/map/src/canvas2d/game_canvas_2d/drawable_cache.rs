@@ -56,7 +56,7 @@ pub(super) struct WalkContext {
 
 /// One drawable's walk output, its indexes relative to the command and semantic counts it began at.
 #[derive(Debug, Clone)]
-struct Segment {
+pub(super) struct Segment {
     node: Arc<Value>,
     commands: Vec<DrawCommand>,
     regions: Vec<Region>,
@@ -73,6 +73,182 @@ struct Segment {
     /// clock (`None` when it never does): walked before that instant, its output is that clock's alone.
     walked_at: f64,
     moves_until: Option<f64>,
+    /// A group's children's outputs by key, each before the group's transform: a changed group replays the
+    /// children that did not change.
+    children: HashMap<String, Segment>,
+}
+
+/// The children of the group being walked: the outputs kept from its last walk, and those this walk keeps.
+#[derive(Debug, Clone, Default)]
+pub(super) struct ChildFrame {
+    previous: HashMap<String, Segment>,
+    next: HashMap<String, Segment>,
+}
+
+/// The child outputs a walk under [`DrawableCache`] reads and keeps, one frame per group being walked.
+#[derive(Debug, Clone, Default)]
+pub(super) struct ChildCaches {
+    frames: Vec<ChildFrame>,
+    walked_at: f64,
+    reused: usize,
+}
+
+/// Kept outputs are not part of what a walk gathered: two gatherings match when neither is inside a walk.
+impl PartialEq for ChildCaches {
+    fn eq(&self, other: &Self) -> bool {
+        self.frames.is_empty() && other.frames.is_empty()
+    }
+}
+
+/// Where a walk began in each list it appends to.
+#[derive(Clone, Copy)]
+struct Starts {
+    out: usize,
+    region: usize,
+    measured: usize,
+    hit: usize,
+    semantic: usize,
+    pinned: usize,
+    animation: usize,
+    live: usize,
+    scene3d: usize,
+}
+
+impl Starts {
+    fn of(gathered: &Gathered, out: &[DrawCommand]) -> Self {
+        Self {
+            out: out.len(),
+            region: gathered.regions.len(),
+            measured: gathered.measured.len(),
+            hit: gathered.text_hits.len(),
+            semantic: gathered.semantic.len(),
+            pinned: gathered.pinned.len(),
+            animation: gathered.animations.len(),
+            live: gathered.live_scenes3d.len(),
+            scene3d: gathered.scene3d_count,
+        }
+    }
+}
+
+fn same_node<D: SharedDrawable>(segment: &mut Segment, node: &D, changed_unless_shared: bool) -> bool {
+    let identical = node.shared().is_some_and(|shared| Arc::ptr_eq(shared, &segment.node));
+    let same = identical || (!(changed_unless_shared && node.shared().is_some()) && *segment.node == *node.value());
+    if same && !identical && node.shared().is_some() {
+        // Hold the copy just shown: the next mapping of it matches by identity, not by a deep comparison.
+        segment.node = node.to_shared();
+    }
+    same && !segment.moves_until.is_some_and(|until| segment.walked_at < until)
+}
+
+fn append(segment: &Segment, gathered: &mut Gathered, out: &mut Vec<DrawCommand>) {
+    let (out_start, semantic_start) = (out.len(), gathered.semantic.len());
+    out.extend(segment.commands.iter().cloned());
+    gathered.regions.extend(segment.regions.iter().cloned());
+    gathered.measured.extend(segment.measured.iter().cloned());
+    gathered.text_hits.extend(segment.text_hits.iter().cloned());
+    gathered.semantic.extend(segment.semantic.iter().cloned());
+    gathered.texts.extend(segment.texts.iter().map(|(k, v)| (k.clone(), v.clone())));
+    gathered.labelled.extend(segment.labelled.iter().map(|(i, t)| (i + semantic_start, t.clone())));
+    gathered.valued.extend(segment.valued.iter().map(|(i, t)| (i + semantic_start, t.clone())));
+    gathered.pinned.extend(segment.pinned.iter().map(|(a, b)| (a + out_start, b + out_start)));
+    gathered.animations.extend(segment.animations.iter().cloned().map(|mut a| {
+        shift_animation(&mut a, out_start as isize);
+        a
+    }));
+    gathered.live_scenes3d.extend(segment.live_scenes3d.iter().cloned());
+}
+
+/// Walk `node` with `walk`, keeping its own texts and label references apart, and the segment it produced (`None`
+/// when its output cannot be replayed elsewhere). `children` is the frame of kept child outputs its groups read.
+fn walk_kept(
+    node: &Value,
+    shared: Arc<Value>,
+    walked_at: f64,
+    children: HashMap<String, Segment>,
+    gathered: &mut Gathered,
+    out: &mut Vec<DrawCommand>,
+    walk: &mut dyn FnMut(&mut Gathered, &mut Vec<DrawCommand>) -> Result<(), CanvasSceneError>,
+) -> Result<Option<Segment>, CanvasSceneError> {
+    let moves_until = match super::animation::clocked_span(node) {
+        (true, until) => Some(until.unwrap_or(f64::INFINITY)),
+        (false, _) => None,
+    };
+    let at = Starts::of(gathered, out);
+    let texts = std::mem::take(&mut gathered.texts);
+    let labelled = std::mem::take(&mut gathered.labelled);
+    let valued = std::mem::take(&mut gathered.valued);
+    gathered.children.frames.push(ChildFrame { previous: children, next: HashMap::new() });
+    let walked = walk(gathered, out);
+    let frame = gathered.children.frames.pop().unwrap_or_default();
+    let own_texts = std::mem::replace(&mut gathered.texts, texts);
+    let own_labelled = std::mem::replace(&mut gathered.labelled, labelled);
+    let own_valued = std::mem::replace(&mut gathered.valued, valued);
+    gathered.texts.extend(own_texts.iter().map(|(k, v)| (k.clone(), v.clone())));
+    gathered.labelled.extend(own_labelled.iter().cloned());
+    gathered.valued.extend(own_valued.iter().cloned());
+    walked?;
+    // An unnamed 3D scene is named by how many came before it, which a replay elsewhere would not keep.
+    if gathered.scene3d_count != at.scene3d || gathered.pinned.len() < at.pinned {
+        return Ok(None);
+    }
+    Ok(Some(Segment {
+        node: shared,
+        commands: out[at.out..].to_vec(),
+        regions: gathered.regions[at.region..].to_vec(),
+        measured: gathered.measured[at.measured..].to_vec(),
+        text_hits: gathered.text_hits[at.hit..].to_vec(),
+        semantic: gathered.semantic[at.semantic..].to_vec(),
+        texts: own_texts,
+        labelled: own_labelled.into_iter().map(|(i, t)| (i - at.semantic, t)).collect(),
+        valued: own_valued.into_iter().map(|(i, t)| (i - at.semantic, t)).collect(),
+        pinned: gathered.pinned[at.pinned..].iter().map(|(a, b)| (a - at.out, b - at.out)).collect(),
+        animations: gathered.animations[at.animation..]
+            .iter()
+            .cloned()
+            .map(|mut a| {
+                shift_animation(&mut a, -(at.out as isize));
+                a
+            })
+            .collect(),
+        live_scenes3d: gathered.live_scenes3d[at.live..].to_vec(),
+        walked_at,
+        moves_until,
+        children: frame.next,
+    }))
+}
+
+/// Paint the child `child` at `index` of the group being walked: replayed from its kept output when it is unchanged
+/// and does not move with the clock, else walked with `walk` and kept. Outside a [`DrawableCache`] walk it is walked.
+pub(super) fn paint_child(
+    child: &Value,
+    index: usize,
+    gathered: &mut Gathered,
+    out: &mut Vec<DrawCommand>,
+    walk: &mut dyn FnMut(&mut Gathered, &mut Vec<DrawCommand>) -> Result<(), CanvasSceneError>,
+) -> Result<(), CanvasSceneError> {
+    let Some(frame) = gathered.children.frames.last_mut() else {
+        return walk(gathered, out);
+    };
+    let key = key(child, index);
+    let mut kept = frame.previous.remove(&key);
+    if let Some(mut segment) = kept.take() {
+        if same_node(&mut segment, child, false) {
+            append(&segment, gathered, out);
+            gathered.children.reused += 1;
+            if let Some(frame) = gathered.children.frames.last_mut() {
+                frame.next.insert(key, segment);
+            }
+            return Ok(());
+        }
+        kept = Some(segment);
+    }
+    let grandchildren = kept.map(|segment| segment.children).unwrap_or_default();
+    let walked_at = gathered.children.walked_at;
+    let segment = walk_kept(child, Arc::new(child.clone()), walked_at, grandchildren, gathered, out, walk)?;
+    if let (Some(frame), Some(segment)) = (gathered.children.frames.last_mut(), segment) {
+        frame.next.insert(key, segment);
+    }
+    Ok(())
 }
 
 /// The drawables of the scene last mapped, by `id` (or index when a drawable has none).
@@ -82,6 +258,8 @@ pub struct DrawableCache {
     segments: HashMap<String, Segment>,
     /// How many drawables the last mapping replayed instead of walking.
     pub reused: usize,
+    /// How many children of a walked group the last mapping replayed instead of walking.
+    pub reused_children: usize,
     /// Set while the scene mapped was read from text, where a drawable whose text is unchanged is handed back as the
     /// value it was read to: a shared drawable that is not the one last kept then changed, and is walked without
     /// comparing the two.
@@ -116,6 +294,7 @@ impl DrawableCache {
             self.context = Some(context);
         }
         self.reused = 0;
+        self.reused_children = 0;
     }
 
     /// Append the kept output of `node` at `index` when it is reusable here, placed in its origin, saying whether it was.
@@ -136,30 +315,10 @@ impl DrawableCache {
         };
         let (out_start, semantic_start) = (out.len(), gathered.semantic.len());
         let (region_start, measured_start, hit_start) = (gathered.regions.len(), gathered.measured.len(), gathered.text_hits.len());
-        let identical = node.shared().is_some_and(|shared| Arc::ptr_eq(shared, &segment.node));
-        let same = identical || (!(self.changed_unless_shared && node.shared().is_some()) && *segment.node == *node.value());
-        if same && !identical && node.shared().is_some() {
-            // Hold the copy just shown: the next mapping of it matches by identity, not by a deep comparison.
-            segment.node = node.to_shared();
-        }
-        let moved = segment.moves_until.is_some_and(|until| segment.walked_at < until);
-        if !same || moved {
+        if !same_node(segment, node, self.changed_unless_shared) {
             return Ok(false);
         }
-        out.extend(segment.commands.iter().cloned());
-        gathered.regions.extend(segment.regions.iter().cloned());
-        gathered.measured.extend(segment.measured.iter().cloned());
-        gathered.text_hits.extend(segment.text_hits.iter().cloned());
-        gathered.semantic.extend(segment.semantic.iter().cloned());
-        gathered.texts.extend(segment.texts.iter().map(|(k, v)| (k.clone(), v.clone())));
-        gathered.labelled.extend(segment.labelled.iter().map(|(i, t)| (i + semantic_start, t.clone())));
-        gathered.valued.extend(segment.valued.iter().map(|(i, t)| (i + semantic_start, t.clone())));
-        gathered.pinned.extend(segment.pinned.iter().map(|(a, b)| (a + out_start, b + out_start)));
-        gathered.animations.extend(segment.animations.iter().cloned().map(|mut a| {
-            shift_animation(&mut a, out_start as isize);
-            a
-        }));
-        gathered.live_scenes3d.extend(segment.live_scenes3d.iter().cloned());
+        append(segment, gathered, out);
         if let Some(placement) = placement {
             super::origin::place(placement, projector, to_screen, zoom, gathered, out, out_start, (region_start, measured_start, hit_start, semantic_start))?;
         }
@@ -183,63 +342,24 @@ impl DrawableCache {
         out: &mut Vec<DrawCommand>,
     ) -> Result<(), CanvasSceneError> {
         let walked_at = if settled { f64::INFINITY } else { epoch_now_ms };
-        let moves_until = match super::animation::clocked_span(node.value()) {
-            (true, until) => Some(until.unwrap_or(f64::INFINITY)),
-            (false, _) => None,
-        };
         let out_start = out.len();
         let (region_start, measured_start) = (gathered.regions.len(), gathered.measured.len());
         let (hit_start, semantic_start) = (gathered.text_hits.len(), gathered.semantic.len());
-        let (pinned_start, animation_start) = (gathered.pinned.len(), gathered.animations.len());
-        let (live_start, scene3d_before) = (gathered.live_scenes3d.len(), gathered.scene3d_count);
-        let texts = std::mem::take(&mut gathered.texts);
-        let labelled = std::mem::take(&mut gathered.labelled);
-        let valued = std::mem::take(&mut gathered.valued);
-        let walked = super::walk(node.value(), projector, to_screen, zoom, epoch_now_ms, gathered, out);
-        let own_texts = std::mem::replace(&mut gathered.texts, texts);
-        let own_labelled = std::mem::replace(&mut gathered.labelled, labelled);
-        let own_valued = std::mem::replace(&mut gathered.valued, valued);
-        gathered.texts.extend(own_texts.iter().map(|(k, v)| (k.clone(), v.clone())));
-        gathered.labelled.extend(own_labelled.iter().cloned());
-        gathered.valued.extend(own_valued.iter().cloned());
-        walked?;
         let key = key(node.value(), index);
+        let children = self.segments.remove(&key).map(|segment| segment.children).unwrap_or_default();
+        let outer = std::mem::replace(&mut gathered.children, ChildCaches { frames: Vec::new(), walked_at, reused: 0 });
+        let segment = walk_kept(node.value(), node.to_shared(), walked_at, children, gathered, out, &mut |gathered, out| {
+            super::walk(node.value(), projector, to_screen, zoom, epoch_now_ms, gathered, out)
+        });
+        let caches = std::mem::replace(&mut gathered.children, outer);
+        self.reused_children += caches.reused;
+        if let Some(segment) = segment? {
+            self.segments.insert(key, segment);
+        }
         let place = |gathered: &mut Gathered, out: &mut Vec<DrawCommand>| match placement {
             Some(placement) => super::origin::place(placement, projector, to_screen, zoom, gathered, out, out_start, (region_start, measured_start, hit_start, semantic_start)),
             None => Ok(()),
         };
-        // An unnamed 3D scene is named by how many came before it, which a replay elsewhere would not keep.
-        if gathered.scene3d_count != scene3d_before || gathered.pinned.len() < pinned_start {
-            self.segments.remove(&key);
-            return place(gathered, out);
-        }
-        let semantic = gathered.semantic[semantic_start..].to_vec();
-        self.segments.insert(
-            key,
-            Segment {
-                node: node.to_shared(),
-                commands: out[out_start..].to_vec(),
-                regions: gathered.regions[region_start..].to_vec(),
-                measured: gathered.measured[measured_start..].to_vec(),
-                text_hits: gathered.text_hits[hit_start..].to_vec(),
-                semantic,
-                texts: own_texts,
-                labelled: own_labelled.into_iter().map(|(i, t)| (i - semantic_start, t)).collect(),
-                valued: own_valued.into_iter().map(|(i, t)| (i - semantic_start, t)).collect(),
-                pinned: gathered.pinned[pinned_start..].iter().map(|(a, b)| (a - out_start, b - out_start)).collect(),
-                animations: gathered.animations[animation_start..]
-                    .iter()
-                    .cloned()
-                    .map(|mut a| {
-                        shift_animation(&mut a, -(out_start as isize));
-                        a
-                    })
-                    .collect(),
-                live_scenes3d: gathered.live_scenes3d[live_start..].to_vec(),
-                walked_at,
-                moves_until,
-            },
-        );
         place(gathered, out)
     }
 }

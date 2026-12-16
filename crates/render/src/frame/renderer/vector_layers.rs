@@ -137,7 +137,7 @@ impl SharedDeviceRenderer {
         let (lw, lh) = ((px1 - px0) as u32, (py1 - py0) as u32);
         let (ox, oy) = (px0 as f32 / sx, py0 as f32 / sy);
         let (rx, ry) = (ox - shift.0 / sx, oy - shift.1 / sy);
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let mut hasher = orbital_canvas_base::targets::ContentHasher::new();
         std::hash::Hash::hash(&(sx.to_bits(), sy.to_bits()), &mut hasher);
         if commands
             .iter()
@@ -322,7 +322,7 @@ impl SharedDeviceRenderer {
         };
         let (lw, lh) = ((px1 - px0) as u32, (py1 - py0) as u32);
         let (rx, ry) = (px0 as f32 / rx_scale, py0 as f32 / ry_scale);
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let mut hasher = orbital_canvas_base::targets::ContentHasher::new();
         std::hash::Hash::hash(&(rx_scale.to_bits(), ry_scale.to_bits()), &mut hasher);
         if layer
             .iter()

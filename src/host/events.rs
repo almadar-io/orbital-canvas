@@ -123,7 +123,7 @@ impl SceneHost {
         }
         let offsets: serde_json::Map<String, serde_json::Value> = current
             .iter()
-            .map(|(id, x, y)| (id.clone(), serde_json::json!({ "x": x, "y": y })))
+            .map(|(id, x, y, scale)| (id.clone(), serde_json::json!({ "x": x, "y": y, "scale": scale })))
             .collect();
         self.scene_events.push(mappers::scene::Emit {
             event,

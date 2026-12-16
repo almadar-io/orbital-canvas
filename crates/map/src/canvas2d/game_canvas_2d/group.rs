@@ -49,16 +49,10 @@ pub(super) fn paint_group(
         gathered.text_hits.len(),
     );
     let semantic_start = gathered.semantic.len();
-    for child in items(node) {
-        walk(
-            child,
-            projector,
-            to_screen,
-            zoom,
-            epoch_now_ms,
-            gathered,
-            out,
-        )?;
+    for (index, child) in items(node).iter().enumerate() {
+        super::drawable_cache::paint_child(child, index, gathered, out, &mut |gathered, out| {
+            walk(child, projector, to_screen, zoom, epoch_now_ms, gathered, out)
+        })?;
     }
     if let Some(spec) = node.get("target").filter(|t| !t.is_null()) {
         gathered.regions.truncate(region_start);

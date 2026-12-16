@@ -361,9 +361,10 @@ impl SceneHost {
                         payload["groundY"] = serde_json::json!(gy);
                     }
                     // the press in the space of the origin its drawable was placed in
-                    if let Some((ox, oy)) = origin {
+                    if let Some((ox, oy, scale)) = origin {
                         payload["originX"] = serde_json::json!(ox);
                         payload["originY"] = serde_json::json!(oy);
+                        payload["originScale"] = serde_json::json!(scale);
                     }
                     if let Some(text) = &hit_text {
                         payload["text"] = serde_json::json!(text);

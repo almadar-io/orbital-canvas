@@ -28,7 +28,7 @@ pub(crate) fn content_hash(
     time_ms: f64,
     version_of: &dyn Fn(&str) -> u64,
 ) -> Option<u64> {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut hasher = orbital_canvas_base::targets::ContentHasher::new();
     (width, height).hash(&mut hasher);
     orbital_canvas_paint::vector::font_generation().hash(&mut hasher);
     orbital_canvas_paint::asset::generation().hash(&mut hasher);

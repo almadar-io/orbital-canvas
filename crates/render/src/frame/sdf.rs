@@ -20,6 +20,37 @@ pub(crate) const PLAIN_KEY: u64 = 0;
 #[derive(Debug, Copy, Clone, PartialEq)]
 pub(crate) struct SdfInstance(pub(crate) [[f32; 4]; FIELDS]);
 
+/// A pooled uniform buffer of shapes and its bind group, with the frame header and shapes it last held: a batch whose
+/// shapes did not change since the last frame is not written again.
+struct PooledBatch {
+    buffer: wgpu::Buffer,
+    group: wgpu::BindGroup,
+    shapes: Vec<SdfInstance>,
+}
+
+/// A frame header uniform (packet size, clock, pointer, scroll) a frame's runs share, and the plain aux bind group
+/// naming it.
+struct FrameUniform {
+    buffer: wgpu::Buffer,
+    header: [f32; HEADER_FLOATS],
+    plain_aux: Option<wgpu::BindGroup>,
+}
+
+/// The frame header of a packet: its size, clock in seconds, pointer and page scroll.
+pub(crate) fn frame_header(packet_size: (f32, f32), time_ms: f64, pointer: Option<Vec2>, scroll: f32) -> [f32; HEADER_FLOATS] {
+    let mut header = [0.0f32; HEADER_FLOATS];
+    header[0] = packet_size.0.max(1.0);
+    header[1] = packet_size.1.max(1.0);
+    header[2] = (time_ms / 1000.0) as f32;
+    if let Some(p) = pointer {
+        header[3] = 1.0;
+        header[4] = p.x;
+        header[5] = p.y;
+    }
+    header[6] = scroll;
+    header
+}
+
 impl SdfInstance {
     /// The instance and material of an [`DrawCommand::Sdf`]; `None` for any other command.
     pub(crate) fn from_command(command: &DrawCommand) -> Option<(Self, Option<&SdfMaterial>)> {
@@ -184,12 +215,17 @@ pub(crate) struct SdfPass {
     backdrop: Option<(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
     sampler: wgpu::Sampler,
     empty: wgpu::TextureView,
-    pool: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
+    /// Each pooled uniform buffer, its bind group, and the frame header and shapes it last held.
+    pool: Vec<PooledBatch>,
     used: usize,
     /// The group-1 bind group of a draw with no backdrop and no target: the same every frame.
-    plain_aux: Option<wgpu::BindGroup>,
+    /// The frame headers in use, each written once per frame it differs in; `frames_used` of them this frame.
+    frames: Vec<FrameUniform>,
+    frames_used: usize,
     #[cfg(test)]
     aux_made: usize,
+    #[cfg(test)]
+    instance_writes: usize,
 }
 
 /// A backdrop's two pipelines: the first clears the frame where the shape covers, the second adds the blurred frame.
@@ -249,6 +285,16 @@ impl SdfPass {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -301,21 +347,29 @@ impl SdfPass {
             empty,
             pool: Vec::new(),
             used: 0,
-            plain_aux: None,
+            frames: Vec::new(),
+            frames_used: 0,
             #[cfg(test)]
             aux_made: 0,
+            #[cfg(test)]
+            instance_writes: 0,
         }
     }
 
-    /// The group-1 bind group: the backdrop texture and the first render target, each an empty texel when absent.
+    /// The aux bind group of a run: the backdrop under it, its first render target and the frame `header` it reads.
+    /// A plain run's group is made once per frame header slot.
     pub(crate) fn aux_group(
         &mut self,
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        header: [f32; HEADER_FLOATS],
         behind: Option<&wgpu::TextureView>,
         target: Option<&wgpu::TextureView>,
     ) -> wgpu::BindGroup {
-        if behind.is_none() && target.is_none() {
-            if let Some(kept) = &self.plain_aux {
+        let slot = self.frame_slot(device, queue, header);
+        let plain = behind.is_none() && target.is_none();
+        if plain {
+            if let Some(kept) = &self.frames[slot].plain_aux {
                 return kept.clone();
             }
         }
@@ -339,12 +393,40 @@ impl SdfPass {
                     binding: 2,
                     resource: wgpu::BindingResource::Sampler(&self.sampler),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: self.frames[slot].buffer.as_entire_binding(),
+                },
             ],
         });
-        if behind.is_none() && target.is_none() {
-            self.plain_aux = Some(group.clone());
+        if plain {
+            self.frames[slot].plain_aux = Some(group.clone());
         }
         group
+    }
+
+    /// The frame header slot holding `header` this frame: one already written this frame, else the next slot, written
+    /// only when it held another header.
+    fn frame_slot(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, header: [f32; HEADER_FLOATS]) -> usize {
+        if let Some(at) = self.frames[..self.frames_used].iter().position(|f| f.header == header) {
+            return at;
+        }
+        let at = self.frames_used;
+        self.frames_used += 1;
+        if at == self.frames.len() {
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("sdf frame"),
+                size: (HEADER_FLOATS * std::mem::size_of::<f32>()) as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&buffer, 0, bytemuck::cast_slice(&header));
+            self.frames.push(FrameUniform { buffer, header, plain_aux: None });
+        } else if self.frames[at].header != header {
+            queue.write_buffer(&self.frames[at].buffer, 0, bytemuck::cast_slice(&header));
+            self.frames[at].header = header;
+        }
+        at
     }
 
     /// Build the cut and add pipelines of backdrop shapes once.
@@ -411,10 +493,15 @@ impl SdfPass {
     /// Start a frame: drop the pooled buffers the last frame did not use and hand every kept one out again.
     pub(crate) fn begin_frame(&mut self) {
         let used = self.used.min(self.pool.len());
-        for (buffer, _) in self.pool.drain(used..) {
-            buffer.destroy();
+        for pooled in self.pool.drain(used..) {
+            pooled.buffer.destroy();
         }
         self.used = 0;
+        let frames = self.frames_used.min(self.frames.len());
+        for unused in self.frames.drain(frames..) {
+            unused.buffer.destroy();
+        }
+        self.frames_used = 0;
     }
 
     #[cfg(test)]
@@ -423,44 +510,28 @@ impl SdfPass {
     }
 
     #[cfg(test)]
+    pub(crate) fn instance_writes(&self) -> usize {
+        self.instance_writes
+    }
+
+    #[cfg(test)]
     pub(crate) fn pool_len(&self) -> usize {
         self.pool.len()
     }
 
-    /// A pooled uniform buffer's bind group holding the frame (packet size, clock, pointer) and up to [`MAX_INSTANCES`]
-    /// shapes; only the shapes held are written, the draw reads no further.
+    /// A pooled uniform buffer's bind group holding up to [`MAX_INSTANCES`] shapes; a batch holding the shapes it held
+    /// last frame is not written again, and the draw reads no further than the shapes held.
     pub(crate) fn bind_group(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         instances: &[SdfInstance],
-        packet_size: (f32, f32),
-        time_ms: f64,
-        pointer: Option<Vec2>,
-        scroll: f32,
     ) -> wgpu::BindGroup {
-        let held = instances.len().min(MAX_INSTANCES);
-        let mut floats = vec![0.0f32; HEADER_FLOATS + held * FIELDS * 4];
-        floats[0] = packet_size.0.max(1.0);
-        floats[1] = packet_size.1.max(1.0);
-        floats[2] = (time_ms / 1000.0) as f32;
-        if let Some(p) = pointer {
-            floats[3] = 1.0;
-            floats[4] = p.x;
-            floats[5] = p.y;
-        }
-        floats[6] = scroll;
-        for (n, instance) in instances.iter().take(MAX_INSTANCES).enumerate() {
-            for (k, slot) in instance.0.iter().enumerate() {
-                let at = HEADER_FLOATS + (n * FIELDS + k) * 4;
-                floats[at..at + 4].copy_from_slice(slot);
-            }
-        }
+        let held = &instances[..instances.len().min(MAX_INSTANCES)];
         if self.used == self.pool.len() {
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("sdf instances"),
-                size: ((HEADER_FLOATS + MAX_INSTANCES * FIELDS * 4) * std::mem::size_of::<f32>())
-                    as u64,
+                size: (MAX_INSTANCES * FIELDS * 4 * std::mem::size_of::<f32>()) as u64,
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
@@ -472,10 +543,20 @@ impl SdfPass {
                     resource: buffer.as_entire_binding(),
                 }],
             });
-            self.pool.push((buffer, group));
+            self.pool.push(PooledBatch { buffer, group, shapes: Vec::new() });
         }
-        queue.write_buffer(&self.pool[self.used].0, 0, bytemuck::cast_slice(&floats));
-        let group = self.pool[self.used].1.clone();
+        let pooled = &mut self.pool[self.used];
+        if pooled.shapes.as_slice() != held {
+            let floats: Vec<f32> = held.iter().flat_map(|instance| instance.0.iter().flatten().copied()).collect();
+            queue.write_buffer(&pooled.buffer, 0, bytemuck::cast_slice(&floats));
+            pooled.shapes.clear();
+            pooled.shapes.extend_from_slice(held);
+            #[cfg(test)]
+            {
+                self.instance_writes += 1;
+            }
+        }
+        let group = self.pool[self.used].group.clone();
         self.used += 1;
         group
     }

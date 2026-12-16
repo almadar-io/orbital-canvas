@@ -76,17 +76,21 @@ impl SharedDeviceRenderer {
             tracing::error!(target: "almadar::game_renderer", %error, "sdf material not drawn");
             return;
         }
-        let aux = pass.aux_group(&device, None, run.target.as_ref().map(|t| &t.view));
+        let header = crate::sdf::frame_header(
+            (packet.width, packet.height),
+            packet.time_ms,
+            packet.pointer,
+            packet.scroll,
+        );
+        let aux = pass.aux_group(
+            &device,
+            &queue,
+            header,
+            None,
+            run.target.as_ref().map(|t| &t.view),
+        );
         for chunk in crate::sdf::batches(&run.instances) {
-            let bind_group = pass.bind_group(
-                &device,
-                &queue,
-                chunk,
-                (packet.width, packet.height),
-                packet.time_ms,
-                packet.pointer,
-                packet.scroll,
-            );
+            let bind_group = pass.bind_group(&device, &queue, chunk);
             out.push(Draw::Sdf {
                 key: run.key,
                 bind_group,

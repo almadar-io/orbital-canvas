@@ -27,9 +27,13 @@ struct Pixel {
 }
 
 struct SdfParams {
+  data: array<vec4<f32>, 768>,
+}
+
+// The frame every shape of a draw reads: (width, height, seconds, pointer on) and (pointer x, y, page scroll, 0).
+struct SdfFrame {
   frame: vec4<f32>,
   pointer: vec4<f32>,
-  data: array<vec4<f32>, 768>,
 }
 
 @group(0) @binding(0) var<uniform> sdf_params: SdfParams;
@@ -39,6 +43,7 @@ struct SdfParams {
 @group(1) @binding(0) var sdf_behind: texture_2d<f32>;
 @group(1) @binding(1) var target_a: texture_2d<f32>;
 @group(1) @binding(2) var target_sampler: sampler;
+@group(1) @binding(3) var<uniform> sdf_frame: SdfFrame;
 
 fn sdf_behind_raw(pos: vec2<f32>) -> vec4<f32> {
   let dims = vec2<f32>(textureDimensions(sdf_behind));
@@ -294,12 +299,12 @@ fn sdf_blend_fragment(in: SdfVsOut, aa: f32) -> vec4<f32> {
   let from_a = wp - (rect.xy + hs);
   let local = vec2<f32>(from_a.x * cs + from_a.y * sn, -from_a.x * sn + from_a.y * cs) + hs;
   var pointer = vec2<f32>(-100000.0);
-  if (sdf_params.frame.w > 0.5) {
-    let dd = sdf_params.pointer.xy - (rect.xy + hs);
+  if (sdf_frame.frame.w > 0.5) {
+    let dd = sdf_frame.pointer.xy - (rect.xy + hs);
     pointer = vec2<f32>(dd.x * cs + dd.y * sn, -dd.x * sn + dd.y * cs) + hs;
   }
   let color = mix(fill_b, fill_a, u.y);
-  let px = Pixel(local, size, local / size, u.x, sdf_params.frame.z, sdf_inst(i, 11u).x, pointer, color, sdf_inst(i, 9u), sdf_inst(i, 10u), sdf_unpremul(sdf_behind_raw(in.clip.xy)), sdf_params.pointer.z);
+  let px = Pixel(local, size, local / size, u.x, sdf_frame.frame.z, sdf_inst(i, 11u).x, pointer, color, sdf_inst(i, 9u), sdf_inst(i, 10u), sdf_unpremul(sdf_behind_raw(in.clip.xy)), sdf_frame.pointer.z);
   let base = shade(px);
   let opacity = misc.w;
   let fill_cov = clamp(0.5 - u.x / aa, 0.0, 1.0);
@@ -361,7 +366,7 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     let hi = max(ba.zw, bb.zw) + vec2<f32>(m);
     let at = mix(lo, hi, c);
     var blended: SdfVsOut;
-    blended.clip = vec4<f32>(at.x / sdf_params.frame.x * 2.0 - 1.0, 1.0 - at.y / sdf_params.frame.y * 2.0, 0.0, 1.0);
+    blended.clip = vec4<f32>(at.x / sdf_frame.frame.x * 2.0 - 1.0, 1.0 - at.y / sdf_frame.frame.y * 2.0, 0.0, 1.0);
     blended.local = at;
     blended.index = ii;
     return blended;
@@ -372,7 +377,7 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
   let d = local - size * 0.5;
   let world = rect.xy + size * 0.5 + vec2<f32>(d.x * cs - d.y * sn, d.x * sn + d.y * cs);
   var out: SdfVsOut;
-  out.clip = vec4<f32>(world.x / sdf_params.frame.x * 2.0 - 1.0, 1.0 - world.y / sdf_params.frame.y * 2.0, 0.0, 1.0);
+  out.clip = vec4<f32>(world.x / sdf_frame.frame.x * 2.0 - 1.0, 1.0 - world.y / sdf_frame.frame.y * 2.0, 0.0, 1.0);
   out.local = local;
   out.index = ii;
   return out;
@@ -404,13 +409,13 @@ fn fs_main(in: SdfVsOut) -> @location(0) vec4<f32> {
   let shape = sdf_shape(kind, p, hs, radii, corner_kind, arcv.xyz, poly);
 
   var pointer = vec2<f32>(-100000.0);
-  if (sdf_params.frame.w > 0.5) {
-    let dd = sdf_params.pointer.xy - (rect.xy + hs);
+  if (sdf_frame.frame.w > 0.5) {
+    let dd = sdf_frame.pointer.xy - (rect.xy + hs);
     let cs = cos(misc.z);
     let sn = sin(misc.z);
     pointer = vec2<f32>(dd.x * cs + dd.y * sn, -dd.x * sn + dd.y * cs) + hs;
   }
-  let px = Pixel(in.local, size, in.local / size, shape.d, sdf_params.frame.z, sdf_inst(i, 11u).x, pointer, fill, sdf_inst(i, 9u), sdf_inst(i, 10u), sdf_unpremul(sdf_behind_raw(in.clip.xy)), sdf_params.pointer.z);
+  let px = Pixel(in.local, size, in.local / size, shape.d, sdf_frame.frame.z, sdf_inst(i, 11u).x, pointer, fill, sdf_inst(i, 9u), sdf_inst(i, 10u), sdf_unpremul(sdf_behind_raw(in.clip.xy)), sdf_frame.pointer.z);
   var base = shade(px);
   let fill_cov = clamp(0.5 - shape.d / aa, 0.0, 1.0);
   let base_a = base.a * fill_cov * opacity;

@@ -497,6 +497,47 @@ fn edge_two_runs_in_one_frame_get_two_pooled_buffers() {
     assert!(pool_len(&r) >= 2);
 }
 
+fn instance_writes(r: &SharedDeviceRenderer) -> usize {
+    r.sdf.as_ref().map_or(0, |pass| pass.instance_writes())
+}
+
+#[test]
+fn a_frame_whose_shapes_did_not_change_writes_no_shape_data_and_paints_the_same() {
+    let Some(mut r) = renderer() else { return };
+    let frame = packet(vec![coloured(RED)], 0.0, None);
+    let Some(first) = draw(&mut r, &frame, 64) else {
+        return;
+    };
+    let written = instance_writes(&r);
+    let later = packet(vec![coloured(RED)], 500.0, None);
+    let Some(second) = draw(&mut r, &later, 64) else {
+        return;
+    };
+    assert_eq!(
+        instance_writes(&r),
+        written,
+        "the same shapes are not written again; only the frame header is"
+    );
+    assert_eq!(
+        px(&first, 64, 32, 32),
+        px(&second, 64, 32, 32),
+        "and the retained frame paints as the fresh one"
+    );
+    let blue = [0.0, 0.0, 1.0, 1.0];
+    let Some(third) = draw(&mut r, &packet(vec![coloured(blue)], 500.0, None), 64) else {
+        return;
+    };
+    assert_eq!(
+        instance_writes(&r),
+        written + 1,
+        "control: a changed shape is written"
+    );
+    assert!(
+        px(&third, 64, 32, 32)[2] > 200 && px(&third, 64, 32, 32)[0] < 50,
+        "control: and painted"
+    );
+}
+
 fn aux_made(r: &SharedDeviceRenderer) -> usize {
     r.sdf.as_ref().map_or(0, |pass| pass.aux_made())
 }
@@ -506,9 +547,75 @@ fn frames_of_shapes_that_name_no_target_share_one_aux_bind_group() {
     let Some(mut r) = renderer() else { return };
     let blue = [0.0, 0.0, 1.0, 1.0];
     for fill in [RED, blue, RED] {
-        if draw(&mut r, &packet(vec![coloured(fill), coloured(blue)], 0.0, None), 64).is_none() {
+        if draw(
+            &mut r,
+            &packet(vec![coloured(fill), coloured(blue)], 0.0, None),
+            64,
+        )
+        .is_none()
+        {
             return;
         }
     }
-    assert_eq!(aux_made(&r), 1, "the empty backdrop and target never change, so their bind group is made once");
+    assert_eq!(
+        aux_made(&r),
+        1,
+        "the empty backdrop and target never change, so their bind group is made once"
+    );
+}
+
+fn at(x: f32, y: f32) -> DrawCommand {
+    shape(
+        SdfKind::Rect,
+        Rect {
+            x,
+            y,
+            w: 16.0,
+            h: 16.0,
+        },
+    )
+}
+
+fn culled(r: &SharedDeviceRenderer) -> usize {
+    r.culled
+}
+
+#[test]
+fn commands_outside_the_target_are_not_drawn_and_the_frame_paints_the_same() {
+    let Some(mut r) = renderer() else { return };
+    let off: Vec<DrawCommand> = (0..20)
+        .map(|i| at(200.0 + i as f32 * 20.0, 8.0))
+        .chain([at(8.0, -100.0), at(-50.0, 8.0)])
+        .collect();
+    let edge = at(-8.0, 40.0);
+    let mut with_off = vec![at(8.0, 8.0), edge.clone()];
+    with_off.extend(off.iter().cloned());
+    let Some(culled_frame) = draw(&mut r, &packet(with_off, 0.0, None), 64) else {
+        return;
+    };
+    assert_eq!(
+        culled(&r),
+        off.len(),
+        "every shape wholly outside the 64 by 64 target is skipped"
+    );
+    let Some(mut fresh) = renderer() else { return };
+    let Some(plain) = draw(&mut fresh, &packet(vec![at(8.0, 8.0), edge], 0.0, None), 64) else {
+        return;
+    };
+    assert_eq!(
+        culled_frame, plain,
+        "and the frame paints exactly as one without them"
+    );
+    assert!(
+        painted(&culled_frame, 4, 44),
+        "control: a shape straddling the edge is drawn"
+    );
+    let clipped = DrawCommand::ClipGroup {
+        clip: super::vector_layer_tests::rect(0.0, 0.0, 64.0, 64.0),
+        commands: vec![at(8.0, 8.0), at(300.0, 8.0), at(8.0, 300.0)],
+    };
+    let Some(_) = draw(&mut r, &packet(vec![clipped], 0.0, None), 64) else {
+        return;
+    };
+    assert_eq!(culled(&r), 2, "inside a clipped group too");
 }

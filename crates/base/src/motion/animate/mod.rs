@@ -1030,6 +1030,22 @@ pub fn transform_group_commands(
 
 /// Replace each command of `first..end` in the list `path` leads to (a folded command's children at each step; an
 /// `SdfBlend`'s shapes are children 0 and 1) by `f` of it.
+/// Copy back from `source` the top-level command a nested `path` reaches, or the `first..end` range at the top.
+fn restore_range(kept: &mut [DrawCommand], source: &[DrawCommand], path: &[usize], first: usize, end: usize) {
+    match path.first() {
+        Some(&at) => {
+            if let (Some(to), Some(from)) = (kept.get_mut(at), source.get(at)) {
+                to.clone_from(from);
+            }
+        }
+        None => {
+            let end = end.min(kept.len()).min(source.len());
+            let first = first.min(end);
+            kept[first..end].clone_from_slice(&source[first..end]);
+        }
+    }
+}
+
 fn play_range(
     commands: &mut [DrawCommand],
     path: &[usize],
@@ -1120,6 +1136,37 @@ impl GameRenderPacket {
     /// show their end, as a drawable `startMs` animation does under reduced motion.
     pub fn resolved_at(&self, t_ms: f64, epoch_ms: f64, motion: bool) -> Cow<'_, GameRenderPacket> {
         self.resolved_at_scroll(t_ms, epoch_ms, motion, self.scroll)
+    }
+
+    /// [`Self::resolved_at_scroll`] written into `kept`, a frame of this packet resolved before (a clone of it at
+    /// first): only the commands an animation touches are copied back from the packet and played again, so a frame
+    /// costs the animated commands, not the whole packet. `kept` must have this packet's commands outside them.
+    pub fn resolve_into(&self, kept: &mut GameRenderPacket, t_ms: f64, epoch_ms: f64, motion: bool, scroll: f32) {
+        for a in &self.animations {
+            restore_range(&mut kept.draw_commands, &self.draw_commands, &a.path, a.first, a.end);
+        }
+        kept.scroll = scroll;
+        let epoch = |a: &Animation| matches!(a.clock, AnimationClock::Epoch { .. });
+        if self.animations.is_empty() || (!motion && !self.animations.iter().any(epoch)) {
+            kept.scroll = self.scroll;
+            return;
+        }
+        for a in &self.animations {
+            let progress = if motion {
+                a.progress_at(t_ms, epoch_ms, scroll)
+            } else {
+                epoch(a).then_some(1.0)
+            };
+            let Some(progress) = progress else {
+                continue;
+            };
+            let x = Xform::new(a, a.sample_progress(progress));
+            let outline = a.morph_at(progress).map(|c| crate::morph::segments(&c));
+            play_range(&mut kept.draw_commands, &a.path, a.first, a.end, &mut |command| match &outline {
+                Some(outline) => x.command(&crate::morph::with_outline(command, outline)),
+                None => x.command(command),
+            });
+        }
     }
 
     /// [`Self::resolved_at`] with scroll-clocked animations played at the page scroll `scroll` instead of the packet's own.

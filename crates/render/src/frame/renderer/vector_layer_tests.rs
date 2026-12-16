@@ -6,7 +6,7 @@ use orbital_canvas_base::packet::{PathSegment, Stroke, TextAlign};
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
 const BLUE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
-fn rect(x: f32, y: f32, w: f32, h: f32) -> Vec<PathSegment> {
+pub(super) fn rect(x: f32, y: f32, w: f32, h: f32) -> Vec<PathSegment> {
     vec![
         PathSegment::MoveTo { x, y },
         PathSegment::LineTo { x: x + w, y },
