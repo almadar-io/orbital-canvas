@@ -2786,18 +2786,25 @@ fn a_rounded_rect_clip_has_curved_corners_and_a_square_one_has_none() {
 }
 
 #[test]
-fn a_malformed_rect_clip_is_a_scene_error_naming_clip() {
+fn g_cross_1158_a_rect_clip_the_canvas_cannot_build_drops_only_its_own_group() {
     for clip in [
         json!({"x": 0, "y": 0, "height": 20}),
         json!({"x": 0, "y": 0, "width": 0, "height": 20}),
+        json!({"x": 0, "y": 0, "width": null, "height": 20}),
         json!({"x": 0, "y": 0, "width": 50, "height": 20, "radius": [1, 2, 3]}),
         json!({"x": 0, "y": 0, "width": 50, "height": 20, "radius": -2}),
     ] {
-        let error = from_props(&clipped_group(clip.clone())).unwrap_err();
+        let mut props = clipped_group(clip.clone());
+        props["drawables"].as_array_mut().unwrap().push(json!({"type": "draw-shape", "shape": "rect", "id": "sibling",
+            "hit": true, "anchor": "top-left", "position": {"x": 60, "y": 60}, "width": 10, "height": 10, "fill": "#00ff00"}));
+        let (packet, gathered) = from_props_mapped(&props, 0.0)
+            .unwrap_or_else(|error| panic!("{clip}: the scene still builds, got {error:?}"));
         assert!(
-            matches!(&error, CanvasSceneError::InvalidProp { field, .. } if field == "clip"),
-            "{clip}: {error:?}"
+            !packet.draw_commands.iter().any(|c| matches!(c, DrawCommand::ClipGroup { .. } | DrawCommand::Text { .. })),
+            "{clip}: the clipped group draws nothing: {:?}", packet.draw_commands
         );
+        let ids: Vec<&str> = gathered.regions.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, vec!["sibling"], "{clip}: the group's regions go with it; a sibling stays");
     }
 }
 

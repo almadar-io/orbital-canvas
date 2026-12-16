@@ -49,6 +49,13 @@ pub(super) fn paint_group(
         gathered.text_hits.len(),
     );
     let semantic_start = gathered.semantic.len();
+    let walked = Walked {
+        commands: start,
+        regions: region_start,
+        measured: measured_start,
+        hits: hits_start,
+        semantic: semantic_start,
+    };
     for child in items_by_z(node) {
         walk(
             child,
@@ -83,19 +90,23 @@ pub(super) fn paint_group(
                 },
             );
             if parsed.is_none() {
-                out.truncate(start);
-                gathered
-                    .animations
-                    .retain(|a| a.path.first().unwrap_or(&a.first) < &start);
+                drop_walked(gathered, out, walked);
                 gap_once("group-clip-path", "malformed draw-group SVG clip path");
                 return Ok(());
             }
             parsed
         }
-        Some(Value::Object(spec)) => {
-            rect_clip = true;
-            Some(rect_clip_segments(spec, projector, to_screen, zoom)?)
-        }
+        Some(Value::Object(spec)) => match rect_clip_segments(spec, projector, to_screen, zoom) {
+            Ok(segments) => {
+                rect_clip = true;
+                Some(segments)
+            }
+            Err(error) => {
+                drop_walked(gathered, out, walked);
+                gap_once("group-clip-rect", &format!("draw-group dropped, its clip cannot be built: {error}"));
+                return Ok(());
+            }
+        },
         _ => None,
     };
     if let Some(segments) = clip {
@@ -119,13 +130,7 @@ pub(super) fn paint_group(
     transform_walked(
         gathered,
         out,
-        Walked {
-            commands: start,
-            regions: region_start,
-            measured: measured_start,
-            hits: hits_start,
-            semantic: semantic_start,
-        },
+        walked,
         origin,
         translation,
         scale,
@@ -140,6 +145,19 @@ pub(super) fn paint_group(
         }
     }
     Ok(())
+}
+
+/// Drop everything a group walked: a group whose clip cannot be built draws nothing and answers no hit, and the
+/// rest of the scene still paints (G-CROSS-1158).
+fn drop_walked(gathered: &mut Gathered, out: &mut Vec<DrawCommand>, walked: Walked) {
+    out.truncate(walked.commands);
+    gathered
+        .animations
+        .retain(|a| a.path.first().unwrap_or(&a.first) < &walked.commands);
+    gathered.regions.truncate(walked.regions);
+    gathered.measured.truncate(walked.measured);
+    gathered.text_hits.truncate(walked.hits);
+    gathered.semantic.truncate(walked.semantic);
 }
 
 /// Where a walk began in each list it appends to, so what it walked can be moved as one.
