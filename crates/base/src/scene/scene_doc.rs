@@ -442,6 +442,57 @@ mod tests {
     }
 
     #[test]
+    fn a_drawable_whose_springs_rest_is_shared_and_shows_what_the_whole_scene_shows() {
+        let scene = |w: f64| {
+            json!({"type": "canvas", "drawables": [
+                {"id": "card", "type": "draw-shape", "width": w, "spring": {"stiffness": 170, "damping": 26}},
+                {"id": "logo", "type": "draw-text", "text": "hi"}
+            ]})
+        };
+        let mut split = crate::spring::SpringBank::new();
+        let mut whole = crate::spring::SpringBank::new();
+        split.retarget_doc(&SceneDoc::split(scene(10.0)));
+        whole.retarget(&scene(10.0));
+        let doc = SceneDoc::split(scene(50.0));
+        split.retarget_doc(&doc);
+        whole.retarget(&scene(50.0));
+        split.step(0.05);
+        let moving = split.apply_doc(&doc);
+        assert!(!std::sync::Arc::ptr_eq(&doc.drawables.as_ref().unwrap()[0], &moving.drawables.as_ref().unwrap()[0]), "control: a moving spring's drawable is a copy");
+        split.step(5.0);
+        whole.step(0.05);
+        whole.step(5.0);
+        assert!(split.settled(), "the spring has come to rest");
+        let rested = split.apply_doc(&doc);
+        assert!(std::sync::Arc::ptr_eq(&doc.drawables.as_ref().unwrap()[0], &rested.drawables.as_ref().unwrap()[0]), "a drawable whose springs rest is shared");
+        assert!(std::sync::Arc::ptr_eq(&doc.frame, &rested.frame));
+        assert_eq!(rested.node(), whole.apply(&scene(50.0)), "the same displayed values");
+    }
+
+    #[test]
+    fn a_scene_of_the_same_shared_drawables_needs_no_retarget() {
+        let scene = |w: f64, kid: f64| {
+            json!({"type": "canvas", "drawables": [
+                {"id": "card", "type": "draw-shape", "width": w, "spring": {"stiffness": 170, "damping": 26}},
+                {"id": "logo", "type": "draw-text", "text": "hi"}
+            ], "children": [{"id": "kid", "type": "draw-shape", "width": kid, "spring": {"stiffness": 170, "damping": 26}}]})
+        };
+        let mut bank = crate::spring::SpringBank::new();
+        let mut parts = crate::spring::SpringParts::default();
+        let first = SceneDoc::split(scene(10.0, 5.0));
+        assert!(!parts.unchanged(&first), "control: nothing was read yet");
+        bank.retarget_doc_with(&first, &mut parts);
+        let mut again = SceneDoc::split(scene(10.0, 5.0));
+        again.drawables = first.drawables.clone();
+        assert!(parts.unchanged(&again), "the same shared drawables and the same frame springs");
+        let fresh = SceneDoc::split(scene(10.0, 5.0));
+        assert!(!parts.unchanged(&fresh), "control: equal drawables that are not the shared ones are read again");
+        let mut moved_kid = SceneDoc::split(scene(10.0, 9.0));
+        moved_kid.drawables = first.drawables.clone();
+        assert!(!parts.unchanged(&moved_kid), "control: a frame child's spring target moved");
+    }
+
+    #[test]
     fn springs_read_from_kept_parts_match_springs_read_afresh() {
         let scene = |w: f64, text: &str| {
             json!({"type": "canvas", "drawables": [

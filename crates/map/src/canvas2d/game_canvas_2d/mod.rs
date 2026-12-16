@@ -167,7 +167,7 @@ fn from_props_sized(
 pub fn frame_origins(props: &Value) -> Result<Vec<(String, f32, f32)>, CanvasSceneError> {
     let mut resolved: Vec<(String, f32, f32)> = origin::resolve_origins(props)?
         .into_iter()
-        .map(|(id, (x, y))| (id, x, y))
+        .map(|(id, placed)| (id, placed.offset.0, placed.offset.1))
         .collect();
     resolved.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(resolved)
@@ -332,14 +332,14 @@ fn map_drawables<D: SharedDrawable>(
     });
     let origins = origin::resolve_origins(props)?;
     for (index, node) in drawables.iter().enumerate() {
-        let offset = origin::offset_of(node.value(), &origins)?;
-        if cache.replay(node, index, offset, &mut gathered, &mut draw_commands) {
+        let placement = origin::placement_of(node.value(), &origins)?;
+        if cache.replay(node, index, placement, &projector, &to_screen, zoom, &mut gathered, &mut draw_commands)? {
             continue;
         }
         cache.walk(
             node,
             index,
-            offset,
+            placement,
             &projector,
             &to_screen,
             zoom,

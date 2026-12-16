@@ -54,7 +54,7 @@ enum Draw {
     /// Shapes of one SDF pipeline in order, before adjacent runs are merged into uniform-sized batches.
     SdfRun {
         key: u64,
-        wgsl: Option<String>,
+        wgsl: Option<orbital_canvas_base::shaders::Wgsl>,
         instances: Vec<crate::sdf::SdfInstance>,
         target: Option<crate::render_target::TargetTexture>,
     },
@@ -504,7 +504,7 @@ impl SharedDeviceRenderer {
                     {
                         let wgsl = material.map(|m| m.wgsl.clone());
                         draws.push(Draw::SdfRun {
-                            key: crate::sdf::pipeline_key(wgsl.as_deref()),
+                            key: wgsl.as_ref().map_or(crate::sdf::PLAIN_KEY, |w| w.key()),
                             wgsl,
                             instances: vec![instance],
                             target: self.material_target(material),
@@ -519,7 +519,7 @@ impl SharedDeviceRenderer {
                     if let Some((pair, material)) = crate::sdf::SdfInstance::from_blend(command) {
                         let wgsl = material.map(|m| m.wgsl.clone());
                         draws.push(Draw::SdfRun {
-                            key: crate::sdf::pipeline_key(wgsl.as_deref()),
+                            key: wgsl.as_ref().map_or(crate::sdf::PLAIN_KEY, |w| w.key()),
                             wgsl,
                             instances: pair.to_vec(),
                             target: self.material_target(material),

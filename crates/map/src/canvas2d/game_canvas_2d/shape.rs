@@ -616,7 +616,7 @@ pub(super) fn paint_sdf_shape(
                 _ => 0.0,
             };
             Some(SdfMaterial {
-                wgsl: wgsl.to_owned(),
+                wgsl: wgsl.into(),
                 params,
                 live: spec.get("live").and_then(Value::as_bool).unwrap_or(false),
                 since,

@@ -48,6 +48,11 @@ impl Channel {
             .all(|i| self.velocity[i].abs() < REST && (self.target[i] - self.value[i]).abs() < REST)
     }
 
+    /// At its target and still: what it shows is the value the scene declares.
+    fn at_rest(&self) -> bool {
+        self.value == self.target && self.velocity == [0.0; 4]
+    }
+
     fn snap(&mut self) {
         self.value = self.target;
         self.velocity = [0.0; 4];
@@ -112,13 +117,36 @@ impl DrawableSprings {
     }
 }
 
-/// Each top-level drawable's [`DrawableSprings`] by the drawable they were read from, kept across scenes.
+/// Each top-level drawable's [`DrawableSprings`] by the drawable they were read from, kept across scenes, with the
+/// drawables and the frame's own spring fields the last read saw.
 #[derive(Debug, Clone, Default)]
-pub struct SpringParts(HashMap<usize, (std::sync::Weak<Value>, std::sync::Arc<DrawableSprings>)>);
+pub struct SpringParts {
+    by_drawable: HashMap<usize, (std::sync::Weak<Value>, std::sync::Arc<DrawableSprings>)>,
+    order: Vec<std::sync::Weak<Value>>,
+    own: Option<Vec<SpringField>>,
+}
 
 impl SpringParts {
+    /// Whether `doc` lists the very drawables the last read saw, in order, and its frame declares the same springs:
+    /// then every target is what the bank already holds.
+    pub fn unchanged(&self, doc: &crate::scene_doc::SceneDoc) -> bool {
+        let (Some(listed), Some(own)) = (&doc.drawables, &self.own) else {
+            return false;
+        };
+        if listed.len() != self.order.len()
+            || !listed.iter().zip(&self.order).all(|(d, w)| w.upgrade().is_some_and(|w| std::sync::Arc::ptr_eq(&w, d)))
+        {
+            return false;
+        }
+        let mut now = Vec::new();
+        if let Some(children) = doc.root().get("children") {
+            visit_items(children, &mut |d| spring_fields(d, &mut now));
+        }
+        &now == own
+    }
+
     fn kept(&self, drawable: &std::sync::Arc<Value>) -> Option<&DrawableSprings> {
-        self.0
+        self.by_drawable
             .get(&(std::sync::Arc::as_ptr(drawable) as usize))
             .filter(|(from, _)| from.upgrade().is_some_and(|from| std::sync::Arc::ptr_eq(&from, drawable)))
             .map(|(_, part)| &**part)
@@ -327,7 +355,7 @@ impl SpringBank {
     /// [`Self::retarget_doc`] reading each top-level drawable's spring fields from `parts` when it is unchanged.
     pub fn retarget_doc_with(&mut self, doc: &crate::scene_doc::SceneDoc, parts: &mut SpringParts) {
         let Some(listed) = &doc.drawables else {
-            parts.0.clear();
+            *parts = SpringParts::default();
             return self.retarget_doc(doc);
         };
         let mut kept = HashMap::with_capacity(listed.len());
@@ -335,7 +363,7 @@ impl SpringBank {
         for drawable in listed.iter() {
             let at = std::sync::Arc::as_ptr(drawable) as usize;
             let fields = parts
-                .0
+                .by_drawable
                 .remove(&at)
                 .filter(|(from, _)| from.upgrade().is_some_and(|from| std::sync::Arc::ptr_eq(&from, drawable)))
                 .map(|(_, part)| part)
@@ -345,10 +373,12 @@ impl SpringBank {
         if let Some(children) = doc.root().get("children") {
             visit_items(children, &mut |d| spring_fields(d, &mut own));
         }
-        parts.0 = kept;
+        parts.by_drawable = kept;
+        parts.order = listed.iter().map(std::sync::Arc::downgrade).collect();
+        parts.own = Some(own.clone());
         let ordered: Vec<&SpringField> = listed
             .iter()
-            .flat_map(|d| parts.0.get(&(std::sync::Arc::as_ptr(d) as usize)).map(|(_, p)| p.fields.iter()).into_iter().flatten())
+            .flat_map(|d| parts.by_drawable.get(&(std::sync::Arc::as_ptr(d) as usize)).map(|(_, p)| p.fields.iter()).into_iter().flatten())
             .chain(own.iter())
             .collect();
         self.retarget_fields(ordered.into_iter());
@@ -456,8 +486,11 @@ impl SpringBank {
             return doc.clone();
         }
         let mut by_id: HashMap<&str, Vec<(&str, &Channel)>> = HashMap::new();
-        for ((id, pointer), channel) in &self.channels {
+        for ((id, pointer), channel) in self.channels.iter().filter(|(_, channel)| !channel.at_rest()) {
             by_id.entry(id.as_str()).or_default().push((pointer.as_str(), channel));
+        }
+        if by_id.is_empty() {
+            return doc.clone();
         }
         let driven = |d: &Value| {
             let mut found = false;

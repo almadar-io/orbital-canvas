@@ -313,13 +313,17 @@ impl SceneHost {
         node: orbital_canvas_base::scene_doc::SceneDoc,
     ) -> std::result::Result<(), mappers::error::CanvasSceneError> {
         let generation = asset::generation();
-        let mut bank = self.springs.clone();
-        bank.retarget_doc_with(&node, &mut self.spring_parts);
-        let previous = std::mem::replace(&mut self.springs, bank);
+        let previous = (!self.spring_parts.unchanged(&node)).then(|| {
+            let mut bank = self.springs.clone();
+            bank.retarget_doc_with(&node, &mut self.spring_parts);
+            std::mem::replace(&mut self.springs, bank)
+        });
         let mapped = match self.map_scene(&node) {
             Ok(mapped) => mapped,
             Err(err) => {
-                self.springs = previous;
+                if let Some(previous) = previous {
+                    self.springs = previous;
+                }
                 return Err(err);
             }
         };

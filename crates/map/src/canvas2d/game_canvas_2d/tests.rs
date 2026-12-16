@@ -4802,7 +4802,7 @@ fn a_nested_origin_adds_its_parents_offset() {
 }
 
 #[test]
-fn a_moved_origin_rewalks_only_its_own_drawables() {
+fn a_moved_origin_replays_its_drawables_moved_and_maps_as_a_walk_would() {
     let scene = |card_x: f32| {
         origin_props(
             json!([rect_shape(json!({"id": "a", "origin": "card"})), rect_shape(json!({"id": "b"})), rect_shape(json!({"id": "c", "origin": "card"}))]),
@@ -4814,8 +4814,59 @@ fn a_moved_origin_rewalks_only_its_own_drawables() {
     from_props_cached_at(&scene(10.0), None, 0.0, false, (0, 0), &mut cache).unwrap();
     assert_eq!(cache.reused, 3, "control: an unmoved origin replays every drawable");
     let moved = from_props_cached_at(&scene(40.0), None, 0.0, false, (0, 0), &mut cache).unwrap();
-    assert_eq!(cache.reused, 1, "only the page drawable is replayed; the two in the moved origin are walked");
+    assert_eq!(cache.reused, 3, "the two in the moved origin are replayed at its new offset, not walked");
     same_mapping(&moved, &from_props_mapped(&scene(40.0), 0.0).unwrap());
+    let changed = origin_props(
+        json!([rect_shape(json!({"id": "a", "origin": "card", "fill": "#00ff00"})), rect_shape(json!({"id": "b"})), rect_shape(json!({"id": "c", "origin": "card"}))]),
+        json!({"card": {"x": 70, "y": 0}}),
+    );
+    let walked = from_props_cached_at(&changed, None, 0.0, false, (0, 0), &mut cache).unwrap();
+    assert_eq!(cache.reused, 2, "control: a changed drawable in a moved origin is walked");
+    same_mapping(&walked, &from_props_mapped(&changed, 0.0).unwrap());
+}
+
+#[test]
+fn an_origin_clip_cuts_its_drawables_as_a_clipped_group_in_its_parent_would() {
+    let button = json!({"type": "draw-shape", "shape": "rect", "id": "go", "hit": true, "anchor": "top-left",
+        "position": {"x": 0, "y": 0}, "width": 40, "height": 20, "fill": "#000000"});
+    let mut placed = button.clone();
+    placed["origin"] = json!("view");
+    let origins = json!({"frame": {"x": 10, "y": 5},
+        "view": {"x": 30, "y": 0, "origin": "frame", "clip": {"x": 0, "y": 0, "width": 50, "height": 100}}});
+    let (packet, gathered) = from_props_mapped(&origin_props(json!([placed]), origins), 0.0).unwrap();
+    let group = json!({"type": "draw-group", "position": {"x": 10, "y": 5}, "clip": {"x": 0, "y": 0, "width": 50, "height": 100},
+        "items": [{"type": "draw-group", "position": {"x": 30, "y": 0}, "items": [button.clone()]}]});
+    let (grouped_packet, grouped) = from_props_mapped(&free_props(json!([group])), 0.0).unwrap();
+    assert_eq!(serde_json::to_value(&packet).unwrap(), serde_json::to_value(&grouped_packet).unwrap());
+    assert_eq!(gathered.regions[0].rect, Rect { x: 40.0, y: 5.0, w: 20.0, h: 20.0 }, "the region is cut to the clip");
+    assert_eq!(gathered.regions[0].rect, grouped.regions[0].rect);
+    let unclipped = json!({"frame": {"x": 10, "y": 5}, "view": {"x": 30, "y": 0, "origin": "frame"}});
+    let mut placed = button.clone();
+    placed["origin"] = json!("view");
+    let (_, plain) = from_props_mapped(&origin_props(json!([placed]), unclipped), 0.0).unwrap();
+    assert_eq!(plain.regions[0].rect, Rect { x: 40.0, y: 5.0, w: 40.0, h: 20.0 }, "control: an origin without a clip cuts nothing");
+}
+
+#[test]
+fn a_clipped_origin_moved_inside_its_clip_replays_and_maps_as_a_walk_would() {
+    let scene = |view_x: f32| {
+        origin_props(
+            json!([rect_shape(json!({"id": "a", "origin": "view"})), rect_shape(json!({"id": "b", "origin": "view"}))]),
+            json!({"view": {"x": view_x, "y": 0, "clip": {"x": 0, "y": 0, "width": 60, "height": 60}}}),
+        )
+    };
+    let mut cache = DrawableCache::default();
+    from_props_cached_at(&scene(5.0), None, 0.0, false, (0, 0), &mut cache).unwrap();
+    let moved = from_props_cached_at(&scene(25.0), None, 0.0, false, (0, 0), &mut cache).unwrap();
+    assert_eq!(cache.reused, 2, "the clip stays put while the origin moves under it");
+    same_mapping(&moved, &from_props_mapped(&scene(25.0), 0.0).unwrap());
+}
+
+#[test]
+fn an_origin_clip_without_a_positive_size_is_refused() {
+    let shape = rect_shape(json!({"id": "a", "origin": "view"}));
+    let err = from_props_mapped(&origin_props(json!([shape]), json!({"view": {"x": 0, "y": 0, "clip": {"x": 0, "y": 0, "width": 0, "height": 10}}})), 0.0).unwrap_err();
+    assert!(matches!(&err, CanvasSceneError::InvalidProp { field, .. } if field == "clip"), "{err:?}");
 }
 
 #[test]

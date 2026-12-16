@@ -126,13 +126,6 @@ pub(crate) fn batches(instances: &[SdfInstance]) -> Vec<&[SdfInstance]> {
     out
 }
 
-/// The pipeline key of a material's WGSL; the plain pass is [`PLAIN_KEY`].
-pub(crate) fn pipeline_key(wgsl: Option<&str>) -> u64 {
-    match wgsl {
-        None => PLAIN_KEY,
-        Some(wgsl) => orbital_canvas_base::shaders::wgsl_key(wgsl),
-    }
-}
 
 fn build_pipeline(
     device: &wgpu::Device,
@@ -558,8 +551,9 @@ mod tests {
 
     #[test]
     fn keys_are_stable_per_wgsl_and_plain_is_apart() {
-        assert_eq!(pipeline_key(Some("a")), pipeline_key(Some("a")));
-        assert_ne!(pipeline_key(Some("a")), pipeline_key(Some("b")));
-        assert_eq!(pipeline_key(None), PLAIN_KEY);
+        use orbital_canvas_base::shaders::Wgsl;
+        assert_eq!(Wgsl::new("a").key(), Wgsl::new("a").key());
+        assert_ne!(Wgsl::new("a").key(), Wgsl::new("b").key());
+        assert_ne!(Wgsl::new("a").key(), PLAIN_KEY, "control: a material's key is not the plain pass's");
     }
 }

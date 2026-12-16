@@ -5,7 +5,7 @@ use super::*;
 /// A run of SDF shapes of one pipeline and one target, waiting to be cut into uniform-sized batches.
 pub(super) struct PendingSdf {
     pub(super) key: u64,
-    pub(super) wgsl: Option<String>,
+    pub(super) wgsl: Option<orbital_canvas_base::shaders::Wgsl>,
     pub(super) instances: Vec<crate::sdf::SdfInstance>,
     pub(super) target: Option<crate::render_target::TargetTexture>,
 }

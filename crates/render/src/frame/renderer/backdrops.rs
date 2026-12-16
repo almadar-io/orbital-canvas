@@ -35,7 +35,7 @@ impl SharedDeviceRenderer {
             (set.frame.width(), set.frame.height()),
         )?;
         let wgsl = material.map(|m| m.wgsl.clone());
-        let key = crate::sdf::pipeline_key(wgsl.as_deref());
+        let key = wgsl.as_ref().map_or(crate::sdf::PLAIN_KEY, |w| w.key());
         let target = self.material_target(material);
         let (device, queue, format) = (self.device.clone(), self.queue.clone(), self.format);
         self.blur

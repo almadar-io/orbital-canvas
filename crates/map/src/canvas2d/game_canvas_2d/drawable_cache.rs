@@ -1,6 +1,7 @@
 //! What each top-level drawable's walk produced, kept across mappings of one scene: a drawable that is unchanged in
 //! an unchanged walk context is replayed from it instead of walked again. Its indexes into the command and semantic
-//! lists are stored relative to where it began and shifted to where it lands now.
+//! lists are stored relative to where it began and shifted to where it lands now. The output is kept before its
+//! origin places it, so a drawable whose origin moved is replayed and placed at the new offset.
 
 use super::*;
 use std::collections::HashMap;
@@ -68,8 +69,6 @@ struct Segment {
     pinned: Vec<(usize, usize)>,
     animations: Vec<orbital_canvas_base::packet::Animation>,
     live_scenes3d: Vec<LiveScene3d>,
-    /// The resolved offset of the origin it was walked at.
-    offset: Option<(f32, f32)>,
     /// The clock it was walked at (infinite when the scene had settled), and the instant it stops moving with the
     /// clock (`None` when it never does): walked before that instant, its output is that clock's alone.
     walked_at: f64,
@@ -113,19 +112,24 @@ impl DrawableCache {
         self.reused = 0;
     }
 
-    /// Append the kept output of `node` at `index` when it is reusable here, saying whether it was.
+    /// Append the kept output of `node` at `index` when it is reusable here, placed in its origin, saying whether it was.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn replay<D: SharedDrawable>(
         &mut self,
         node: &D,
         index: usize,
-        offset: Option<(f32, f32)>,
+        placement: Option<&super::origin::Placement>,
+        projector: &Projector,
+        to_screen: &dyn Fn(f32, f32) -> (f32, f32),
+        zoom: f32,
         gathered: &mut Gathered,
         out: &mut Vec<DrawCommand>,
-    ) -> bool {
+    ) -> Result<bool, CanvasSceneError> {
         let Some(segment) = self.segments.get_mut(&key(node.value(), index)) else {
-            return false;
+            return Ok(false);
         };
         let (out_start, semantic_start) = (out.len(), gathered.semantic.len());
+        let (region_start, measured_start, hit_start) = (gathered.regions.len(), gathered.measured.len(), gathered.text_hits.len());
         let identical = node.shared().is_some_and(|shared| Arc::ptr_eq(shared, &segment.node));
         let same = identical || *segment.node == *node.value();
         if same && !identical && node.shared().is_some() {
@@ -133,8 +137,8 @@ impl DrawableCache {
             segment.node = node.to_shared();
         }
         let moved = segment.moves_until.is_some_and(|until| segment.walked_at < until);
-        if !same || moved || segment.offset != offset {
-            return false;
+        if !same || moved {
+            return Ok(false);
         }
         out.extend(segment.commands.iter().cloned());
         gathered.regions.extend(segment.regions.iter().cloned());
@@ -150,8 +154,11 @@ impl DrawableCache {
             a
         }));
         gathered.live_scenes3d.extend(segment.live_scenes3d.iter().cloned());
+        if let Some(placement) = placement {
+            super::origin::place(placement, projector, to_screen, zoom, gathered, out, out_start, (region_start, measured_start, hit_start, semantic_start))?;
+        }
         self.reused += 1;
-        true
+        Ok(true)
     }
 
     /// Walk `node` at `index` and keep what it produced for the next mapping.
@@ -160,7 +167,7 @@ impl DrawableCache {
         &mut self,
         node: &D,
         index: usize,
-        offset: Option<(f32, f32)>,
+        placement: Option<&super::origin::Placement>,
         projector: &Projector,
         to_screen: &dyn Fn(f32, f32) -> (f32, f32),
         zoom: f32,
@@ -182,11 +189,7 @@ impl DrawableCache {
         let texts = std::mem::take(&mut gathered.texts);
         let labelled = std::mem::take(&mut gathered.labelled);
         let valued = std::mem::take(&mut gathered.valued);
-        let walked = super::walk(node.value(), projector, to_screen, zoom, epoch_now_ms, gathered, out).map(|()| {
-            if let Some(offset) = offset {
-                super::origin::move_to_origin(offset, projector, to_screen, gathered, out, out_start, (region_start, measured_start, hit_start, semantic_start));
-            }
-        });
+        let walked = super::walk(node.value(), projector, to_screen, zoom, epoch_now_ms, gathered, out);
         let own_texts = std::mem::replace(&mut gathered.texts, texts);
         let own_labelled = std::mem::replace(&mut gathered.labelled, labelled);
         let own_valued = std::mem::replace(&mut gathered.valued, valued);
@@ -195,10 +198,14 @@ impl DrawableCache {
         gathered.valued.extend(own_valued.iter().cloned());
         walked?;
         let key = key(node.value(), index);
+        let place = |gathered: &mut Gathered, out: &mut Vec<DrawCommand>| match placement {
+            Some(placement) => super::origin::place(placement, projector, to_screen, zoom, gathered, out, out_start, (region_start, measured_start, hit_start, semantic_start)),
+            None => Ok(()),
+        };
         // An unnamed 3D scene is named by how many came before it, which a replay elsewhere would not keep.
         if gathered.scene3d_count != scene3d_before || gathered.pinned.len() < pinned_start {
             self.segments.remove(&key);
-            return Ok(());
+            return place(gathered, out);
         }
         let semantic = gathered.semantic[semantic_start..].to_vec();
         self.segments.insert(
@@ -223,11 +230,10 @@ impl DrawableCache {
                     })
                     .collect(),
                 live_scenes3d: gathered.live_scenes3d[live_start..].to_vec(),
-                offset,
                 walked_at,
                 moves_until,
             },
         );
-        Ok(())
+        place(gathered, out)
     }
 }

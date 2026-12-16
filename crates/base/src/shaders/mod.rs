@@ -46,6 +46,65 @@ pub fn wgsl_key(wgsl: &str) -> u64 {
     xxhash_rust::xxh3::xxh3_64(wgsl.as_bytes())
 }
 
+/// A material's WGSL: one text every copy of a command shares, with its [`wgsl_key`] read once when it is made.
+#[derive(Clone)]
+pub struct Wgsl {
+    text: std::sync::Arc<str>,
+    key: u64,
+}
+
+impl Wgsl {
+    pub fn new(text: &str) -> Self {
+        Self { key: wgsl_key(text), text: text.into() }
+    }
+
+    pub fn key(&self) -> u64 {
+        self.key
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+}
+
+impl std::ops::Deref for Wgsl {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+
+impl PartialEq for Wgsl {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key && (std::sync::Arc::ptr_eq(&self.text, &other.text) || self.text == other.text)
+    }
+}
+
+impl std::fmt::Debug for Wgsl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&*self.text, f)
+    }
+}
+
+impl From<&str> for Wgsl {
+    fn from(text: &str) -> Self {
+        Self::new(text)
+    }
+}
+
+impl serde::Serialize for Wgsl {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.text)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Wgsl {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Ok(Self::new(&text))
+    }
+}
+
 /// Whether a 2D material's WGSL makes a module every host runs.
 pub fn check_material(wgsl: &str) -> Result<(), String> {
     crate::shader_check::check_module("material", wgsl, || material_source(wgsl))
@@ -55,4 +114,23 @@ pub fn check_material(wgsl: &str) -> Result<(), String> {
 /// not, so the device never sees it.
 pub fn check_surface(wgsl: &str) -> Result<(), String> {
     crate::shader_check::check_module("surface", wgsl, || surface_source(wgsl))
+}
+
+#[cfg(test)]
+mod wgsl_tests {
+    use super::*;
+
+    #[test]
+    fn a_wgsl_is_shared_by_its_copies_and_keyed_once() {
+        let made = Wgsl::new("fn shade() {}");
+        let copy = made.clone();
+        assert!(std::sync::Arc::ptr_eq(&made.text, &copy.text), "a copy shares the text");
+        assert_eq!(made.key(), wgsl_key("fn shade() {}"));
+        assert_eq!(made, Wgsl::new("fn shade() {}"), "equal texts made apart are equal");
+        assert_ne!(made, Wgsl::new("fn other() {}"), "control: other text is not");
+        let json = serde_json::to_value(&made).unwrap();
+        assert_eq!(json, serde_json::json!("fn shade() {}"), "it is written as its text");
+        let read: Wgsl = serde_json::from_value(json).unwrap();
+        assert_eq!(read.key(), made.key());
+    }
 }
