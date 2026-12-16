@@ -18,3 +18,5 @@ pub mod learning_scene3d;
 // scene: the dispatcher every host maps through
 #[path = "scene/scene.rs"]
 pub mod scene;
+#[path = "scene/kernel_scene.rs"]
+pub mod kernel_scene;

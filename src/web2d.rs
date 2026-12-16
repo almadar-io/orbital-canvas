@@ -51,6 +51,11 @@ impl WebSceneCanvas {
         self.host.set_scene_text(text)
     }
 
+    /// [`SceneHost::set_scene_kept`]: the node without its drawables as text, the kernel's drawables as values.
+    pub fn set_scene_kept(&mut self, frame_text: &str, drawables: &orbital_core_base::value::Value) -> Result<(), String> {
+        self.host.set_scene_kept(frame_text, drawables)
+    }
+
     /// Drops the held values the page let go of.
     pub fn release_held(&mut self, ids: &[u64]) {
         self.host.release_held(ids);

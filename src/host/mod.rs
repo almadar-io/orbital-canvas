@@ -99,6 +99,8 @@ pub struct SceneHost {
     pub(crate) semantic_installs: u64,
     /// What the scene's text was last read as ([`Self::set_scene_text`]).
     pub(crate) scene_text: orbital_canvas_base::scene_doc::SceneTextMemo,
+    /// What the scene the kernel last handed over as values was converted to ([`Self::set_scene_kernel`]).
+    pub(crate) kernel_scene: mappers::kernel_scene::KernelSceneMemo,
     pub(crate) semantic_seen: std::sync::Mutex<((u64, u32), u32)>,
     /// The JSON of the semantic tree at the revision it was written for ([`Self::semantic_tree_json`]).
     pub(crate) semantic_json: std::sync::Mutex<Option<(u32, String)>>,
@@ -184,6 +186,7 @@ impl SceneHost {
             measure_reported: Vec::new(),
             semantic_installs: 0,
             scene_text: Default::default(),
+            kernel_scene: Default::default(),
             semantic_seen: std::sync::Mutex::new(((0, 0), 0)),
             semantic_json: Default::default(),
             #[cfg(test)]
@@ -298,6 +301,41 @@ impl SceneHost {
         } else {
             orbital_canvas_base::scene_doc::SceneDoc::whole(doc.node())
         };
+        self.set_scene_doc_read(doc, true).map_err(|e| e.to_string())
+    }
+
+    /// [`Self::set_scene`] of the render-ui the kernel handed over in process: `pattern` with its props as kernel
+    /// values. A top-level drawable the kernel did not rebuild (the same allocation as last time) is not converted,
+    /// themed, compared or walked again, and a draw-shape material's WGSL stays the kernel's string.
+    pub fn set_scene_kernel(
+        &mut self,
+        pattern: &str,
+        props: &orbital_core_base::value::Value,
+        canvas_theme: Option<&serde_json::Value>,
+    ) -> std::result::Result<(), String> {
+        let doc = self.kernel_scene.doc(pattern, props, canvas_theme, true, &mut self.scene_text.materials);
+        self.set_scene_doc_read(doc, true).map_err(|e| e.to_string())
+    }
+
+    /// [`Self::set_scene_text`] of a scene whose drawables the kernel kept in this process (EXEC-DIST-16): `frame_text`
+    /// is the node without them (any drawables it lists paint after the kernel's), `drawables` the kernel's list. A
+    /// drawable the kernel did not rebuild is not converted, themed, compared or walked again.
+    pub fn set_scene_kept(
+        &mut self,
+        frame_text: &str,
+        drawables: &orbital_core_base::value::Value,
+    ) -> std::result::Result<(), String> {
+        let orbital_core_base::value::Value::Array(listed) = drawables else {
+            return Err("a kept scene's drawables are not a list".to_string());
+        };
+        let doc = orbital_canvas_base::scene_doc::SceneDoc::split_text(frame_text, &mut self.scene_text)
+            .map_err(|e| format!("node_json: {e}"))?;
+        if !mappers::scene::walks_drawables(&doc.frame) {
+            return Err("a kept scene's pattern does not walk drawables".to_string());
+        }
+        let mut all = self.kernel_scene.drawables(listed, &[], &mut self.scene_text.materials);
+        all.extend(doc.drawables.iter().flat_map(|own| own.iter().cloned()));
+        let doc = orbital_canvas_base::scene_doc::SceneDoc { frame: doc.frame, drawables: Some(std::sync::Arc::new(all)) };
         self.set_scene_doc_read(doc, true).map_err(|e| e.to_string())
     }
 
