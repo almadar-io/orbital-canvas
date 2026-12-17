@@ -1490,6 +1490,18 @@ fn a_sheet_animation_steps_the_sprite_through_its_cells_on_the_epoch_clock() {
 }
 
 #[test]
+fn an_epoch_sheet_animation_keeps_its_sub_frame_at_a_wall_clock_epoch() {
+    let looping = packet(vec![sheet_sprite()], vec![sheet(0.0, true)]);
+    let at = |epoch: f64| src_x(&looping.resolved_at(0.0, epoch, true).into_owned());
+    assert_eq!(at(5300.0), (16.0, 16.0), "control: a small epoch steps to the second cell");
+    assert_eq!(
+        at(1_797_000_000_300.0),
+        (16.0, 16.0),
+        "a wall-clock epoch still keeps the sub-frame fraction"
+    );
+}
+
+#[test]
 fn a_start_ms_sheet_animation_plays_on_the_epoch_packet() {
     let anim = |frames: serde_json::Value| serde_json::json!({"startMs": 5000, "durationMs": 800, "keyframes": frames});
     assert!(plays_on_epoch_packet(&anim(serde_json::json!([

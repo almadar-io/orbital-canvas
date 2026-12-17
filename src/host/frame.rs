@@ -369,10 +369,25 @@ fn near_the_view(
         },
     };
     out.pinned = ranges;
-    for animation in &mut out.animations {
-        animation.first = kept_before(animation.first);
-        animation.end = kept_before(animation.end);
+    // A nested animation addresses its group's inner commands; only its top-level path index is filtered here.
+    let mut animations = Vec::with_capacity(out.animations.len());
+    for mut animation in std::mem::take(&mut out.animations) {
+        match animation.path.first_mut() {
+            Some(top) => {
+                if !keep.get(*top).copied().unwrap_or(false) {
+                    continue;
+                }
+                *top = kept_before(*top);
+                animations.push(animation);
+            }
+            None => {
+                animation.first = kept_before(animation.first);
+                animation.end = kept_before(animation.end);
+                animations.push(animation);
+            }
+        }
     }
+    out.animations = animations;
     out
 }
 

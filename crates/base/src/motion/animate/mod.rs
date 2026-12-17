@@ -290,10 +290,10 @@ impl Animation {
         if epoch_ms <= 0.0 || self.duration_ms <= 0.0 {
             return 1.0;
         }
-        let cycle = ((epoch_ms - start_ms).max(0.0) / self.duration_ms as f64) as f32;
+        let cycle = (epoch_ms - start_ms).max(0.0) / f64::from(self.duration_ms);
         match self.iterations {
-            Some(n) if cycle >= n as f32 => 1.0,
-            _ => cycle - cycle.floor(),
+            Some(n) if cycle >= f64::from(n) => 1.0,
+            _ => (cycle - cycle.floor()) as f32,
         }
     }
 

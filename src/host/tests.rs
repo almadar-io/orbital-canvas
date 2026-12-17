@@ -4757,3 +4757,180 @@ fn control_a_scene_without_an_assets_event_reports_no_images() {
     let mut r = host_with(serde_json::json!({"drawables": [asset_sprite("a", ASSET_PNG)]}));
     assert!(!events(&mut r).contains(&"ASSETS".to_string()));
 }
+
+#[test]
+fn a_wall_clock_epoch_steps_a_sheet_sprite_in_the_host() {
+    let Ok(mut canvas) = Canvas::new_headless() else { return };
+    canvas.set_motion(true);
+    canvas.set_viewport(32, 32);
+    canvas
+        .set_scene(serde_json::json!({
+            "type": "canvas", "mode": "2d", "projection": "free", "scale": 1.0,
+            "backgroundColor": "#00000000",
+            "drawables": [{
+                "type": "draw-sprite", "id": "s", "position": {"x": 0, "y": 0}, "width": 16, "height": 16,
+                "asset": {"url": ASSET_PNG}, "frame": {"x": 0, "y": 0, "w": 16, "h": 16},
+                "animation": {"startMs": 0, "durationMs": 1000, "loop": true,
+                    "keyframes": [
+                        {"at": 0, "frame": {"x": 0, "y": 0, "w": 16, "h": 16}},
+                        {"at": 0.5, "frame": {"x": 16, "y": 0, "w": 16, "h": 16}},
+                        {"at": 1, "frame": {"x": 16, "y": 0, "w": 16, "h": 16}}
+                    ]}
+            }]
+        }))
+        .unwrap();
+    canvas.settle_assets(std::time::Duration::from_secs(2));
+    let src_x = |canvas: &mut Canvas, epoch: f64| {
+        canvas.set_epoch_clock(epoch);
+        let packet = canvas.frame_packet().unwrap();
+        let x = packet.draw_commands.iter().find_map(|command| match command {
+            DrawCommand::Sprite { src, .. } => Some(src.x),
+            _ => None,
+        });
+        (x, canvas.wants_frames())
+    };
+    assert_eq!(src_x(&mut canvas, 1_797_000_000_300.0), (Some(0.0), true));
+    assert_eq!(src_x(&mut canvas, 1_797_000_000_600.0), (Some(16.0), true));
+}
+
+fn sprite_src_x(commands: &[DrawCommand]) -> Option<f32> {
+    use DrawCommand::*;
+    for command in commands {
+        match command {
+            Sprite { src, .. } => return Some(src.x),
+            ClipGroup { commands, .. }
+            | AdditiveGroup { commands }
+            | Target { commands, .. }
+            | Faded { commands, .. }
+            | Shadow { commands, .. } => {
+                if let Some(x) = sprite_src_x(commands) {
+                    return Some(x);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+#[test]
+fn a_kept_scene_plays_a_sheet_sprite_animation() {
+    use orbital_core_base::value::Value as K;
+    let Ok(mut canvas) = Canvas::new_headless() else { return };
+    canvas.set_motion(true);
+    canvas.set_viewport(32, 32);
+    let node = serde_json::json!({
+        "type": "canvas", "mode": "2d", "projection": "free", "scale": 1.0,
+        "backgroundColor": "#00000000", "origins": {"card": {"x": 50, "y": 50, "clip": {"x": 0, "y": 0, "width": 32, "height": 32}}},
+        "drawables": [{"type": "draw-group", "position": {"x": 0, "y": 0}, "origin": "card", "animation": {"startMs": 0, "durationMs": 1000000, "loop": true, "keyframes": [{"at": 0, "opacity": 1}, {"at": 1, "opacity": 0.5}]}, "items": [{
+            "type": "draw-sprite", "id": "s", "position": {"x": 0, "y": 0}, "width": 16, "height": 16,
+            "asset": {"url": ASSET_PNG}, "frame": {"x": 0, "y": 0, "w": 16, "h": 16},
+            "animation": {"startMs": 0, "durationMs": 1000, "loop": true,
+                "keyframes": [
+                    {"at": 0, "frame": {"x": 0, "y": 0, "w": 16, "h": 16}},
+                    {"at": 0.5, "frame": {"x": 16, "y": 0, "w": 16, "h": 16}},
+                    {"at": 1, "frame": {"x": 16, "y": 0, "w": 16, "h": 16}}
+                ]}
+        }]}]
+    });
+    let props: K = serde_json::from_value(node.clone()).unwrap();
+    let list = match &props {
+        K::Object(p) => p.get("drawables").cloned().unwrap(),
+        _ => unreachable!(),
+    };
+    let mut frame = node.clone();
+    frame.as_object_mut().unwrap().remove("drawables");
+    canvas.set_scene_kept(&frame.to_string(), &list).unwrap();
+    canvas.settle_assets(std::time::Duration::from_secs(2));
+    canvas.set_scene_kept(&frame.to_string(), &list).unwrap();
+    canvas.settle_assets(std::time::Duration::from_secs(2));
+    let src_x = |canvas: &mut Canvas, epoch: f64| {
+        canvas.set_epoch_clock(epoch);
+        let packet = canvas.frame_packet().unwrap();
+        sprite_src_x(&packet.draw_commands)
+    };
+    assert_eq!(src_x(&mut canvas, 1_797_000_000_300.0), Some(0.0));
+    assert_eq!(src_x(&mut canvas, 1_797_000_000_600.0), Some(16.0));
+    let presented = |canvas: &mut Canvas, epoch: f64| {
+        canvas.set_epoch_clock(epoch);
+        canvas
+            .with_frame_packet(|packet| sprite_src_x(&packet.draw_commands))
+            .flatten()
+    };
+    assert_eq!(presented(&mut canvas, 1_797_000_000_300.0), Some(0.0));
+    assert_eq!(presented(&mut canvas, 1_797_000_000_600.0), Some(16.0));
+}
+
+#[test]
+fn a_lone_sprite_epoch_animation_plays_through_the_host_frame() {
+    let Ok(mut canvas) = Canvas::new_headless() else { return };
+    canvas.set_motion(true);
+    canvas.set_viewport(32, 32);
+    canvas
+        .set_scene(serde_json::json!({
+            "type": "canvas", "mode": "2d", "projection": "free", "scale": 1.0,
+            "backgroundColor": "#00000000",
+            "drawables": [{
+                "type": "draw-sprite", "id": "s", "position": {"x": 0, "y": 0}, "width": 16, "height": 16,
+                "asset": {"url": ASSET_PNG}, "frame": {"x": 0, "y": 0, "w": 16, "h": 16},
+                "animation": {"startMs": 0, "durationMs": 1000, "loop": true,
+                    "keyframes": [
+                        {"at": 0, "frame": {"x": 0, "y": 0, "w": 16, "h": 16}},
+                        {"at": 0.5, "frame": {"x": 16, "y": 0, "w": 16, "h": 16}},
+                        {"at": 1, "frame": {"x": 16, "y": 0, "w": 16, "h": 16}}
+                    ]}
+            }]
+        }))
+        .unwrap();
+    canvas.settle_assets(std::time::Duration::from_secs(2));
+    let shown = |canvas: &mut Canvas, epoch: f64| {
+        canvas.set_epoch_clock(epoch);
+        canvas
+            .with_frame_packet(|packet| sprite_src_x(&packet.draw_commands))
+            .flatten()
+    };
+    canvas.set_epoch_clock(1_797_000_000_300.0);
+    assert!(canvas.wants_frames());
+    assert_eq!(shown(&mut canvas, 1_797_000_000_300.0), Some(0.0));
+    assert_eq!(shown(&mut canvas, 1_797_000_000_600.0), Some(16.0));
+}
+
+#[test]
+fn a_clipped_sheet_sprite_animation_survives_the_scroll_frames_view_cut() {
+    let Ok(mut canvas) = Canvas::new_headless() else { return };
+    canvas.set_motion(true);
+    canvas.set_viewport(32, 32);
+    canvas
+        .set_scene(serde_json::json!({
+            "type": "canvas", "mode": "2d", "projection": "free", "scale": 1.0,
+            "backgroundColor": "#00000000",
+            "scroll": {"height": 600},
+            "origins": {"card": {"x": 0, "y": 0, "scale": 1, "clip": {"x": 0, "y": 0, "width": 32, "height": 32}}},
+            "drawables": [{
+                "type": "draw-group", "id": "card", "position": {"x": 0, "y": 0}, "origin": "card",
+                "items": [
+                    {"type": "draw-shape", "shape": "rect", "position": {"x": 0, "y": 0}, "width": 2, "height": 2, "fill": "#111111"},
+                    {"type": "draw-shape", "shape": "rect", "position": {"x": 2, "y": 0}, "width": 2, "height": 2, "fill": "#222222"},
+                    {"type": "draw-shape", "shape": "rect", "position": {"x": 4, "y": 0}, "width": 2, "height": 2, "fill": "#333333"},
+                    {"type": "draw-shape", "shape": "rect", "position": {"x": 6, "y": 0}, "width": 2, "height": 2, "fill": "#444444"},
+                    {"type": "draw-sprite", "id": "s", "position": {"x": 0, "y": 0}, "width": 16, "height": 16,
+                        "asset": {"url": ASSET_PNG}, "frame": {"x": 0, "y": 0, "w": 16, "h": 16},
+                        "animation": {"startMs": 0, "durationMs": 1000, "loop": true,
+                            "keyframes": [
+                                {"at": 0, "frame": {"x": 0, "y": 0, "w": 16, "h": 16}},
+                                {"at": 0.5, "frame": {"x": 16, "y": 0, "w": 16, "h": 16}},
+                                {"at": 1, "frame": {"x": 16, "y": 0, "w": 16, "h": 16}}
+                            ]}
+                    }
+                ]
+            }]
+        }))
+        .unwrap();
+    canvas.settle_assets(std::time::Duration::from_secs(2));
+    let shown = |canvas: &mut Canvas, epoch: f64| {
+        canvas.set_epoch_clock(epoch);
+        canvas.with_frame_packet(|packet| sprite_src_x(&packet.draw_commands)).flatten()
+    };
+    assert_eq!(shown(&mut canvas, 1_797_000_000_300.0), Some(0.0));
+    assert_eq!(shown(&mut canvas, 1_797_000_000_600.0), Some(16.0));
+}
