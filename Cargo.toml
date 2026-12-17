@@ -35,7 +35,7 @@ raw-window-handle = "0.6"
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # WebGL2 is the fallback where a browser has no WebGPU (owner ruling 2026-11-06): plain scenes draw, no compute.
 wgpu = { version = "26", features = ["webgl", "fragile-send-sync-non-atomic-wasm"] }
-web-sys = { version = "0.3", features = ["Window", "Response", "Headers", "HtmlCanvasElement"] }
+web-sys = { version = "0.3", features = ["Window", "Response", "Headers", "HtmlCanvasElement", "Performance"] }
 
 [dev-dependencies]
 # The kernel the native orb embeds: every workspace crate's tests share its one build (P-036 pins).

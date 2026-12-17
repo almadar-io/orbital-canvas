@@ -108,6 +108,26 @@ pub struct Gathered {
     children: drawable_cache::ChildCaches,
 }
 
+const SEMANTIC_KEYS: [&str; 17] = [
+    "role",
+    "name",
+    "labelledBy",
+    "value",
+    "valueFrom",
+    "checked",
+    "disabled",
+    "focused",
+    "caret",
+    "selectionStart",
+    "selectionEnd",
+    "multiline",
+    "level",
+    "href",
+    "expanded",
+    "owner",
+    "order",
+];
+
 fn invalid(field: &str, detail: impl Into<String>) -> CanvasSceneError {
     CanvasSceneError::InvalidProp {
         field: field.into(),
@@ -767,6 +787,16 @@ fn walk(
     let Some(semantic) = node.get("semantic").filter(|v| v.is_object()) else {
         return Ok(());
     };
+    if let Some(key) = semantic.as_object().and_then(|o| {
+        o.keys()
+            .find(|k| !SEMANTIC_KEYS.contains(&k.as_str()))
+            .cloned()
+    }) {
+        return Err(invalid(
+            &format!("semantic.{key}"),
+            "a semantic node reads only role, name, labelledBy, value, valueFrom, checked, disabled, focused, caret, selectionStart, selectionEnd, multiline, level, href, expanded, owner and order",
+        ));
+    }
     let rect = gathered.regions[region_start..]
         .iter()
         .rev()

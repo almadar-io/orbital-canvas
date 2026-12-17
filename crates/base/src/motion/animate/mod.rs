@@ -43,7 +43,7 @@ pub fn plays_on_packet(animation: &Value) -> bool {
 
 /// The keys an epoch-clock packet animation carries: what a packet [`crate::packet::Keyframe`] moves the same way a
 /// drawable track does.
-const EPOCH_PACKET_KEYS: [&str; 3] = ["opacity", "offsetX", "offsetY"];
+const EPOCH_PACKET_KEYS: [&str; 4] = ["opacity", "offsetX", "offsetY", "frame"];
 
 /// Whether a drawable `startMs` animation can play on the packet's epoch clock instead of the mapper's: a duration,
 /// keyframes naming only opacity and offsets, and every key it names given at both `at: 0` and `at: 1`, so the
@@ -201,6 +201,7 @@ pub(crate) struct Sample {
     pub dash_offset: f32,
     pub offset_x: f32,
     pub offset_y: f32,
+    pub frame: Option<crate::packet::Rect>,
 }
 
 fn bezier(p1: (f32, f32), p2: (f32, f32), x: f32) -> f32 {
@@ -236,6 +237,15 @@ impl Easing {
 
 /// One property's value at `progress`: keyframes naming it, with the rest value standing in at
 /// 0 and 1 when they do not.
+/// The cell of the last keyframe naming one at or before `progress`, the first before any.
+fn stepped_frame(a: &Animation, progress: f32) -> Option<crate::packet::Rect> {
+    let mut cells: Vec<(f32, crate::packet::Rect)> =
+        a.keyframes.iter().filter_map(|k| k.frame.map(|f| (k.offset, f))).collect();
+    cells.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let first = cells.first().map(|c| c.1);
+    cells.iter().rev().find(|c| c.0 <= progress).map(|c| c.1).or(first)
+}
+
 fn track(
     a: &Animation,
     progress: f32,
@@ -281,10 +291,10 @@ impl Animation {
         if epoch_ms <= 0.0 || self.duration_ms <= 0.0 {
             return 1.0;
         }
-        let cycle = ((epoch_ms - start_ms).max(0.0) / self.duration_ms as f64) as f32;
+        let cycle = (epoch_ms - start_ms).max(0.0) / f64::from(self.duration_ms);
         match self.iterations {
-            Some(n) if cycle >= n as f32 => 1.0,
-            _ => cycle - cycle.floor(),
+            Some(n) if cycle >= f64::from(n) => 1.0,
+            _ => (cycle - cycle.floor()) as f32,
         }
     }
 
@@ -361,6 +371,7 @@ impl Animation {
             dash_offset: track(self, progress, 0.0, |k| k.dash_offset),
             offset_x: track(self, progress, 0.0, |k| k.offset_x),
             offset_y: track(self, progress, 0.0, |k| k.offset_y),
+            frame: stepped_frame(self, progress),
         }
     }
 
@@ -383,6 +394,7 @@ struct Xform {
     rotated: bool,
     opacity: f32,
     dash_offset: f32,
+    frame: Option<crate::packet::Rect>,
     scale_strokes: bool,
     /// Whether a scale may stay outside a vector drawing ([`DrawCommand::Faded`]'s placement) instead of being baked.
     scale_layers: bool,
@@ -404,6 +416,7 @@ impl Xform {
             rotated: s.rotate != 0.0,
             opacity: s.opacity,
             dash_offset: s.dash_offset,
+            frame: s.frame,
             scale_strokes: true,
             scale_layers: true,
         }
@@ -421,6 +434,7 @@ impl Xform {
             rotated: radians != 0.0,
             opacity,
             dash_offset: 0.0,
+            frame: None,
             scale_strokes: false,
             scale_layers: false,
         }
@@ -889,7 +903,7 @@ impl Xform {
                 let h = dst.h * self.scale.abs();
                 DrawCommand::Sprite {
                     texture: texture.clone(),
-                    src: *src,
+                    src: self.frame.unwrap_or(*src),
                     dst: crate::packet::Rect {
                         x: center.x - w / 2.0,
                         y: center.y - h / 2.0,
@@ -1082,11 +1096,15 @@ fn play_range(
         return;
     };
     match commands.get_mut(at) {
-        Some(
-            DrawCommand::ClipGroup { commands, .. }
-            | DrawCommand::AdditiveGroup { commands }
-            | DrawCommand::Target { commands, .. },
-        ) => play_range(commands, rest, first, end, f),
+        Some(DrawCommand::ClipGroup { commands, .. } | DrawCommand::AdditiveGroup { commands }) => {
+            play_range(commands, rest, first, end, f)
+        }
+        Some(DrawCommand::Target {
+            commands, content, ..
+        }) => {
+            *content = None;
+            play_range(commands, rest, first, end, f)
+        }
         Some(DrawCommand::SdfBlend {
             first: a,
             second: b,

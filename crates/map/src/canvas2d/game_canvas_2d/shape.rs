@@ -632,6 +632,12 @@ pub(super) fn paint_sdf_shape(
                 live: spec.get("live").and_then(Value::as_bool).unwrap_or(false),
                 since,
                 anchor_ms,
+                at: match spec.get("at").filter(|a| !a.is_null()) {
+                    None => None,
+                    Some(at) => Some(at.as_f64().filter(|a| a.is_finite() && *a >= 0.0).ok_or_else(|| {
+                        invalid("material.at", "is a fixed instant in seconds: a number of 0 or more")
+                    })? as f32),
+                },
                 targets: crate::layer_props::material_targets(spec)?,
             })
         }

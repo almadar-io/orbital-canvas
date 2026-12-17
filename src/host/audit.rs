@@ -162,12 +162,14 @@ fn bare(
                 height,
                 live,
                 commands,
+                ..
             } => kept.push(DrawCommand::Target {
                 id: id.clone(),
                 width: *width,
                 height: *height,
                 live: *live,
                 commands: bare(commands, texts, false, covers, false),
+                content: None,
             }),
             other => kept.push(other.clone()),
         }

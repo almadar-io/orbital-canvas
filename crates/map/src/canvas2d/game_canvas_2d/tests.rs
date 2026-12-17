@@ -3384,6 +3384,31 @@ fn a_semantic_level_outside_one_to_six_or_not_an_integer_is_refused() {
 }
 
 #[test]
+fn a_semantic_key_the_canvas_does_not_read_is_refused_by_name() {
+    for key in ["label", "rol"] {
+        let mut semantic = json!({"role": "img", "name": "Sheet"});
+        semantic[key] = json!("x");
+        let refused =
+            from_props_mapped(&free_props(json!([headed_text(semantic)])), 0.0).unwrap_err();
+        let expected = format!("semantic.{key}");
+        assert!(
+            matches!(&refused, CanvasSceneError::InvalidProp { field, .. } if *field == expected),
+            "{key}: {refused:?}"
+        );
+    }
+    let (_, every) = from_props_mapped(
+        &free_props(json!([headed_text(json!({
+            "role": "textbox", "name": "Note", "value": "hi", "checked": false, "disabled": false,
+            "focused": true, "caret": 1, "selectionStart": 0, "selectionEnd": 1, "multiline": false,
+            "level": null, "href": "", "expanded": null, "owner": "", "order": 2
+        }))])),
+        0.0,
+    )
+    .unwrap();
+    assert_eq!(every.semantic.len(), 1, "control: every key the canvas reads is accepted");
+}
+
+#[test]
 fn a_link_semantic_carries_its_href_and_no_href_is_none() {
     let (_, gathered) = from_props_mapped(
         &free_props(json!([headed_text(
@@ -5440,4 +5465,74 @@ fn a_run_of_changed_groups_maps_each_scene_as_a_walk_would() {
             assert_eq!(cache.reused_children, *n, "{what}");
         }
     }
+}
+
+fn sheet_props(keyframes: Value) -> Value {
+    let sheet = format!(
+        "data:image/svg+xml,{}",
+        "<svg xmlns='http://www.w3.org/2000/svg' width='32' height='36'/>"
+            .bytes()
+            .map(|byte| format!("%{byte:02X}"))
+            .collect::<String>()
+    );
+    free_props(json!([{"type": "draw-sprite", "position": {"x": 0, "y": 0}, "width": 16, "height": 24,
+        "asset": {"url": sheet}, "frame": {"x": 0, "y": 12, "w": 8, "h": 12},
+        "animation": {"startMs": 5000, "durationMs": 800, "loop": true, "keyframes": keyframes}}]))
+}
+
+fn sprite_src_x(packet: &GameRenderPacket) -> f32 {
+    packet
+        .draw_commands
+        .iter()
+        .find_map(|command| match command {
+            DrawCommand::Sprite { src, .. } => Some(src.x),
+            _ => None,
+        })
+        .expect("sprite")
+}
+
+#[test]
+fn a_start_ms_sheet_animation_on_a_sprite_is_mapped_once_and_stepped_by_the_packet() {
+    let props = sheet_props(json!([
+        {"at": 0, "frame": {"x": 0, "y": 12, "w": 8, "h": 12}}, {"at": 0.5, "frame": {"x": 8, "y": 12, "w": 8, "h": 12}}, {"at": 1, "frame": {"x": 8, "y": 12, "w": 8, "h": 12}}
+    ]));
+    let packet = from_props_at(&props, 5100.0).unwrap();
+    assert!(
+        matches!(packet.animations.as_slice(), [orbital_canvas_base::packet::Animation {
+            clock: orbital_canvas_base::packet::AnimationClock::Epoch { start_ms }, ..
+        }] if *start_ms == 5000.0),
+        "{:?}",
+        packet.animations
+    );
+    assert!(
+        !has_started_animation(&json!({"type": "canvas", "drawables": props["drawables"].clone()})),
+        "nothing left for a re-map"
+    );
+    assert_eq!(sprite_src_x(&drawn_at(&props, 5100.0)), 0.0);
+    assert_eq!(sprite_src_x(&drawn_at(&props, 5500.0)), 8.0);
+    assert_eq!(sprite_src_x(&drawn_at(&props, 5900.0)), 0.0, "the loop wraps");
+}
+
+#[test]
+fn control_a_sheet_animation_that_also_scales_stays_with_the_mapper() {
+    let props = sheet_props(json!([
+        {"at": 0, "frame": {"x": 0, "y": 12, "w": 8, "h": 12}, "scale": 1}, {"at": 1, "frame": {"x": 8, "y": 12, "w": 8, "h": 12}, "scale": 2}
+    ]));
+    assert!(from_props_at(&props, 5100.0).unwrap().animations.is_empty());
+}
+
+#[test]
+fn a_material_at_a_fixed_instant_carries_it_and_a_negative_one_is_refused() {
+    const WGSL: &str = "fn shade(px: Pixel) -> vec4<f32> { return vec4<f32>(px.time, 0.0, 0.0, 1.0); }";
+    let at_of = |material: Value| {
+        let packet = from_props(&free_props(json!([rect_shape(json!({"material": material}))]))).unwrap();
+        match sdf_commands(&packet).as_slice() {
+            [DrawCommand::Sdf { material: Some(m), .. }] => m.at,
+            other => panic!("one material shape, got {other:?}"),
+        }
+    };
+    assert_eq!(at_of(json!({"wgsl": WGSL, "at": 1.5})), Some(1.5));
+    assert_eq!(at_of(json!({"wgsl": WGSL})), None, "control: no instant");
+    let bad = from_props(&free_props(json!([rect_shape(json!({"material": {"wgsl": WGSL, "at": -1}}))]))).unwrap_err();
+    assert!(matches!(&bad, CanvasSceneError::InvalidProp { field, .. } if field == "material.at"), "{bad:?}");
 }

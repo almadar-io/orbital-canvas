@@ -72,6 +72,8 @@ pub(super) struct Segment {
     pinned: Vec<(usize, usize)>,
     animations: Vec<orbital_canvas_base::packet::Animation>,
     live_scenes3d: Vec<LiveScene3d>,
+    /// The assets its walk asked for, noted again when it is replayed.
+    assets: Vec<String>,
     /// The clock it was walked at (infinite when the scene had settled), and the instant it stops moving with the
     /// clock (`None` when it never does): walked before that instant, its output is that clock's alone.
     walked_at: f64,
@@ -159,6 +161,7 @@ fn append(segment: &Segment, gathered: &mut Gathered, out: &mut Vec<DrawCommand>
         a
     }));
     gathered.live_scenes3d.extend(segment.live_scenes3d.iter().cloned());
+    orbital_canvas_paint::asset::note_asked(&segment.assets);
 }
 
 /// Walk `node` with `walk`, keeping its own texts and label references apart, and the segment it produced (`None`
@@ -181,7 +184,7 @@ fn walk_kept(
     let labelled = std::mem::take(&mut gathered.labelled);
     let valued = std::mem::take(&mut gathered.valued);
     gathered.children.frames.push(ChildFrame { previous: children, next: HashMap::default() });
-    let walked = walk(gathered, out);
+    let (walked, assets) = orbital_canvas_paint::asset::record_asked(|| walk(gathered, out));
     let frame = gathered.children.frames.pop().unwrap_or_default();
     let own_texts = std::mem::replace(&mut gathered.texts, texts);
     let own_labelled = std::mem::replace(&mut gathered.labelled, labelled);
@@ -214,6 +217,7 @@ fn walk_kept(
             })
             .collect(),
         live_scenes3d: gathered.live_scenes3d[at.live..].to_vec(),
+        assets,
         walked_at,
         moves_until,
         children: frame.next,

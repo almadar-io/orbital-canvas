@@ -88,6 +88,7 @@ impl SdfInstance {
         let mut a = [0.0; 4];
         let mut b = [0.0; 4];
         let since = material.as_ref().map_or(0.0, |m| m.since);
+        let fixed = material.as_ref().and_then(|m| m.at).map_or(0.0, |at| at + 1.0);
         if let Some(m) = material {
             for (i, v) in m.params.iter().take(8).enumerate() {
                 if i < 4 {
@@ -109,7 +110,7 @@ impl SdfInstance {
             shadow_color,
             a,
             b,
-            [since, 0.0, 0.0, 0.0],
+            [since, 0.0, 0.0, fixed],
         ];
         Some((Self(slots), material.as_ref()))
     }
@@ -223,6 +224,7 @@ pub(crate) struct SdfPass {
     frames_used: usize,
     /// The material pipelines made since the frame began, held to the renderer's budget.
     made_this_frame: usize,
+    made: u64,
     #[cfg(test)]
     aux_made: usize,
     #[cfg(test)]
@@ -351,6 +353,7 @@ impl SdfPass {
             frames: Vec::new(),
             frames_used: 0,
             made_this_frame: 0,
+            made: 0,
             #[cfg(test)]
             aux_made: 0,
             #[cfg(test)]
@@ -482,6 +485,7 @@ impl SdfPass {
         self.made_this_frame += 1;
         let wgsl = wgsl.ok_or_else(|| "sdf pipeline has no WGSL".to_string())?;
         check_material(wgsl)?;
+        self.made += 1;
         let pipeline = build_pipeline(
             device,
             &self.pipeline_layout,
@@ -492,6 +496,11 @@ impl SdfPass {
         );
         self.pipelines.insert(key, pipeline);
         Ok(true)
+    }
+
+    /// Material pipelines built since the pass was made.
+    pub(crate) fn made(&self) -> u64 {
+        self.made
     }
 
     pub(crate) fn pipeline(&self, key: u64) -> Option<&wgpu::RenderPipeline> {

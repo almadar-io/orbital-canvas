@@ -119,6 +119,8 @@ pub struct SharedDeviceRenderer {
     vertex_arena: Option<wgpu::Buffer>,
     /// How many new 2D material pipelines one frame makes; none means every one it draws.
     new_materials_per_frame: Option<usize>,
+    /// Render targets painted (not kept) since the renderer was made, and their pixels.
+    targets_painted: (u64, u64),
     /// A material of the last frame waited for its pipeline ([`Self::set_new_materials_per_frame`]).
     materials_pending: bool,
     #[cfg(test)]
@@ -230,6 +232,7 @@ impl SharedDeviceRenderer {
             material_error: None,
             vertex_arena: None,
             new_materials_per_frame: None,
+            targets_painted: (0, 0),
             materials_pending: false,
             #[cfg(test)]
             vertex_buffers_made: 0,
@@ -426,6 +429,16 @@ impl SharedDeviceRenderer {
     /// their making over frames; the rest wait and draw once made. None makes every one a frame draws.
     pub fn set_new_materials_per_frame(&mut self, most: Option<usize>) {
         self.new_materials_per_frame = most;
+    }
+
+    /// Render targets painted since the renderer was made and their pixels; a target that kept its texture counts none.
+    pub fn targets_painted(&self) -> (u64, u64) {
+        self.targets_painted
+    }
+
+    /// Material pipelines built since the renderer was made: each is a shader compile on the GPU.
+    pub fn materials_made(&self) -> u64 {
+        self.sdf.as_ref().map_or(0, |p| p.made())
     }
 
     /// Whether a material of the last frame waited for its pipeline: the host asks for another frame.
@@ -704,8 +717,16 @@ impl SharedDeviceRenderer {
                     height: target_h,
                     live,
                     commands,
+                    content,
                 } => {
-                    self.paint_target(id, (*target_w, *target_h), density, *live, commands, packet);
+                    let target = targets::TargetPaint {
+                        id,
+                        points: (*target_w, *target_h),
+                        live: *live,
+                        commands,
+                        content: *content,
+                    };
+                    self.paint_target(target, density, packet);
                 }
                 DrawCommand::Text { halo: None, .. } => {
                     self.flush_vector_run(&mut vector_run, packet, target, &mut draws);

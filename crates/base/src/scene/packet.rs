@@ -166,6 +166,9 @@ pub struct Keyframe {
     pub offset_x: Option<f32>,
     #[serde(default)]
     pub offset_y: Option<f32>,
+    /// The sprite-sheet cell every sprite in the range shows from this keyframe on (stepped, never blended).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<Rect>,
 }
 
 /// A CSS keyframe animation over `draw_commands[first..end]`, in the host's clock time. Inside a group that folded
@@ -520,6 +523,10 @@ pub struct SdfMaterial {
     /// `since` from it again at every frame, so an anchored material needs no new mapping to move.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor_ms: Option<f64>,
+    /// A fixed instant in seconds: `Pixel.time` and `Pixel.since` both read it whatever the clocks, so the material
+    /// draws one frame of its animation (a bake draws each sheet cell this way).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<f32>,
     /// Ids of render targets (`DrawCommand::Target`) the material samples; the first is `target_a` at `@group(1)`.
     #[serde(default)]
     pub targets: Vec<String>,
@@ -714,6 +721,9 @@ pub enum DrawCommand {
         #[serde(default)]
         live: bool,
         commands: Vec<DrawCommand>,
+        /// A hash of `commands` taken once where the scene walk built them, so a frame need not hash them again.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        content: Option<u64>,
     },
     /// Draw a vector path: filled, stroked, or both (fill first). Rasterized
     /// anti-aliased in the vector layer.

@@ -120,12 +120,63 @@ fn dims() -> &'static RwLock<HashMap<String, Option<(u32, u32)>>> {
     DIMS.get_or_init(Default::default)
 }
 
+thread_local! {
+    static ASKED: std::cell::RefCell<Vec<Vec<String>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Run `f` and answer the assets it asked for, in order and once each: every [`ensure_asset`] made while it runs, and
+/// every [`note_asked`] (a kept output replayed instead of walked). Scopes nest: an ask is noted in each open one.
+pub fn record_asked<R>(f: impl FnOnce() -> R) -> (R, Vec<String>) {
+    ASKED.with(|scopes| scopes.borrow_mut().push(Vec::new()));
+    let result = f();
+    let asked = ASKED.with(|scopes| scopes.borrow_mut().pop().unwrap_or_default());
+    (result, asked)
+}
+
+/// Note `urls` as asked for in every open [`record_asked`] scope, as walking their drawable again would.
+pub fn note_asked(urls: &[String]) {
+    urls.iter().for_each(|url| note(url));
+}
+
+fn note(url: &str) {
+    ASKED.with(|scopes| {
+        for scope in scopes.borrow_mut().iter_mut() {
+            if !scope.iter().any(|u| u == url) {
+                scope.push(url.to_string());
+            }
+        }
+    });
+}
+
+/// Where one asked-for asset stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssetState {
+    /// Its fetch has not completed.
+    Pending,
+    /// Fetched and paintable.
+    Ready,
+    /// Its fetch or image decode failed: it cannot paint.
+    Failed,
+}
+
+/// Where `url` stands now.
+pub fn asset_state(url: &str) -> AssetState {
+    if fetch_failed(url) || image_failed(url) {
+        AssetState::Failed
+    } else if asset_bytes(url).is_some() {
+        AssetState::Ready
+    } else {
+        AssetState::Pending
+    }
+}
+
 /// Schedule a fetch for `url` if it is unknown to the cache. Idempotent and
 /// cheap — intended to be called once per drawable per frame.
 pub fn ensure_asset(url: &str) {
     if url.is_empty() {
         return;
     }
+    note(url);
     {
         let map = cache().read().expect("asset cache poisoned");
         if map.contains_key(url) {

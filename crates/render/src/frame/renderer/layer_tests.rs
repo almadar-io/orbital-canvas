@@ -110,6 +110,7 @@ fn material(wgsl: &str, targets: &[&str]) -> SdfMaterial {
         live: false,
         since: 0.0,
         anchor_ms: None,
+        at: None,
         targets: targets.iter().map(|t| (*t).to_owned()).collect(),
     }
 }
@@ -295,6 +296,7 @@ fn target(id: &str, color: [f32; 4]) -> DrawCommand {
         height: 16,
         live: false,
         commands: vec![quad(0.0, 0.0, 16.0, 16.0, color)],
+        content: None,
     }
 }
 
@@ -419,6 +421,37 @@ fn a_target_repaints_when_its_children_change_and_keeps_its_texture_when_they_do
 }
 
 #[test]
+fn painting_a_target_counts_its_pixels_and_keeping_its_texture_counts_none() {
+    let Some(mut r) = renderer() else { return };
+    assert_eq!(
+        r.targets_painted(),
+        (0, 0),
+        "edge: nothing painted before a frame"
+    );
+    if draw(&mut r, &frame(vec![target("t", GREEN), reader("t")]), 64).is_none() {
+        return;
+    }
+    let (count, pixels) = r.targets_painted();
+    assert_eq!(count, 1, "one target painted");
+    assert!(
+        pixels >= 16 * 16,
+        "at least its logical size in pixels: {pixels}"
+    );
+    draw(&mut r, &frame(vec![target("t", GREEN), reader("t")]), 64);
+    assert_eq!(
+        r.targets_painted(),
+        (1, pixels),
+        "control: a kept texture paints nothing"
+    );
+    draw(&mut r, &frame(vec![target("t", RED), reader("t")]), 64);
+    assert_eq!(
+        r.targets_painted(),
+        (2, 2 * pixels),
+        "changed children paint again"
+    );
+}
+
+#[test]
 fn a_material_samples_its_target_as_target_a() {
     let Some(mut r) = renderer() else { return };
     let wgsl = "fn shade(px: Pixel) -> vec4<f32> { return textureSampleLevel(target_a, target_sampler, px.uv, 0.0); }";
@@ -513,6 +546,7 @@ fn split_target(id: &str) -> DrawCommand {
             quad(0.0, 0.0, 8.0, 16.0, GREEN),
             quad(8.0, 0.0, 8.0, 16.0, WHITE),
         ],
+        content: None,
     }
 }
 

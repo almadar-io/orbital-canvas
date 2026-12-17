@@ -796,6 +796,7 @@ fn a_kept_scene_paints_as_its_whole_text_and_converts_only_the_drawables_the_ker
 
 #[test]
 fn a_drawable_the_kernel_rebuilt_equal_is_shared_with_the_last_scene_and_replayed() {
+    let _assets = hold_assets();
     use orbital_core_base::value::{Shared, Value as K};
     let shade = K::String(Shared::new("fn shade(px: Pixel) -> vec4<f32> { return px.color * 0.5; }".to_string()));
     let frame = {
@@ -861,6 +862,7 @@ fn a_shapes_held_material_is_kept_by_reference_and_paints_as_its_text() {
 
 #[test]
 fn a_scene_read_from_text_walks_its_changed_drawables_without_comparing_and_a_parsed_scene_still_compares() {
+    let _assets = hold_assets();
     let reordered = text_scene("one").replace(r#""type":"draw-shape","id":"box""#, r#""id":"box","type":"draw-shape""#);
     let mut from_text = SceneHost::new();
     from_text.set_scene_text(&text_scene("one")).unwrap();
@@ -1169,6 +1171,7 @@ fn frames_asked(r: &mut SceneHost, ticks: impl IntoIterator<Item = f64>) -> usiz
 
 #[test]
 fn a_live_material_at_a_declared_rate_asks_for_frames_only_at_that_rate() {
+    let _assets = hold_assets();
     let sixty = (1..=60).map(|n| 1000.0 + f64::from(n) * 1000.0 / 60.0);
     let mut paced = SceneHost::new();
     paced.set_scene(live_at_rate(Some(15.0))).unwrap();
@@ -1215,6 +1218,7 @@ fn a_refused_scene_leaves_the_springs_as_they_were() {
 
 #[test]
 fn a_live_material_inside_a_group_marks_the_scene_live() {
+    let _assets = hold_assets();
     let scene = |live: bool| {
         serde_json::json!({
             "type": "canvas", "mode": "2d", "projection": "free", "scale": 1.0,
@@ -1450,9 +1454,7 @@ fn a_plain_tap_selects_and_a_read_only_plan_does_not_drag() {
 
 #[test]
 fn settling_assets_remaps_a_scene_whose_sprite_sheet_was_still_loading() {
-    let _assets = ASSET_GENERATION_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let _assets = hold_assets();
     let dir = std::env::temp_dir().join("orbital-canvas-settle-test");
     std::fs::create_dir_all(&dir).expect("tempdir");
     image::RgbaImage::from_pixel(32, 32, image::Rgba([10, 200, 90, 255]))
@@ -1719,9 +1721,7 @@ fn shared_device_renderer_golden_packet_is_non_blank() {
 /// upload + draw through the textured pipeline onto the target.
 #[test]
 fn shared_device_renderer_draws_fetched_sprite() {
-    let _assets = ASSET_GENERATION_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let _assets = hold_assets();
     let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
         backends: wgpu::Backends::all(),
         flags: wgpu::InstanceFlags::default(),
@@ -1883,9 +1883,7 @@ fn an_animated_scene_asks_for_frames_and_reduced_motion_stops_them() {
 
 #[test]
 fn a_static_scene_runs_no_frame_loop() {
-    let _assets = ASSET_GENERATION_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let _assets = hold_assets();
     let mut r = Canvas::new_headless().unwrap();
     r.set_scene(serde_json::json!({"type": "svg-ring", "r": 30}))
         .unwrap();
@@ -1971,9 +1969,7 @@ fn wants_frames_while_particles_live_and_not_after() {
 
 #[test]
 fn a_text_reveal_wants_frames_while_it_runs_and_not_after() {
-    let _assets = ASSET_GENERATION_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let _assets = hold_assets();
     assert!(painted_glyphs(&reveal_host(500.0, true)).is_empty());
     assert!(
         reveal_host(500.0, true).wants_frames(),
@@ -2779,9 +2775,7 @@ fn the_semantic_tree_follows_the_scroll_except_fixed_nodes() {
 
 #[test]
 fn the_offset_reaches_the_program_at_most_once_per_report_interval_and_trails_the_last_move() {
-    let _assets = ASSET_GENERATION_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let _assets = hold_assets();
     let mut r = SceneHost::new();
     r.set_scene(scroll_scene(true)).unwrap();
     r.set_clock(1000.0);
@@ -4680,4 +4674,358 @@ fn a_kept_frame_draws_as_a_fresh_frame_across_clocks_and_a_new_scene() {
         page.frame_packet().unwrap().draw_commands.len() < page.whole_frame_packet().unwrap().draw_commands.len(),
         "control: the far command is cut"
     );
+}
+
+fn chunk_in_view(view_x: f64) -> serde_json::Value {
+    chunk_in_view_filled(view_x, "#ff0000")
+}
+
+fn chunk_in_view_filled(view_x: f64, fill: &str) -> serde_json::Value {
+    serde_json::json!({
+        "type": "canvas", "mode": "2d", "projection": "free", "camera": {"zoom": 1},
+        "origins": {"view": {"x": view_x, "y": 50, "scale": 1}},
+        "drawables": [{"type": "draw-group", "id": "in:chunk", "origin": "view", "position": {"x": 0, "y": 0}, "items": [
+            {"type": "draw-group", "id": "chunk:t", "position": {"x": 0, "y": 0}, "target": {"id": "chunk", "width": 40, "height": 40},
+             "items": [{"type": "draw-shape", "id": "tile", "shape": "rect", "anchor": "top-left",
+                "position": {"x": 4, "y": 4}, "width": 10, "height": 10, "fill": fill}]},
+            {"type": "draw-sprite", "id": "chunk:s", "texture": "target:chunk", "anchor": "top-left",
+             "position": {"x": 0, "y": 0}, "width": 40, "height": 40}]}]
+    })
+}
+
+fn target_and_sprite(host: &SceneHost) -> (serde_json::Value, serde_json::Value) {
+    let drawn = serde_json::to_value(host.with_frame_packet(|p| p.clone()).unwrap()).unwrap();
+    let commands = drawn["draw_commands"].as_array().unwrap().clone();
+    let target = commands
+        .iter()
+        .find(|c| c["kind"] == "Target")
+        .cloned()
+        .unwrap();
+    let sprite = commands
+        .iter()
+        .find(|c| c["kind"] == "Sprite")
+        .cloned()
+        .unwrap();
+    (target, sprite)
+}
+
+#[test]
+fn a_target_in_a_camera_origin_keeps_its_contents_while_the_camera_pans_and_only_its_sprite_moves()
+{
+    let mut host = SceneHost::new();
+    host.set_scene(chunk_in_view(100.0)).unwrap();
+    let (before, sprite_before) = target_and_sprite(&host);
+    host.set_scene(chunk_in_view(160.0)).unwrap();
+    let (after, sprite_after) = target_and_sprite(&host);
+    assert_eq!(
+        before, after,
+        "a pan leaves the target's contents, and so its content hash, as they were"
+    );
+    assert_ne!(
+        sprite_before, sprite_after,
+        "control: the sprite that composites the target moves with the camera"
+    );
+    assert!(
+        before["content"].is_u64(),
+        "the walk keys the target's contents once: {before}"
+    );
+    host.set_scene(chunk_in_view_filled(160.0, "#00ff00"))
+        .unwrap();
+    let (recoloured, _) = target_and_sprite(&host);
+    assert_ne!(
+        before["content"], recoloured["content"],
+        "control: other contents, another key"
+    );
+}
+
+#[test]
+fn a_scene_put_into_a_target_drops_that_target_content_key_and_the_keys_around_it() {
+    let mut host = SceneHost::new();
+    host.set_viewport(800, 600);
+    host.set_scene(board_3d()).unwrap();
+    let scene = host
+        .frame_packet()
+        .unwrap()
+        .draw_commands
+        .iter()
+        .find_map(|c| match c {
+            packet::DrawCommand::Scene3D { scene } => Some(scene.as_ref().clone()),
+            _ => None,
+        })
+        .unwrap();
+    let keyed = |id: &str, commands: Vec<packet::DrawCommand>| packet::DrawCommand::Target {
+        id: id.into(),
+        width: 8,
+        height: 8,
+        live: false,
+        commands,
+        content: Some(7),
+    };
+    let mut commands = vec![
+        keyed("outer", vec![keyed("inner", Vec::new())]),
+        keyed("other", Vec::new()),
+    ];
+    assert!(frame::replace_target_scene(&mut commands, "inner", scene));
+    let key = |c: &packet::DrawCommand| match c {
+        packet::DrawCommand::Target {
+            content, commands, ..
+        } => (*content, commands.first().cloned()),
+        _ => panic!("a target"),
+    };
+    let (outer, inner) = key(&commands[0]);
+    assert_eq!(outer, None, "a target holding the replaced one changed too");
+    assert_eq!(
+        key(&inner.unwrap()).0,
+        None,
+        "the replaced target's children are new"
+    );
+    assert_eq!(
+        key(&commands[1]).0,
+        Some(7),
+        "control: a target elsewhere keeps its key"
+    );
+}
+
+const ASSET_PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+const ASSET_BROKEN: &str = "data:image/png;base64,!!!";
+
+fn asset_sprite(id: &str, url: &str) -> serde_json::Value {
+    serde_json::json!({"type": "draw-sprite", "id": id, "anchor": "top-left", "position": {"x": 0, "y": 0},
+        "width": 10, "height": 10, "asset": {"url": url}})
+}
+
+#[test]
+fn a_declared_assets_event_reports_the_images_the_scene_asks_for_once_and_on_change() {
+    let _assets = hold_assets();
+    let mut r = host_with(serde_json::json!({"assetsEvent": "ASSETS",
+        "drawables": [asset_sprite("a", ASSET_PNG), asset_sprite("b", ASSET_BROKEN)]}));
+    let sent = r.take_scene_events();
+    let assets: Vec<_> = sent.iter().filter(|e| e.event == "ASSETS").collect();
+    assert_eq!(assets.len(), 1, "one report: {sent:?}");
+    assert_eq!(
+        assets[0].payload,
+        serde_json::json!({"total": 2, "ready": 1, "failed": 1, "pending": 0})
+    );
+    let node = r.scene().unwrap();
+    r.set_scene(node.clone()).unwrap();
+    assert!(
+        !events(&mut r).contains(&"ASSETS".to_string()),
+        "the same counts: nothing"
+    );
+    let mut one = node;
+    one["drawables"] = serde_json::json!([asset_sprite("a", ASSET_PNG)]);
+    r.set_scene(one).unwrap();
+    assert_eq!(
+        r.take_scene_events()
+            .into_iter()
+            .find(|e| e.event == "ASSETS")
+            .map(|e| e.payload),
+        Some(serde_json::json!({"total": 1, "ready": 1, "failed": 0, "pending": 0})),
+        "a removed image leaves the count"
+    );
+}
+
+#[test]
+fn an_unchanged_drawable_replayed_from_the_cache_still_counts_its_image() {
+    let _assets = hold_assets();
+    let mut r = host_with(serde_json::json!({"assetsEvent": "ASSETS",
+        "drawables": [asset_sprite("a", ASSET_PNG), asset_sprite("b", ASSET_BROKEN)]}));
+    let mut node = r.scene().unwrap();
+    r.set_scene(node.clone()).unwrap();
+    r.take_scene_events();
+    node["drawables"][1] = asset_sprite("b", ASSET_PNG);
+    r.set_scene(node).unwrap();
+    assert!(r.memory.drawables.reused >= 1, "`a` was replayed, not walked");
+    assert_eq!(
+        r.take_scene_events()
+            .into_iter()
+            .find(|e| e.event == "ASSETS")
+            .map(|e| e.payload),
+        Some(serde_json::json!({"total": 1, "ready": 1, "failed": 0, "pending": 0})),
+        "`a` is replayed, `b` now names the same image: one image, ready"
+    );
+}
+
+#[test]
+fn control_a_scene_without_an_assets_event_reports_no_images() {
+    let _assets = hold_assets();
+    let mut r = host_with(serde_json::json!({"drawables": [asset_sprite("a", ASSET_PNG)]}));
+    assert!(!events(&mut r).contains(&"ASSETS".to_string()));
+}
+
+#[test]
+fn a_wall_clock_epoch_steps_a_sheet_sprite_in_the_host() {
+    let Ok(mut canvas) = Canvas::new_headless() else { return };
+    canvas.set_motion(true);
+    canvas.set_viewport(32, 32);
+    canvas
+        .set_scene(serde_json::json!({
+            "type": "canvas", "mode": "2d", "projection": "free", "scale": 1.0,
+            "backgroundColor": "#00000000",
+            "drawables": [{
+                "type": "draw-sprite", "id": "s", "position": {"x": 0, "y": 0}, "width": 16, "height": 16,
+                "asset": {"url": ASSET_PNG}, "frame": {"x": 0, "y": 0, "w": 16, "h": 16},
+                "animation": {"startMs": 0, "durationMs": 1000, "loop": true,
+                    "keyframes": [
+                        {"at": 0, "frame": {"x": 0, "y": 0, "w": 16, "h": 16}},
+                        {"at": 0.5, "frame": {"x": 16, "y": 0, "w": 16, "h": 16}},
+                        {"at": 1, "frame": {"x": 16, "y": 0, "w": 16, "h": 16}}
+                    ]}
+            }]
+        }))
+        .unwrap();
+    canvas.settle_assets(std::time::Duration::from_secs(2));
+    let src_x = |canvas: &mut Canvas, epoch: f64| {
+        canvas.set_epoch_clock(epoch);
+        let packet = canvas.frame_packet().unwrap();
+        let x = packet.draw_commands.iter().find_map(|command| match command {
+            DrawCommand::Sprite { src, .. } => Some(src.x),
+            _ => None,
+        });
+        (x, canvas.wants_frames())
+    };
+    assert_eq!(src_x(&mut canvas, 1_797_000_000_300.0), (Some(0.0), true));
+    assert_eq!(src_x(&mut canvas, 1_797_000_000_600.0), (Some(16.0), true));
+}
+
+fn sprite_src_x(commands: &[DrawCommand]) -> Option<f32> {
+    use DrawCommand::*;
+    for command in commands {
+        match command {
+            Sprite { src, .. } => return Some(src.x),
+            ClipGroup { commands, .. }
+            | AdditiveGroup { commands }
+            | Target { commands, .. }
+            | Faded { commands, .. }
+            | Shadow { commands, .. } => {
+                if let Some(x) = sprite_src_x(commands) {
+                    return Some(x);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+#[test]
+fn a_kept_scene_plays_a_sheet_sprite_animation() {
+    use orbital_core_base::value::Value as K;
+    let Ok(mut canvas) = Canvas::new_headless() else { return };
+    canvas.set_motion(true);
+    canvas.set_viewport(32, 32);
+    let node = serde_json::json!({
+        "type": "canvas", "mode": "2d", "projection": "free", "scale": 1.0,
+        "backgroundColor": "#00000000", "origins": {"card": {"x": 50, "y": 50, "clip": {"x": 0, "y": 0, "width": 32, "height": 32}}},
+        "drawables": [{"type": "draw-group", "position": {"x": 0, "y": 0}, "origin": "card", "animation": {"startMs": 0, "durationMs": 1000000, "loop": true, "keyframes": [{"at": 0, "opacity": 1}, {"at": 1, "opacity": 0.5}]}, "items": [{
+            "type": "draw-sprite", "id": "s", "position": {"x": 0, "y": 0}, "width": 16, "height": 16,
+            "asset": {"url": ASSET_PNG}, "frame": {"x": 0, "y": 0, "w": 16, "h": 16},
+            "animation": {"startMs": 0, "durationMs": 1000, "loop": true,
+                "keyframes": [
+                    {"at": 0, "frame": {"x": 0, "y": 0, "w": 16, "h": 16}},
+                    {"at": 0.5, "frame": {"x": 16, "y": 0, "w": 16, "h": 16}},
+                    {"at": 1, "frame": {"x": 16, "y": 0, "w": 16, "h": 16}}
+                ]}
+        }]}]
+    });
+    let props: K = serde_json::from_value(node.clone()).unwrap();
+    let list = match &props {
+        K::Object(p) => p.get("drawables").cloned().unwrap(),
+        _ => unreachable!(),
+    };
+    let mut frame = node.clone();
+    frame.as_object_mut().unwrap().remove("drawables");
+    canvas.set_scene_kept(&frame.to_string(), &list).unwrap();
+    canvas.settle_assets(std::time::Duration::from_secs(2));
+    canvas.set_scene_kept(&frame.to_string(), &list).unwrap();
+    canvas.settle_assets(std::time::Duration::from_secs(2));
+    let src_x = |canvas: &mut Canvas, epoch: f64| {
+        canvas.set_epoch_clock(epoch);
+        let packet = canvas.frame_packet().unwrap();
+        sprite_src_x(&packet.draw_commands)
+    };
+    assert_eq!(src_x(&mut canvas, 1_797_000_000_300.0), Some(0.0));
+    assert_eq!(src_x(&mut canvas, 1_797_000_000_600.0), Some(16.0));
+    let presented = |canvas: &mut Canvas, epoch: f64| {
+        canvas.set_epoch_clock(epoch);
+        canvas
+            .with_frame_packet(|packet| sprite_src_x(&packet.draw_commands))
+            .flatten()
+    };
+    assert_eq!(presented(&mut canvas, 1_797_000_000_300.0), Some(0.0));
+    assert_eq!(presented(&mut canvas, 1_797_000_000_600.0), Some(16.0));
+}
+
+#[test]
+fn a_lone_sprite_epoch_animation_plays_through_the_host_frame() {
+    let Ok(mut canvas) = Canvas::new_headless() else { return };
+    canvas.set_motion(true);
+    canvas.set_viewport(32, 32);
+    canvas
+        .set_scene(serde_json::json!({
+            "type": "canvas", "mode": "2d", "projection": "free", "scale": 1.0,
+            "backgroundColor": "#00000000",
+            "drawables": [{
+                "type": "draw-sprite", "id": "s", "position": {"x": 0, "y": 0}, "width": 16, "height": 16,
+                "asset": {"url": ASSET_PNG}, "frame": {"x": 0, "y": 0, "w": 16, "h": 16},
+                "animation": {"startMs": 0, "durationMs": 1000, "loop": true,
+                    "keyframes": [
+                        {"at": 0, "frame": {"x": 0, "y": 0, "w": 16, "h": 16}},
+                        {"at": 0.5, "frame": {"x": 16, "y": 0, "w": 16, "h": 16}},
+                        {"at": 1, "frame": {"x": 16, "y": 0, "w": 16, "h": 16}}
+                    ]}
+            }]
+        }))
+        .unwrap();
+    canvas.settle_assets(std::time::Duration::from_secs(2));
+    let shown = |canvas: &mut Canvas, epoch: f64| {
+        canvas.set_epoch_clock(epoch);
+        canvas
+            .with_frame_packet(|packet| sprite_src_x(&packet.draw_commands))
+            .flatten()
+    };
+    canvas.set_epoch_clock(1_797_000_000_300.0);
+    assert!(canvas.wants_frames());
+    assert_eq!(shown(&mut canvas, 1_797_000_000_300.0), Some(0.0));
+    assert_eq!(shown(&mut canvas, 1_797_000_000_600.0), Some(16.0));
+}
+
+#[test]
+fn a_clipped_sheet_sprite_animation_survives_the_scroll_frames_view_cut() {
+    let Ok(mut canvas) = Canvas::new_headless() else { return };
+    canvas.set_motion(true);
+    canvas.set_viewport(32, 32);
+    canvas
+        .set_scene(serde_json::json!({
+            "type": "canvas", "mode": "2d", "projection": "free", "scale": 1.0,
+            "backgroundColor": "#00000000",
+            "scroll": {"height": 600},
+            "origins": {"card": {"x": 0, "y": 0, "scale": 1, "clip": {"x": 0, "y": 0, "width": 32, "height": 32}}},
+            "drawables": [{
+                "type": "draw-group", "id": "card", "position": {"x": 0, "y": 0}, "origin": "card",
+                "items": [
+                    {"type": "draw-shape", "shape": "rect", "position": {"x": 0, "y": 0}, "width": 2, "height": 2, "fill": "#111111"},
+                    {"type": "draw-shape", "shape": "rect", "position": {"x": 2, "y": 0}, "width": 2, "height": 2, "fill": "#222222"},
+                    {"type": "draw-shape", "shape": "rect", "position": {"x": 4, "y": 0}, "width": 2, "height": 2, "fill": "#333333"},
+                    {"type": "draw-shape", "shape": "rect", "position": {"x": 6, "y": 0}, "width": 2, "height": 2, "fill": "#444444"},
+                    {"type": "draw-sprite", "id": "s", "position": {"x": 0, "y": 0}, "width": 16, "height": 16,
+                        "asset": {"url": ASSET_PNG}, "frame": {"x": 0, "y": 0, "w": 16, "h": 16},
+                        "animation": {"startMs": 0, "durationMs": 1000, "loop": true,
+                            "keyframes": [
+                                {"at": 0, "frame": {"x": 0, "y": 0, "w": 16, "h": 16}},
+                                {"at": 0.5, "frame": {"x": 16, "y": 0, "w": 16, "h": 16}},
+                                {"at": 1, "frame": {"x": 16, "y": 0, "w": 16, "h": 16}}
+                            ]}
+                    }
+                ]
+            }]
+        }))
+        .unwrap();
+    canvas.settle_assets(std::time::Duration::from_secs(2));
+    let shown = |canvas: &mut Canvas, epoch: f64| {
+        canvas.set_epoch_clock(epoch);
+        canvas.with_frame_packet(|packet| sprite_src_x(&packet.draw_commands)).flatten()
+    };
+    assert_eq!(shown(&mut canvas, 1_797_000_000_300.0), Some(0.0));
+    assert_eq!(shown(&mut canvas, 1_797_000_000_600.0), Some(16.0));
 }

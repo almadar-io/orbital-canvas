@@ -97,6 +97,7 @@ pub(super) fn packet_animation(
                 offset_x: get("offsetX").map(|x| to_screen(x * tw, 0.0).0 - zero_x),
                 offset_y: get("offsetY").map(|y| to_screen(0.0, y * tw).1 - zero_y),
                 dash_offset: get("dashOffset").map(|d| d * dash_unit(node, zoom)),
+                frame: frame.get("frame").and_then(parse_xywh),
             })
         })
         .collect::<Result<Vec<_>, CanvasSceneError>>()?;
@@ -217,7 +218,7 @@ pub(super) fn epoch_animation(
     to_screen: &dyn Fn(f32, f32) -> (f32, f32),
 ) -> Option<orbital_canvas_base::packet::Animation> {
     let kind = node.get("type").and_then(Value::as_str)?;
-    if !matches!(kind, "draw-shape" | "draw-group" | "draw-text") {
+    if !matches!(kind, "draw-shape" | "draw-group" | "draw-text" | "draw-sprite") {
         return None;
     }
     let animation = node
@@ -244,6 +245,7 @@ pub(super) fn epoch_animation(
                 opacity: number(frame, "opacity"),
                 offset_x: number(frame, "offsetX").map(|x| to_screen(x * unit, 0.0).0 - zero_x),
                 offset_y: number(frame, "offsetY").map(|y| to_screen(0.0, y * unit).1 - zero_y),
+                frame: frame.get("frame").and_then(parse_xywh),
                 ..orbital_canvas_base::packet::Keyframe::default()
             })
         })

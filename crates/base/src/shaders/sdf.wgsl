@@ -4,7 +4,7 @@
 //   0 rect (x y w h)            1 corner radii (tl tr br bl)     2 (shape, corner kind, rotation, opacity)
 //   3 (arc start, sweep, thickness, polygon sides)               4 (star ratio, stroke width, dash on, dash off)
 //   5 (dash offset, shadow sigma, shadow dx, shadow dy)          6 fill   7 stroke colour   8 shadow colour
-//   9 material params 0..4      10 material params 4..8          11 (since, blend radius, partner flag, 0)
+//   9 material params 0..4      10 material params 4..8          11 (since, blend radius, partner flag, 1 + fixed instant or 0)
 // A blended pair is two consecutive instances: the lead has a blend radius above zero and paints both shapes as one
 // smooth union; the partner (flag 1) draws nothing of its own.
 
@@ -74,6 +74,17 @@ struct SdfVsOut {
 
 fn sdf_inst(i: u32, k: u32) -> vec4<f32> {
   return sdf_params.data[i * SDF_FIELDS + k];
+}
+
+// A material fixed at an instant reads it as both time and since; any other reads the frame clock and its anchor.
+fn sdf_time(i: u32) -> f32 {
+  let fixed = sdf_inst(i, 11u).w;
+  return select(sdf_frame.frame.z, fixed - 1.0, fixed > 0.0);
+}
+
+fn sdf_since(i: u32) -> f32 {
+  let fixed = sdf_inst(i, 11u).w;
+  return select(sdf_inst(i, 11u).x, fixed - 1.0, fixed > 0.0);
 }
 
 fn sdf_erf(x: f32) -> f32 {
@@ -304,7 +315,7 @@ fn sdf_blend_fragment(in: SdfVsOut, aa: f32) -> vec4<f32> {
     pointer = vec2<f32>(dd.x * cs + dd.y * sn, -dd.x * sn + dd.y * cs) + hs;
   }
   let color = mix(fill_b, fill_a, u.y);
-  let px = Pixel(local, size, local / size, u.x, sdf_frame.frame.z, sdf_inst(i, 11u).x, pointer, color, sdf_inst(i, 9u), sdf_inst(i, 10u), sdf_unpremul(sdf_behind_raw(in.clip.xy)), sdf_frame.pointer.z);
+  let px = Pixel(local, size, local / size, u.x, sdf_time(i), sdf_since(i), pointer, color, sdf_inst(i, 9u), sdf_inst(i, 10u), sdf_unpremul(sdf_behind_raw(in.clip.xy)), sdf_frame.pointer.z);
   let base = shade(px);
   let opacity = misc.w;
   let fill_cov = clamp(0.5 - u.x / aa, 0.0, 1.0);
@@ -415,7 +426,7 @@ fn fs_main(in: SdfVsOut) -> @location(0) vec4<f32> {
     let sn = sin(misc.z);
     pointer = vec2<f32>(dd.x * cs + dd.y * sn, -dd.x * sn + dd.y * cs) + hs;
   }
-  let px = Pixel(in.local, size, in.local / size, shape.d, sdf_frame.frame.z, sdf_inst(i, 11u).x, pointer, fill, sdf_inst(i, 9u), sdf_inst(i, 10u), sdf_unpremul(sdf_behind_raw(in.clip.xy)), sdf_frame.pointer.z);
+  let px = Pixel(in.local, size, in.local / size, shape.d, sdf_time(i), sdf_since(i), pointer, fill, sdf_inst(i, 9u), sdf_inst(i, 10u), sdf_unpremul(sdf_behind_raw(in.clip.xy)), sdf_frame.pointer.z);
   var base = shade(px);
   let fill_cov = clamp(0.5 - shape.d / aa, 0.0, 1.0);
   let base_a = base.a * fill_cov * opacity;

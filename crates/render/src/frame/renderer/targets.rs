@@ -2,19 +2,32 @@
 
 use super::*;
 
+/// A `Target` command's fields, as [`SharedDeviceRenderer::paint_target`] paints them.
+pub(super) struct TargetPaint<'a> {
+    pub(super) id: &'a str,
+    pub(super) points: (u32, u32),
+    pub(super) live: bool,
+    pub(super) commands: &'a [DrawCommand],
+    pub(super) content: Option<u64>,
+}
+
 impl SharedDeviceRenderer {
     /// Paint a `Target` command's children into its texture unless they are what it already holds. `points` is the
     /// target's logical size; the texture holds it at the `density` of the pass that paints it, so a target shown at
     /// its logical size is as sharp as the frame around it.
     pub(super) fn paint_target(
         &mut self,
-        id: &str,
-        points: (u32, u32),
+        target: TargetPaint<'_>,
         density: f32,
-        live: bool,
-        commands: &[DrawCommand],
         packet: &GameRenderPacket,
     ) {
+        let TargetPaint {
+            id,
+            points,
+            live,
+            commands,
+            content,
+        } = target;
         let limit = self.device.limits().max_texture_dimension_2d;
         let density = crate::render_target::density_within(points, density, limit);
         let size = (
@@ -31,6 +44,7 @@ impl SharedDeviceRenderer {
             size.1,
             live,
             commands,
+            content,
             packet.time_ms,
             &versions,
         ) else {
@@ -52,5 +66,7 @@ impl SharedDeviceRenderer {
         };
         self.render_commands_to_texture(&child, commands, &slot.texture);
         self.targets.painted(id, hash);
+        self.targets_painted.0 += 1;
+        self.targets_painted.1 += u64::from(size.0) * u64::from(size.1);
     }
 }
