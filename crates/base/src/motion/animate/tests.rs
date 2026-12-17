@@ -1397,3 +1397,108 @@ fn a_kept_frame_resolved_in_place_is_the_fresh_resolution_at_every_time() {
         "control: played over the last frame without restoring, it compounds"
     );
 }
+
+#[test]
+fn an_animation_inside_a_target_drops_the_target_content_key_and_one_outside_keeps_it() {
+    let keyed = |commands: Vec<DrawCommand>| DrawCommand::Target {
+        id: "t".into(),
+        width: 8,
+        height: 8,
+        live: false,
+        commands,
+        content: Some(7),
+    };
+    let mut inside = pulse();
+    inside.path = vec![0];
+    let p = packet(vec![keyed(vec![circle(10.0)])], vec![inside]);
+    let played = p.resolved_at(900.0, 0.0, true);
+    let DrawCommand::Target { content, .. } = &played.draw_commands[0] else {
+        panic!("a target");
+    };
+    assert_eq!(
+        *content, None,
+        "its children moved after the walk keyed them"
+    );
+    let p = packet(
+        vec![keyed(vec![circle(10.0)]), circle(10.0)],
+        vec![Animation {
+            first: 1,
+            end: 2,
+            ..pulse()
+        }],
+    );
+    let played = p.resolved_at(900.0, 0.0, true);
+    let DrawCommand::Target { content, .. } = &played.draw_commands[0] else {
+        panic!("a target");
+    };
+    assert_eq!(
+        *content,
+        Some(7),
+        "control: an animation beside the target leaves its key"
+    );
+}
+
+fn sheet_sprite() -> DrawCommand {
+    DrawCommand::Sprite {
+        texture: "sheet.webp".into(),
+        src: crate::packet::Rect { x: 0.0, y: 0.0, w: 16.0, h: 16.0 },
+        dst: crate::packet::Rect { x: 10.0, y: 10.0, w: 32.0, h: 32.0 },
+        rotation: 0.0,
+        opacity: 1.0,
+        flip_x: false,
+        flip_y: false,
+        tint: None,
+    }
+}
+
+fn cell(x: f32) -> Option<crate::packet::Rect> {
+    Some(crate::packet::Rect { x, y: 16.0, w: 16.0, h: 16.0 })
+}
+
+fn sheet(start_ms: f64, looping: bool) -> Animation {
+    Animation {
+        keyframes: [0.0, 0.25, 0.5, 0.75, 1.0]
+            .into_iter()
+            .zip([0.0, 16.0, 32.0, 48.0, 48.0])
+            .map(|(offset, x)| Keyframe { offset, frame: cell(x), ..Keyframe::default() })
+            .collect(),
+        ..entry(start_ms, looping)
+    }
+}
+
+fn src_x(p: &GameRenderPacket) -> (f32, f32) {
+    match &p.draw_commands[0] {
+        DrawCommand::Sprite { src, .. } => (src.x, src.y),
+        other => panic!("sprite, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_sheet_animation_steps_the_sprite_through_its_cells_on_the_epoch_clock() {
+    let looping = packet(vec![sheet_sprite()], vec![sheet(5000.0, true)]);
+    let at = |p: &GameRenderPacket, epoch: f64| src_x(&p.resolved_at(0.0, epoch, true).into_owned());
+    assert_eq!(at(&looping, 5000.0), (0.0, 16.0), "the first cell at the start");
+    assert_eq!(at(&looping, 5300.0), (16.0, 16.0), "stepped, never blended");
+    assert_eq!(at(&looping, 5600.0), (32.0, 16.0));
+    assert_eq!(at(&looping, 5990.0), (48.0, 16.0));
+    assert_eq!(at(&looping, 6100.0), (0.0, 16.0), "a loop wraps to the first cell");
+    let once = packet(vec![sheet_sprite()], vec![sheet(5000.0, false)]);
+    assert_eq!(at(&once, 4000.0), (0.0, 16.0), "before it starts: the first cell");
+    assert_eq!(at(&once, 9000.0), (48.0, 16.0), "a one-shot holds its last cell");
+    let faded = packet(vec![sheet_sprite()], vec![entry(5000.0, false)]);
+    assert_eq!(at(&faded, 5300.0), (0.0, 0.0), "control: keyframes naming no cell keep the sprite's own");
+}
+
+#[test]
+fn a_start_ms_sheet_animation_plays_on_the_epoch_packet() {
+    let anim = |frames: serde_json::Value| serde_json::json!({"startMs": 5000, "durationMs": 800, "keyframes": frames});
+    assert!(plays_on_epoch_packet(&anim(serde_json::json!([
+        {"at": 0, "frame": {"x": 0, "y": 16, "w": 16, "h": 16}}, {"at": 0.5, "frame": {"x": 16, "y": 16, "w": 16, "h": 16}}, {"at": 1, "frame": {"x": 16, "y": 16, "w": 16, "h": 16}}
+    ]))));
+    assert!(
+        !plays_on_epoch_packet(&anim(serde_json::json!([
+            {"at": 0, "frame": {"x": 0, "y": 16, "w": 16, "h": 16}}, {"at": 0.5, "frame": {"x": 16, "y": 16, "w": 16, "h": 16}}
+        ]))),
+        "control: a cell named without the last keyframe stays with the mapper"
+    );
+}

@@ -255,6 +255,13 @@ fn region(
     }
 }
 
+/// Held by the tests that load a new asset (which moves the asset generation every mapping reads) and by those that
+/// assert a mapping replayed its drawables (which a generation moved mid-test forbids).
+fn asset_generation_held() -> std::sync::MutexGuard<'static, ()> {
+    static HELD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    HELD.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn events(r: &mut SceneHost) -> Vec<String> {
     r.take_scene_events().into_iter().map(|e| e.event).collect()
 }
@@ -787,6 +794,7 @@ fn a_kept_scene_paints_as_its_whole_text_and_converts_only_the_drawables_the_ker
 
 #[test]
 fn a_drawable_the_kernel_rebuilt_equal_is_shared_with_the_last_scene_and_replayed() {
+    let _assets = asset_generation_held();
     use orbital_core_base::value::{Shared, Value as K};
     let shade = K::String(Shared::new("fn shade(px: Pixel) -> vec4<f32> { return px.color * 0.5; }".to_string()));
     let frame = {
@@ -852,6 +860,7 @@ fn a_shapes_held_material_is_kept_by_reference_and_paints_as_its_text() {
 
 #[test]
 fn a_scene_read_from_text_walks_its_changed_drawables_without_comparing_and_a_parsed_scene_still_compares() {
+    let _assets = asset_generation_held();
     let reordered = text_scene("one").replace(r#""type":"draw-shape","id":"box""#, r#""id":"box","type":"draw-shape""#);
     let mut from_text = SceneHost::new();
     from_text.set_scene_text(&text_scene("one")).unwrap();
@@ -1023,6 +1032,7 @@ fn shown_width(r: &SceneHost) -> f64 {
 
 #[test]
 fn a_spring_moves_to_the_new_width_and_settles() {
+    let _assets = asset_generation_held();
     let mut r = SceneHost::new();
     r.set_scene(sprung(100.0, 170.0)).unwrap();
     assert!(
@@ -1115,6 +1125,7 @@ fn a_colour_springs_through_rgba() {
 
 #[test]
 fn a_live_material_asks_for_frames_and_a_static_one_does_not() {
+    let _assets = asset_generation_held();
     let scene = |live: bool| {
         serde_json::json!({
             "type": "canvas", "mode": "2d", "projection": "free", "scale": 1.0,
@@ -1158,6 +1169,7 @@ fn frames_asked(r: &mut SceneHost, ticks: impl IntoIterator<Item = f64>) -> usiz
 
 #[test]
 fn a_live_material_at_a_declared_rate_asks_for_frames_only_at_that_rate() {
+    let _assets = asset_generation_held();
     let sixty = (1..=60).map(|n| 1000.0 + f64::from(n) * 1000.0 / 60.0);
     let mut paced = SceneHost::new();
     paced.set_scene(live_at_rate(Some(15.0))).unwrap();
@@ -1204,6 +1216,7 @@ fn a_refused_scene_leaves_the_springs_as_they_were() {
 
 #[test]
 fn a_live_material_inside_a_group_marks_the_scene_live() {
+    let _assets = asset_generation_held();
     let scene = |live: bool| {
         serde_json::json!({
             "type": "canvas", "mode": "2d", "projection": "free", "scale": 1.0,
@@ -1439,6 +1452,7 @@ fn a_plain_tap_selects_and_a_read_only_plan_does_not_drag() {
 
 #[test]
 fn settling_assets_remaps_a_scene_whose_sprite_sheet_was_still_loading() {
+    let _assets = asset_generation_held();
     let dir = std::env::temp_dir().join("orbital-canvas-settle-test");
     std::fs::create_dir_all(&dir).expect("tempdir");
     image::RgbaImage::from_pixel(32, 32, image::Rgba([10, 200, 90, 255]))
@@ -1854,6 +1868,7 @@ fn ring_alpha(p: &GameRenderPacket) -> f32 {
 
 #[test]
 fn an_animated_scene_asks_for_frames_and_reduced_motion_stops_them() {
+    let _assets = asset_generation_held();
     let mut r = Canvas::new_headless().unwrap();
     r.set_scene(pulse_scene()).unwrap();
     assert!(r.is_animated() && r.wants_frames());
@@ -1865,6 +1880,7 @@ fn an_animated_scene_asks_for_frames_and_reduced_motion_stops_them() {
 
 #[test]
 fn a_static_scene_runs_no_frame_loop() {
+    let _assets = asset_generation_held();
     let mut r = Canvas::new_headless().unwrap();
     r.set_scene(serde_json::json!({"type": "svg-ring", "r": 30}))
         .unwrap();
@@ -1922,6 +1938,7 @@ fn painted_glyphs(renderer: &Canvas) -> Vec<String> {
 
 #[test]
 fn wants_frames_while_particles_live_and_not_after() {
+    let _assets = asset_generation_held();
     let host = |node: serde_json::Value, at: f64| {
         let mut host = SceneHost::new();
         host.set_epoch_clock(at);
@@ -1949,6 +1966,7 @@ fn wants_frames_while_particles_live_and_not_after() {
 
 #[test]
 fn a_text_reveal_wants_frames_while_it_runs_and_not_after() {
+    let _assets = asset_generation_held();
     assert!(painted_glyphs(&reveal_host(500.0, true)).is_empty());
     assert!(
         reveal_host(500.0, true).wants_frames(),
@@ -1964,6 +1982,7 @@ fn a_text_reveal_wants_frames_while_it_runs_and_not_after() {
 
 #[test]
 fn reduced_motion_draws_a_text_reveal_complete_and_asks_for_no_frames() {
+    let _assets = asset_generation_held();
     let off = reveal_host(1050.0, false);
     assert_eq!(painted_glyphs(&off), ["abcdef"]);
     assert!(!off.wants_frames());
@@ -2005,6 +2024,7 @@ fn text_alpha(renderer: &Canvas) -> f32 {
 
 #[test]
 fn a_start_ms_animation_wants_frames_until_it_ends_and_reduced_motion_shows_its_end() {
+    let _assets = asset_generation_held();
     assert!(
         started_host(4000.0, true, false).wants_frames(),
         "it has not started"
@@ -2028,6 +2048,7 @@ fn a_start_ms_animation_wants_frames_until_it_ends_and_reduced_motion_shows_its_
 
 #[test]
 fn a_scene_is_read_for_what_keeps_it_moving_once_when_set_not_at_every_frame() {
+    let _assets = asset_generation_held();
     let mut renderer = started_host(4000.0, true, false);
     let reads = renderer.liveness_reads();
     for (at, moving) in [
@@ -2059,6 +2080,7 @@ fn a_scene_is_read_for_what_keeps_it_moving_once_when_set_not_at_every_frame() {
 
 #[test]
 fn world_fx_remaps_at_the_epoch_clock_without_changing_kernel_ttl() {
+    let _assets = asset_generation_held();
     let mut renderer = Canvas::new_headless().unwrap();
     renderer
         .set_scene(serde_json::json!({
@@ -2334,6 +2356,7 @@ const SHADE: &str = "fn shade(px: Pixel) -> vec4<f32> { return px.color; }";
 
 #[test]
 fn a_live_material_scrolled_out_of_view_asks_for_no_frames_and_asks_again_in_view() {
+    let _assets = asset_generation_held();
     let live = serde_json::json!({"wgsl": SHADE, "live": true});
     let mut below = clocked_page(live.clone(), 300.0, serde_json::json!({}), true);
     assert!(!below.wants_frames(), "the art is below the 100-high view");
@@ -2355,6 +2378,7 @@ fn a_live_material_scrolled_out_of_view_asks_for_no_frames_and_asks_again_in_vie
 
 #[test]
 fn edge_a_live_material_touching_the_view_edge_by_any_amount_is_in_view() {
+    let _assets = asset_generation_held();
     let live = serde_json::json!({"wgsl": SHADE, "live": true});
     let mut host = clocked_page(live, 300.0, serde_json::json!({}), true);
     assert!(host.wheel(10.0, 50.0, 0.0, 201.0, false));
@@ -2371,6 +2395,7 @@ fn edge_a_live_material_touching_the_view_edge_by_any_amount_is_in_view() {
 
 #[test]
 fn an_anchored_material_out_of_view_asks_for_no_frames() {
+    let _assets = asset_generation_held();
     let anchored = serde_json::json!({"wgsl": SHADE, "live": false, "anchor": 1000.0});
     assert!(!clocked_page(anchored.clone(), 300.0, serde_json::json!({}), true).wants_frames());
     assert!(
@@ -2416,6 +2441,7 @@ fn an_anchored_material_reads_its_elapsed_time_at_every_frame() {
 
 #[test]
 fn a_fixed_live_material_keeps_its_frames_however_far_the_page_scrolls() {
+    let _assets = asset_generation_held();
     let live = serde_json::json!({"wgsl": SHADE, "live": true});
     let mut host = clocked_page(live, 20.0, serde_json::json!({"fixed": true}), true);
     assert!(host.wheel(10.0, 50.0, 0.0, 400.0, false));
@@ -2424,12 +2450,14 @@ fn a_fixed_live_material_keeps_its_frames_however_far_the_page_scrolls() {
 
 #[test]
 fn control_without_page_scroll_a_live_material_keeps_its_frames_wherever_it_is() {
+    let _assets = asset_generation_held();
     let live = serde_json::json!({"wgsl": SHADE, "live": true});
     assert!(clocked_page(live, 300.0, serde_json::json!({}), false).wants_frames());
 }
 
 #[test]
 fn control_a_live_material_the_host_cannot_place_keeps_its_frames() {
+    let _assets = asset_generation_held();
     let live = serde_json::json!({"wgsl": SHADE, "live": true});
     let frames = serde_json::json!([{"at": 0, "offsetY": -400}, {"at": 1, "offsetY": 0}]);
     assert!(
@@ -2744,6 +2772,7 @@ fn the_semantic_tree_follows_the_scroll_except_fixed_nodes() {
 
 #[test]
 fn the_offset_reaches_the_program_at_most_once_per_report_interval_and_trails_the_last_move() {
+    let _assets = asset_generation_held();
     let mut r = SceneHost::new();
     r.set_scene(scroll_scene(true)).unwrap();
     r.set_clock(1000.0);
@@ -2771,6 +2800,7 @@ fn the_offset_reaches_the_program_at_most_once_per_report_interval_and_trails_th
 
 #[test]
 fn a_touch_that_travels_scrolls_the_page_glides_on_and_rests() {
+    let _assets = asset_generation_held();
     let mut r = SceneHost::new();
     r.set_scene(scroll_scene(true)).unwrap();
     r.set_clock(1000.0);
@@ -2831,6 +2861,7 @@ fn control_a_touch_within_the_slop_is_a_tap() {
 
 #[test]
 fn a_scroll_clocked_drawable_plays_at_the_page_scroll_without_a_clock() {
+    let _assets = asset_generation_held();
     let mut scene = scroll_scene(true);
     scene["drawables"][1]["animation"] = serde_json::json!({
         "clock": "scroll", "from": 0, "to": 100,
@@ -2870,6 +2901,7 @@ fn first_point(p: &GameRenderPacket) -> (f32, f32) {
 
 #[test]
 fn a_path_morphs_between_outlines_as_the_page_scrolls() {
+    let _assets = asset_generation_held();
     let mut r = SceneHost::new();
     r.set_scene(morph_scene(serde_json::json!({
         "clock": "scroll", "from": 0, "to": 100,
@@ -2897,6 +2929,7 @@ fn a_path_morphs_between_outlines_as_the_page_scrolls() {
 
 #[test]
 fn a_morph_on_the_paint_clock_needs_frames_and_a_duration() {
+    let _assets = asset_generation_held();
     let mut r = SceneHost::new();
     r.set_scene(morph_scene(serde_json::json!({
         "durationMs": 1000,
@@ -4546,4 +4579,181 @@ fn a_kept_frame_draws_as_a_fresh_frame_across_clocks_and_a_new_scene() {
         page.frame_packet().unwrap().draw_commands.len() < page.whole_frame_packet().unwrap().draw_commands.len(),
         "control: the far command is cut"
     );
+}
+
+fn chunk_in_view(view_x: f64) -> serde_json::Value {
+    chunk_in_view_filled(view_x, "#ff0000")
+}
+
+fn chunk_in_view_filled(view_x: f64, fill: &str) -> serde_json::Value {
+    serde_json::json!({
+        "type": "canvas", "mode": "2d", "projection": "free", "camera": {"zoom": 1},
+        "origins": {"view": {"x": view_x, "y": 50, "scale": 1}},
+        "drawables": [{"type": "draw-group", "id": "in:chunk", "origin": "view", "position": {"x": 0, "y": 0}, "items": [
+            {"type": "draw-group", "id": "chunk:t", "position": {"x": 0, "y": 0}, "target": {"id": "chunk", "width": 40, "height": 40},
+             "items": [{"type": "draw-shape", "id": "tile", "shape": "rect", "anchor": "top-left",
+                "position": {"x": 4, "y": 4}, "width": 10, "height": 10, "fill": fill}]},
+            {"type": "draw-sprite", "id": "chunk:s", "texture": "target:chunk", "anchor": "top-left",
+             "position": {"x": 0, "y": 0}, "width": 40, "height": 40}]}]
+    })
+}
+
+fn target_and_sprite(host: &SceneHost) -> (serde_json::Value, serde_json::Value) {
+    let drawn = serde_json::to_value(host.with_frame_packet(|p| p.clone()).unwrap()).unwrap();
+    let commands = drawn["draw_commands"].as_array().unwrap().clone();
+    let target = commands
+        .iter()
+        .find(|c| c["kind"] == "Target")
+        .cloned()
+        .unwrap();
+    let sprite = commands
+        .iter()
+        .find(|c| c["kind"] == "Sprite")
+        .cloned()
+        .unwrap();
+    (target, sprite)
+}
+
+#[test]
+fn a_target_in_a_camera_origin_keeps_its_contents_while_the_camera_pans_and_only_its_sprite_moves()
+{
+    let mut host = SceneHost::new();
+    host.set_scene(chunk_in_view(100.0)).unwrap();
+    let (before, sprite_before) = target_and_sprite(&host);
+    host.set_scene(chunk_in_view(160.0)).unwrap();
+    let (after, sprite_after) = target_and_sprite(&host);
+    assert_eq!(
+        before, after,
+        "a pan leaves the target's contents, and so its content hash, as they were"
+    );
+    assert_ne!(
+        sprite_before, sprite_after,
+        "control: the sprite that composites the target moves with the camera"
+    );
+    assert!(
+        before["content"].is_u64(),
+        "the walk keys the target's contents once: {before}"
+    );
+    host.set_scene(chunk_in_view_filled(160.0, "#00ff00"))
+        .unwrap();
+    let (recoloured, _) = target_and_sprite(&host);
+    assert_ne!(
+        before["content"], recoloured["content"],
+        "control: other contents, another key"
+    );
+}
+
+#[test]
+fn a_scene_put_into_a_target_drops_that_target_content_key_and_the_keys_around_it() {
+    let mut host = SceneHost::new();
+    host.set_viewport(800, 600);
+    host.set_scene(board_3d()).unwrap();
+    let scene = host
+        .frame_packet()
+        .unwrap()
+        .draw_commands
+        .iter()
+        .find_map(|c| match c {
+            packet::DrawCommand::Scene3D { scene } => Some(scene.as_ref().clone()),
+            _ => None,
+        })
+        .unwrap();
+    let keyed = |id: &str, commands: Vec<packet::DrawCommand>| packet::DrawCommand::Target {
+        id: id.into(),
+        width: 8,
+        height: 8,
+        live: false,
+        commands,
+        content: Some(7),
+    };
+    let mut commands = vec![
+        keyed("outer", vec![keyed("inner", Vec::new())]),
+        keyed("other", Vec::new()),
+    ];
+    assert!(frame::replace_target_scene(&mut commands, "inner", scene));
+    let key = |c: &packet::DrawCommand| match c {
+        packet::DrawCommand::Target {
+            content, commands, ..
+        } => (*content, commands.first().cloned()),
+        _ => panic!("a target"),
+    };
+    let (outer, inner) = key(&commands[0]);
+    assert_eq!(outer, None, "a target holding the replaced one changed too");
+    assert_eq!(
+        key(&inner.unwrap()).0,
+        None,
+        "the replaced target's children are new"
+    );
+    assert_eq!(
+        key(&commands[1]).0,
+        Some(7),
+        "control: a target elsewhere keeps its key"
+    );
+}
+
+const ASSET_PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+const ASSET_BROKEN: &str = "data:image/png;base64,!!!";
+
+fn asset_sprite(id: &str, url: &str) -> serde_json::Value {
+    serde_json::json!({"type": "draw-sprite", "id": id, "anchor": "top-left", "position": {"x": 0, "y": 0},
+        "width": 10, "height": 10, "asset": {"url": url}})
+}
+
+#[test]
+fn a_declared_assets_event_reports_the_images_the_scene_asks_for_once_and_on_change() {
+    let _assets = asset_generation_held();
+    let mut r = host_with(serde_json::json!({"assetsEvent": "ASSETS",
+        "drawables": [asset_sprite("a", ASSET_PNG), asset_sprite("b", ASSET_BROKEN)]}));
+    let sent = r.take_scene_events();
+    let assets: Vec<_> = sent.iter().filter(|e| e.event == "ASSETS").collect();
+    assert_eq!(assets.len(), 1, "one report: {sent:?}");
+    assert_eq!(
+        assets[0].payload,
+        serde_json::json!({"total": 2, "ready": 1, "failed": 1, "pending": 0})
+    );
+    let node = r.scene().unwrap();
+    r.set_scene(node.clone()).unwrap();
+    assert!(
+        !events(&mut r).contains(&"ASSETS".to_string()),
+        "the same counts: nothing"
+    );
+    let mut one = node;
+    one["drawables"] = serde_json::json!([asset_sprite("a", ASSET_PNG)]);
+    r.set_scene(one).unwrap();
+    assert_eq!(
+        r.take_scene_events()
+            .into_iter()
+            .find(|e| e.event == "ASSETS")
+            .map(|e| e.payload),
+        Some(serde_json::json!({"total": 1, "ready": 1, "failed": 0, "pending": 0})),
+        "a removed image leaves the count"
+    );
+}
+
+#[test]
+fn an_unchanged_drawable_replayed_from_the_cache_still_counts_its_image() {
+    let _assets = asset_generation_held();
+    let mut r = host_with(serde_json::json!({"assetsEvent": "ASSETS",
+        "drawables": [asset_sprite("a", ASSET_PNG), asset_sprite("b", ASSET_BROKEN)]}));
+    let mut node = r.scene().unwrap();
+    r.set_scene(node.clone()).unwrap();
+    r.take_scene_events();
+    node["drawables"][1] = asset_sprite("b", ASSET_PNG);
+    r.set_scene(node).unwrap();
+    assert!(r.memory.drawables.reused >= 1, "`a` was replayed, not walked");
+    assert_eq!(
+        r.take_scene_events()
+            .into_iter()
+            .find(|e| e.event == "ASSETS")
+            .map(|e| e.payload),
+        Some(serde_json::json!({"total": 1, "ready": 1, "failed": 0, "pending": 0})),
+        "`a` is replayed, `b` now names the same image: one image, ready"
+    );
+}
+
+#[test]
+fn control_a_scene_without_an_assets_event_reports_no_images() {
+    let _assets = asset_generation_held();
+    let mut r = host_with(serde_json::json!({"drawables": [asset_sprite("a", ASSET_PNG)]}));
+    assert!(!events(&mut r).contains(&"ASSETS".to_string()));
 }

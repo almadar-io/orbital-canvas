@@ -93,8 +93,18 @@ fn with_material(wgsl: &str) -> DrawCommand {
             live: true,
             since: 0.0,
             anchor_ms: None,
+            at: None,
             targets: Vec::new(),
         });
+    }
+    command
+}
+
+fn at_instant(wgsl: &str, at: f32) -> DrawCommand {
+    let mut command = with_material(wgsl);
+    if let DrawCommand::Sdf { material: Some(m), .. } = &mut command {
+        m.at = Some(at);
+        m.live = false;
     }
     command
 }
@@ -202,6 +212,26 @@ fn with_a_budget_of_one_new_material_a_frame_the_second_appears_the_next_frame()
     let Some(all) = draw(&mut free, &frame, 64) else { return };
     assert_eq!(px(&all, 64, 48, 32), [0, 255, 0, 255], "control: with no budget both draw in the first frame");
     assert!(!free.materials_pending(), "control: and nothing waits");
+}
+
+#[test]
+fn the_renderer_counts_the_material_pipelines_it_makes_and_not_the_ones_it_reuses() {
+    let Some(mut r) = renderer() else { return };
+    let tinted = |rgb: &str, x: f32| {
+        let mut command = with_material(&format!("fn shade(px: Pixel) -> vec4<f32> {{ return vec4<f32>({rgb}, 1.0); }}"));
+        if let DrawCommand::Sdf { rect, .. } = &mut command {
+            *rect = Rect { x, y: 0.0, w: 32.0, h: 64.0 };
+        }
+        command
+    };
+    assert_eq!(r.materials_made(), 0, "edge: nothing is made before a frame");
+    let frame = packet(vec![tinted("1.0, 0.0, 0.0", 0.0), tinted("0.0, 1.0, 0.0", 32.0)], 0.0, None);
+    if draw(&mut r, &frame, 64).is_none() {
+        return;
+    }
+    assert_eq!(r.materials_made(), 2, "two new materials are two pipelines");
+    let _ = draw(&mut r, &frame, 64);
+    assert_eq!(r.materials_made(), 2, "control: the same materials drawn again make none");
 }
 
 #[test]
@@ -717,4 +747,21 @@ fn commands_outside_the_target_are_not_drawn_and_the_frame_paints_the_same() {
         return;
     };
     assert_eq!(culled(&r), 2, "inside a clipped group too");
+}
+
+#[test]
+fn a_material_fixed_at_an_instant_reads_it_as_time_and_since_at_any_clock() {
+    let Some(mut r) = renderer() else { return };
+    let wgsl = "fn shade(px: Pixel) -> vec4<f32> { return vec4<f32>(fract(px.time), fract(px.since), 0.0, 1.0); }";
+    let draw_at = |r: &mut SharedDeviceRenderer, command: DrawCommand, ms: f64| draw(r, &packet(vec![command], ms, None), 64);
+    let (Some(early), Some(late)) = (draw_at(&mut r, at_instant(wgsl, 0.5), 0.0), draw_at(&mut r, at_instant(wgsl, 0.5), 250.0)) else {
+        return;
+    };
+    let (red, green) = (px(&early, 64, 32, 32)[0], px(&early, 64, 32, 32)[1]);
+    assert!((100..160).contains(&red), "time reads the instant: {red}");
+    assert!((100..160).contains(&green), "since reads the instant: {green}");
+    assert_eq!(px(&late, 64, 32, 32), px(&early, 64, 32, 32), "the clock does not move it");
+    let Some(clocked) = draw_at(&mut r, with_material(wgsl), 250.0) else { return };
+    let red = px(&clocked, 64, 32, 32)[0];
+    assert!((50..80).contains(&red), "control: without an instant it reads the clock: {red}");
 }

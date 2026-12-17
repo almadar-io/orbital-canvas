@@ -4,6 +4,7 @@
 
 use crate::web3d::open_canvas;
 use crate::{AccessAction, KeyMods, SceneHost, SharedDeviceRenderer};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 pub struct WebSceneCanvas {
@@ -14,6 +15,25 @@ pub struct WebSceneCanvas {
     renderer: SharedDeviceRenderer,
     host: SceneHost,
     webgpu: bool,
+    probe: Option<FrameProbe>,
+}
+
+/// One frame's costs while measured: the wait for the canvas texture, the encode and submit, and how long after
+/// the submit the GPU reported the frame done (the latest completion and how many have come back).
+#[derive(Default)]
+struct FrameProbe {
+    acquire_ms: f64,
+    encode_ms: f64,
+    gpu_done: Arc<AtomicU64>,
+    gpu_ms_bits: Arc<AtomicU64>,
+    /// What the frame whose completion came back last did: 1 painted a render target, 2 made a material pipeline.
+    gpu_kind: Arc<AtomicU64>,
+}
+
+fn page_now() -> f64 {
+    web_sys::window()
+        .and_then(|w| w.performance())
+        .map_or(0.0, |p| p.now())
 }
 
 impl WebSceneCanvas {
@@ -33,6 +53,7 @@ impl WebSceneCanvas {
             device: opened.device,
             host,
             webgpu: opened.webgpu,
+            probe: None,
         })
     }
 
@@ -89,12 +110,65 @@ impl WebSceneCanvas {
         self.host.wants_frames() || self.renderer.materials_pending()
     }
 
+    /// Material pipelines built so far: each is a shader compile on the GPU.
+    pub fn materials_made(&self) -> u64 {
+        self.renderer.materials_made()
+    }
+
+    /// Turns the per-frame cost probe on or off (`?perf=1`); off, a frame pays nothing for it.
+    pub fn set_frame_probe(&mut self, on: bool) {
+        self.probe = on.then(FrameProbe::default);
+    }
+
+    /// The probe's last frame: `[acquireMs, encodeMs, gpuDoneCount, lastGpuMs, materialsMade, targetsPainted,
+    /// targetPixels, lastGpuKind]`; empty when off.
+    pub fn frame_timings(&self) -> Vec<f64> {
+        self.probe.as_ref().map_or_else(Vec::new, |p| {
+            let (targets, pixels) = self.renderer.targets_painted();
+            vec![
+                p.acquire_ms,
+                p.encode_ms,
+                p.gpu_done.load(Ordering::Relaxed) as f64,
+                f64::from_bits(p.gpu_ms_bits.load(Ordering::Relaxed)),
+                self.renderer.materials_made() as f64,
+                targets as f64,
+                pixels as f64,
+                p.gpu_kind.load(Ordering::Relaxed) as f64,
+            ]
+        })
+    }
+
     pub fn render(&mut self) -> Result<(), String> {
-        let (surface, renderer) = (&self.surface, &mut self.renderer);
+        let (surface, renderer, queue, probe) = (
+            &self.surface,
+            &mut self.renderer,
+            &self.queue,
+            &mut self.probe,
+        );
         self.host
             .with_frame_packet(|packet| {
+                let start = probe.as_ref().map(|_| page_now());
                 let frame = surface.get_current_texture().map_err(|e| e.to_string())?;
+                let acquired = start.map(|_| page_now());
+                let before = (renderer.targets_painted().0, renderer.materials_made());
                 renderer.render_packet_to_texture(packet, &frame.texture);
+                if let (Some(p), Some(start), Some(acquired)) = (probe.as_mut(), start, acquired) {
+                    let submitted = page_now();
+                    p.acquire_ms = acquired - start;
+                    p.encode_ms = submitted - acquired;
+                    let kind = u64::from(renderer.targets_painted().0 > before.0)
+                        | (u64::from(renderer.materials_made() > before.1) << 1);
+                    let (done, bits, last_kind) = (
+                        p.gpu_done.clone(),
+                        p.gpu_ms_bits.clone(),
+                        p.gpu_kind.clone(),
+                    );
+                    queue.on_submitted_work_done(move || {
+                        bits.store((page_now() - submitted).to_bits(), Ordering::Relaxed);
+                        last_kind.store(kind, Ordering::Relaxed);
+                        done.fetch_add(1, Ordering::Relaxed);
+                    });
+                }
                 frame.present();
                 match renderer.take_material_error() {
                     Some(error) => Err(format!("material not drawn: {error}")),

@@ -18,13 +18,14 @@ pub fn density_within(points: (u32, u32), density: f32, limit: u32) -> f32 {
     density.min((limit as f32 / longest).max(1.0))
 }
 
-/// A hash of what a target paints: its size, its commands, the clock when it is live or holds a live material, the
+/// A hash of what a target paints: its size, its commands (or the key the walk took of them), the clock when it is live or holds a live material, the
 /// font and asset generations, and the version of every target its children read.
 pub(crate) fn content_hash(
     width: u32,
     height: u32,
     live: bool,
     commands: &[DrawCommand],
+    content: Option<u64>,
     time_ms: f64,
     version_of: &dyn Fn(&str) -> u64,
 ) -> Option<u64> {
@@ -38,7 +39,10 @@ pub(crate) fn content_hash(
     for id in reads(commands) {
         (&id, version_of(&id)).hash(&mut hasher);
     }
-    hash_commands(commands, &mut hasher).ok()?;
+    match content {
+        Some(key) => key.hash(&mut hasher),
+        None => hash_commands(commands, &mut hasher).ok()?,
+    }
     Some(hasher.finish())
 }
 
@@ -242,32 +246,74 @@ mod tests {
     fn the_content_hash_follows_children_size_clock_and_read_versions() {
         let kids = vec![sprite("target:x")];
         let v0 = |_: &str| 0u64;
-        let base = content_hash(8, 8, false, &kids, 0.0, &v0).unwrap();
+        let base = content_hash(8, 8, false, &kids, None, 0.0, &v0).unwrap();
         assert_eq!(
             base,
-            content_hash(8, 8, false, &kids, 99.0, &v0).unwrap(),
+            content_hash(8, 8, false, &kids, None, 99.0, &v0).unwrap(),
             "control: a still target ignores the clock"
         );
         assert_ne!(
             base,
-            content_hash(9, 8, false, &kids, 0.0, &v0).unwrap(),
+            content_hash(9, 8, false, &kids, None, 0.0, &v0).unwrap(),
             "size"
         );
         assert_ne!(
             base,
-            content_hash(8, 8, true, &kids, 99.0, &v0).unwrap(),
+            content_hash(8, 8, true, &kids, None, 99.0, &v0).unwrap(),
             "live reads the clock"
         );
         assert_ne!(
             base,
-            content_hash(8, 8, false, &kids, 0.0, &|_: &str| 1u64).unwrap(),
+            content_hash(8, 8, false, &kids, None, 0.0, &|_: &str| 1u64).unwrap(),
             "a read target's version"
         );
         let live_kids = vec![material_shape(&[], true)];
         assert_ne!(
-            content_hash(8, 8, false, &live_kids, 1.0, &v0).unwrap(),
-            content_hash(8, 8, false, &live_kids, 2.0, &v0).unwrap(),
+            content_hash(8, 8, false, &live_kids, None, 1.0, &v0).unwrap(),
+            content_hash(8, 8, false, &live_kids, None, 2.0, &v0).unwrap(),
             "a live material reads the clock"
+        );
+    }
+
+    #[test]
+    fn a_content_key_the_walk_computed_stands_for_the_children_without_hashing_them_again() {
+        let v0 = |_: &str| 0u64;
+        let one = vec![sprite("tile-a")];
+        let other = vec![sprite("tile-b")];
+        assert_eq!(
+            content_hash(8, 8, false, &one, Some(7), 0.0, &v0).unwrap(),
+            content_hash(8, 8, false, &other, Some(7), 0.0, &v0).unwrap(),
+            "the key stands for the children"
+        );
+        assert_ne!(
+            content_hash(8, 8, false, &one, Some(7), 0.0, &v0).unwrap(),
+            content_hash(8, 8, false, &one, Some(8), 0.0, &v0).unwrap(),
+            "another key is other content"
+        );
+        assert_ne!(
+            content_hash(8, 8, false, &one, None, 0.0, &v0).unwrap(),
+            content_hash(8, 8, false, &other, None, 0.0, &v0).unwrap(),
+            "control: with no key the children are hashed"
+        );
+        let live_kids = vec![material_shape(&[], true)];
+        assert_ne!(
+            content_hash(8, 8, false, &live_kids, Some(7), 1.0, &v0).unwrap(),
+            content_hash(8, 8, false, &live_kids, Some(7), 2.0, &v0).unwrap(),
+            "a live material still reads the clock"
+        );
+        assert_ne!(
+            content_hash(8, 8, false, &[sprite("target:x")], Some(7), 0.0, &v0).unwrap(),
+            content_hash(
+                8,
+                8,
+                false,
+                &[sprite("target:x")],
+                Some(7),
+                0.0,
+                &|_: &str| 1u64
+            )
+            .unwrap(),
+            "a read target's version still counts"
         );
     }
 }

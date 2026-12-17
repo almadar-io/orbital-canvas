@@ -524,6 +524,7 @@ pub mod fixtures {
             height: 8,
             live: false,
             commands,
+            content: None,
         }
     }
 
@@ -546,6 +547,7 @@ pub mod fixtures {
                 live,
                 since: 0.0,
                 anchor_ms: None,
+                at: None,
                 targets: targets.iter().map(|t| (*t).to_owned()).collect(),
             }),
         }
@@ -601,6 +603,32 @@ mod tests {
             since_of(&commands[0]),
             -0.5,
             "edge: before its anchor the time is negative"
+        );
+    }
+
+    #[test]
+    fn stamping_a_material_inside_a_target_keeps_its_content_key() {
+        let mut t = target("t", vec![anchored_at(Some(1000.0))]);
+        if let DrawCommand::Target { content, .. } = &mut t {
+            *content = Some(7);
+        }
+        let mut commands = vec![t];
+        stamp_since(&mut commands, 5500.0);
+        let DrawCommand::Target {
+            content, commands, ..
+        } = &commands[0]
+        else {
+            panic!("a target");
+        };
+        assert_eq!(
+            since_of(&commands[0]),
+            4.5,
+            "control: the material inside is stamped"
+        );
+        assert_eq!(
+            *content,
+            Some(7),
+            "a still material is drawn once; a live one puts the clock in the target's hash"
         );
     }
 

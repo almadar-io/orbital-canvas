@@ -471,7 +471,7 @@ impl Liveness {
 }
 
 /// Put `scene` in the render target `id`, wherever the command tree holds it.
-fn replace_target_scene(
+pub(super) fn replace_target_scene(
     commands: &mut [DrawCommand],
     id: &str,
     scene: orbital_canvas_base::scene3d::Scene3D,
@@ -490,6 +490,7 @@ fn replace_in(
             DrawCommand::Target {
                 id: target,
                 commands,
+                content,
                 ..
             } if target == id => {
                 let Some(scene) = scene.take() else {
@@ -498,10 +499,18 @@ fn replace_in(
                 *commands = vec![DrawCommand::Scene3D {
                     scene: Box::new(scene),
                 }];
+                *content = None;
                 return true;
             }
-            DrawCommand::Target { commands, .. }
-            | DrawCommand::Shadow { commands, .. }
+            DrawCommand::Target {
+                commands, content, ..
+            } => {
+                if replace_in(commands, id, scene) {
+                    *content = None;
+                    return true;
+                }
+            }
+            DrawCommand::Shadow { commands, .. }
             | DrawCommand::AdditiveGroup { commands }
             | DrawCommand::Faded { commands, .. }
             | DrawCommand::ClipGroup { commands, .. } => {

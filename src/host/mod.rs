@@ -127,6 +127,9 @@ pub struct SceneHost {
     pub(crate) resize_reported: Option<(f32, f32)>,
     /// The reading direction last sent as `directionEvent`.
     pub(crate) direction_reported: Option<String>,
+    /// The assets the scene last mapped asked for, and the counts last sent as its `assetsEvent`.
+    pub(crate) scene_assets: Vec<String>,
+    pub(crate) assets_reported: Option<serde_json::Value>,
     /// The reduced-motion preference last sent as `motionEvent`.
     pub(crate) motion_reported: Option<bool>,
     /// The region under the pointer, the region holding a press, and the last pointer position.
@@ -212,6 +215,8 @@ impl SceneHost {
             semantic: Vec::new(),
             resize_reported: None,
             direction_reported: None,
+            scene_assets: Vec::new(),
+            assets_reported: None,
             motion_reported: None,
             hovered: None,
             captured: None,
@@ -408,12 +413,15 @@ impl SceneHost {
     ) -> std::result::Result<mappers::scene::MappedScene, mappers::error::CanvasSceneError> {
         let density = self.density;
         let shown = (!self.springs.is_empty()).then(|| self.springs.apply_doc_with(node, &self.spring_parts));
-        mappers::scene::map_scene_doc_with(
-            shown.as_ref().unwrap_or(node),
-            self.viewport
-                .map(|(w, h)| (w as f32 / density, h as f32 / density)),
-            &mut self.memory,
-        )
+        let viewport = self.viewport.map(|(w, h)| (w as f32 / density, h as f32 / density));
+        let memory = &mut self.memory;
+        let (mapped, asked) = asset::record_asked(|| {
+            mappers::scene::map_scene_doc_with(shown.as_ref().unwrap_or(node), viewport, memory)
+        });
+        if mapped.is_ok() {
+            self.scene_assets = asked;
+        }
+        mapped
     }
 
     fn install(&mut self, mut mapped: mappers::scene::MappedScene) {
@@ -489,6 +497,7 @@ impl SceneHost {
         self.report_resize();
         self.report_direction();
         self.report_motion();
+        self.report_assets();
     }
 
     /// Set the device pixel ratio (physical pixels per logical point) and re-lay-out the

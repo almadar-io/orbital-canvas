@@ -151,6 +151,7 @@ fn paint_scene3d(
         commands: vec![DrawCommand::Scene3D {
             scene: Box::new(scene3d),
         }],
+        content: None,
     });
     out.push(DrawCommand::Sprite {
         texture: format!("{}{id}", orbital_canvas_base::targets::TARGET_PREFIX),

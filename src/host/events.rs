@@ -133,6 +133,31 @@ impl SceneHost {
         self.origins_reported = current;
     }
 
+    /// Queue one `assetsEvent` when the assets the scene asks for stand differently from the counts last sent:
+    /// how many it asks for, and how many of them are ready, failed or still loading.
+    pub(super) fn report_assets(&mut self) {
+        if self.canvas_event("assetsEvent").is_none() {
+            return;
+        }
+        let states: Vec<asset::AssetState> = self
+            .scene_assets
+            .iter()
+            .map(|url| asset::asset_state(url))
+            .collect();
+        let count = |state: asset::AssetState| states.iter().filter(|s| **s == state).count();
+        let current = serde_json::json!({
+            "total": states.len(),
+            "ready": count(asset::AssetState::Ready),
+            "failed": count(asset::AssetState::Failed),
+            "pending": count(asset::AssetState::Pending),
+        });
+        if self.assets_reported.as_ref() == Some(&current) {
+            return;
+        }
+        self.queue_canvas_event("assetsEvent", current.clone());
+        self.assets_reported = Some(current);
+    }
+
     /// Whether scene events are queued that the host has not taken yet.
     pub fn has_scene_events(&self) -> bool {
         !self.scene_events.is_empty()

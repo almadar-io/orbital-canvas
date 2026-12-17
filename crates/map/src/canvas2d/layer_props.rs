@@ -128,12 +128,19 @@ pub(crate) fn collect_target(
         0.0,
         1.0,
     );
+    let content = {
+        let mut hasher = orbital_canvas_base::targets::ContentHasher::new();
+        orbital_canvas_base::targets::hash_commands(&commands, &mut hasher)
+            .ok()
+            .map(|()| std::hash::Hasher::finish(&hasher))
+    };
     out.push(DrawCommand::Target {
         id: id.to_owned(),
         width,
         height,
         live,
         commands,
+        content,
     });
     Ok(())
 }
@@ -386,6 +393,7 @@ mod tests {
                     height,
                     live,
                     commands,
+                    ..
                 } => Some((id.clone(), *width, *height, *live, commands)),
                 _ => None,
             })
