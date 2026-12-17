@@ -74,7 +74,7 @@ fn sprite_packet(url: &str, logical: f32) -> GameRenderPacket {
             flip_x: false,
             flip_y: false,
             tint: None,
-        }],
+        }].into(),
         ..Default::default()
     }
 }
@@ -172,7 +172,7 @@ fn svg_pattern_and_gradient_mask_reach_gpu_pixels() {
             flip_x: false,
             flip_y: false,
             tint: None,
-        }],
+        }].into(),
         ..Default::default()
     };
     let pixels = draw(&mut renderer, &packet, 16).expect("pattern mask GPU frame");

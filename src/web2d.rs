@@ -117,6 +117,18 @@ impl WebSceneCanvas {
             .input_pointer(kind, x, y, button, None, i64::from(pointer_id));
     }
 
+    /// [`Self::input_pointer`] from a pointer of a stated device (`PointerEvent.pointerType`): `touch` for a finger,
+    /// else `mouse`; pointer-region payloads carry it as `pointerKind`.
+    pub fn input_pointer_kind(&mut self, kind: &str, x: f32, y: f32, button: i32, pointer_id: i32, touch: bool) {
+        let device = if touch {
+            crate::host::PointerKind::Touch
+        } else {
+            crate::host::PointerKind::Mouse
+        };
+        self.host
+            .input_pointer_of(kind, x, y, button, None, i64::from(pointer_id), device);
+    }
+
     /// The modifier keys held now (shift, alt, ctrl, meta); every later pointer event carries them.
     pub fn set_modifiers(&mut self, shift: bool, alt: bool, ctrl: bool, meta: bool) {
         self.host.set_modifiers(shift, alt, ctrl, meta);
@@ -134,6 +146,12 @@ impl WebSceneCanvas {
 
     pub fn double_tap(&mut self, x: f32, y: f32) {
         self.host.double_tap(x, y);
+    }
+
+    /// A number that moves exactly when [`Self::semantic_tree`] would answer differently (nodes replaced or the page
+    /// scrolled): a shell parses the tree again only when it moves.
+    pub fn semantic_revision(&self) -> u32 {
+        self.host.semantic_revision()
     }
 
     /// The semantic tree as a JSON array in reading order, each node's rect in CSS pixels.

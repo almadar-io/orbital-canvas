@@ -59,7 +59,7 @@ fn packet(cmds: Vec<DrawCommand>, animations: Vec<Animation>) -> GameRenderPacke
     GameRenderPacket {
         width: 140.0,
         height: 140.0,
-        draw_commands: cmds,
+        draw_commands: cmds.into(),
         animations,
         ..Default::default()
     }

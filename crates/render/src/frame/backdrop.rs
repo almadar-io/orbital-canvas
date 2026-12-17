@@ -69,6 +69,31 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 }
 "#;
 
+/// The present pass into an sRGB target: the frame holds sRGB-encoded bytes, so each channel is decoded and the
+/// target's own encoding writes the authored bytes back (G-ORBITAL-GAME-RENDERER-036).
+const PRESENT_SRGB_SHADER: &str = r#"
+@group(0) @binding(0) var src: texture_2d<f32>;
+
+@vertex
+fn vs_main(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
+  var corners = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
+  return vec4<f32>(corners[vi], 0.0, 1.0);
+}
+
+fn decode(c: f32) -> f32 {
+  if (c <= 0.04045) {
+    return c / 12.92;
+  }
+  return pow((c + 0.055) / 1.055, 2.4);
+}
+
+@fragment
+fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+  let c = textureLoad(src, vec2<i32>(pos.xy), 0);
+  return vec4<f32>(decode(c.r), decode(c.g), decode(c.b), c.a);
+}
+"#;
+
 /// The most taps either side of a pixel in one blur pass; a wider kernel widens the stride between taps.
 const MAX_TAPS: f32 = 32.0;
 
@@ -180,9 +205,14 @@ impl LayerPool {
 pub(crate) struct BlurPass {
     blur: wgpu::RenderPipeline,
     blur_layout: wgpu::BindGroupLayout,
-    blit: wgpu::RenderPipeline,
-    blit_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+}
+
+/// The one pass that writes a frame painted in the renderer's working (non-sRGB) format into the host's target:
+/// a plain copy into a non-sRGB target, a decode into an sRGB one, so either holds the authored colours.
+pub(crate) struct PresentPass {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
 }
 
 fn fullscreen_pipeline(
@@ -264,15 +294,9 @@ impl BlurPass {
                 },
             ],
         });
-        let blit_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("backdrop blit layout"),
-            entries: &[texture_entry(0, false)],
-        });
         Self {
             blur: fullscreen_pipeline(device, &blur_layout, format, BLUR_SHADER),
-            blit: fullscreen_pipeline(device, &blit_layout, format, BLIT_SHADER),
             blur_layout,
-            blit_layout,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("backdrop sampler"),
                 mag_filter: wgpu::FilterMode::Linear,
@@ -399,9 +423,23 @@ impl BlurPass {
             kept,
         );
     }
+}
+
+impl PresentPass {
+    pub(crate) fn new(device: &wgpu::Device, target: wgpu::TextureFormat) -> Self {
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("present layout"),
+            entries: &[texture_entry(0, false)],
+        });
+        let shader = if target.is_srgb() { PRESENT_SRGB_SHADER } else { BLIT_SHADER };
+        Self {
+            pipeline: fullscreen_pipeline(device, &layout, target, shader),
+            layout,
+        }
+    }
 
     /// Copy the internal frame into the host target, replacing whatever it held.
-    pub(crate) fn blit(
+    pub(crate) fn encode(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
@@ -410,15 +448,15 @@ impl BlurPass {
     ) {
         let frame_view = frame.create_view(&wgpu::TextureViewDescriptor::default());
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("backdrop blit bind group"),
-            layout: &self.blit_layout,
+            label: Some("present bind group"),
+            layout: &self.layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: wgpu::BindingResource::TextureView(&frame_view),
             }],
         });
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("backdrop blit"),
+            label: Some("present"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: target,
                 depth_slice: None,
@@ -432,7 +470,7 @@ impl BlurPass {
             occlusion_query_set: None,
             timestamp_writes: None,
         });
-        pass.set_pipeline(&self.blit);
+        pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &bind_group, &[]);
         pass.draw(0..3, 0..1);
     }

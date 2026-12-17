@@ -58,6 +58,15 @@ pub(crate) struct ActiveDrag {
 /// A pointer that moves farther than this (logical points) between down and up is a drag, not a tap.
 pub const TAP_SLOP: f32 = 10.0;
 
+/// A pointer held this long (ms) without leaving [`TAP_SLOP`] is a long press.
+pub const HOLD_MS: f64 = 500.0;
+
+/// A press that may still become a long press; the clock starts at the first [`SceneHost::poll_hold`] that sees it.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Hold {
+    since_ms: Option<f64>,
+}
+
 impl SceneHost {
     /// A pointer in logical points as packet units: a scene laid out in its declared world (an orbital-painter
     /// canvas) is stretched onto the surface, so its regions sit at packet size over the viewport's points.
@@ -109,6 +118,33 @@ impl SceneHost {
         self.pannable
     }
 
+    /// The canvas's long-press recognizer: a host calls this on a timer with its monotonic clock while the canvas is
+    /// mounted, and takes the scene events after. A primary pointer held [`HOLD_MS`] within [`TAP_SLOP`] is sent as
+    /// the `long-press` input once. A draggable region with no hold event keeps its drag instead. True when it fired.
+    pub fn poll_hold(&mut self, now_ms: f64) -> bool {
+        let (Some(hold), Some(at)) = (self.hold, self.touch_down) else {
+            return false;
+        };
+        let since = hold.since_ms.unwrap_or(now_ms);
+        if now_ms - since < HOLD_MS {
+            self.hold = Some(Hold {
+                since_ms: Some(since),
+            });
+            return false;
+        }
+        self.hold = None;
+        let holds = self.captured.as_ref().is_some_and(|id| {
+            self.pointer_regions
+                .iter()
+                .any(|r| &r.id == id && r.events.hold.is_some())
+        });
+        if self.active_drag.is_some() && !holds {
+            return false;
+        }
+        let (x, y) = self.pointer.unwrap_or(at);
+        self.input_primary("long-press", x, y, 0, None)
+    }
+
     /// Forward an input event into the renderer's queue. Returns `true` always (event accepted).
     ///
     /// Events are drained at the start of each `render()` call. Callers that need to inspect
@@ -146,6 +182,23 @@ impl SceneHost {
         key: Option<&str>,
         pointer_id: i64,
     ) -> bool {
+        self.input_pointer_of(event_type, x, y, button, key, pointer_id, PointerKind::Mouse)
+    }
+
+    /// [`Self::input_pointer`] from a pointer of a stated device: every pointer-region payload it causes carries
+    /// `pointerKind` (`mouse` or `touch`), so a program can tell a finger's enter from a mouse's hover.
+    #[allow(clippy::too_many_arguments)]
+    pub fn input_pointer_of(
+        &mut self,
+        event_type: &str,
+        x: f32,
+        y: f32,
+        button: i32,
+        key: Option<&str>,
+        pointer_id: i64,
+        kind: PointerKind,
+    ) -> bool {
+        self.pointer_kind = kind;
         if self.view3d.is_some() {
             return self.input_3d(event_type, x, y, button);
         }
@@ -154,6 +207,7 @@ impl SceneHost {
         match self.track_touch(event_type, pointer_id, x, y) {
             TouchRoute::Primary => {}
             TouchRoute::Further => {
+                self.hold = None;
                 self.touch_payload = self.gesture_payload(before);
                 self.further_pointer(event_type, x, y);
                 self.touch_payload = None;
@@ -245,6 +299,9 @@ impl SceneHost {
         button: i32,
         key: Option<&str>,
     ) -> bool {
+        if matches!(event_type, "touch-up" | "touch-cancel" | "long-press" | "leave") {
+            self.hold = None;
+        }
         // the secondary button is the context gesture: the region under it hears `context`, and it never presses
         if button == 2 {
             if event_type == "touch-down" {
@@ -265,6 +322,7 @@ impl SceneHost {
         match event_type {
             "touch-down" => {
                 self.touch_down = Some((x, y));
+                self.hold = Some(Hold::default());
                 let wy = self.world_y(false, y);
                 self.active_drag = self
                     .drags
@@ -287,6 +345,12 @@ impl SceneHost {
                 self.pan_from = None;
             }
             "touch-move" => {
+                if self
+                    .touch_down
+                    .is_some_and(|(dx, dy)| (x - dx).hypot(y - dy) > TAP_SLOP)
+                {
+                    self.hold = None;
+                }
                 if let Some((px, py)) = self.pan_from {
                     self.memory.pending_pan.0 += x - px;
                     self.memory.pending_pan.1 += y - py;
@@ -355,7 +419,7 @@ impl SceneHost {
                 // `target`, not `id`: a control payload's `id` seeds the dispatch on that row (client_core extract_entity_id)
                 payload: {
                     let target = picked.as_ref().and_then(|p| p.id.as_deref()).unwrap_or(id);
-                    let mut payload = serde_json::json!({ "target": target, "x": x, "y": y });
+                    let mut payload = serde_json::json!({ "target": target, "x": x, "y": y, "pointerKind": self.pointer_kind.as_str() });
                     if let Some([gx, gy]) = picked.as_ref().and_then(|p| p.ground) {
                         payload["groundX"] = serde_json::json!(gx);
                         payload["groundY"] = serde_json::json!(gy);

@@ -166,7 +166,7 @@ pub(super) fn pattern_tile(pattern: &FillPattern) -> Option<Pixmap> {
             let bytes = crate::asset::asset_bytes(url)?;
             let image = match crate::asset::asset_kind(url)? {
                 crate::asset::AssetKind::Raster => {
-                    image::load_from_memory(&bytes).ok()?.into_rgba8()
+                    crate::asset::decode_raster(&bytes).ok()?
                 }
                 crate::asset::AssetKind::Svg => {
                     let (width, height) = crate::svg::intrinsic_size(url, &bytes)?;

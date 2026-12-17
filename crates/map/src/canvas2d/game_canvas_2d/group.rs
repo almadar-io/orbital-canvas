@@ -49,7 +49,16 @@ pub(super) fn paint_group(
         gathered.text_hits.len(),
     );
     let semantic_start = gathered.semantic.len();
-    for (index, child) in items(node).iter().enumerate() {
+    let walked = Walked {
+        commands: start,
+        regions: region_start,
+        measured: measured_start,
+        hits: hits_start,
+        semantic: semantic_start,
+    };
+    let children = items(node);
+    for index in z_order(children.iter()) {
+        let child = &children[index];
         super::drawable_cache::paint_child(child, index, gathered, out, &mut |gathered, out| {
             walk(child, projector, to_screen, zoom, epoch_now_ms, gathered, out)
         })?;
@@ -77,19 +86,23 @@ pub(super) fn paint_group(
                 },
             );
             if parsed.is_none() {
-                out.truncate(start);
-                gathered
-                    .animations
-                    .retain(|a| a.path.first().unwrap_or(&a.first) < &start);
+                drop_walked(gathered, out, walked);
                 gap_once("group-clip-path", "malformed draw-group SVG clip path");
                 return Ok(());
             }
             parsed
         }
-        Some(Value::Object(spec)) => {
-            rect_clip = true;
-            Some(rect_clip_segments(spec, projector, to_screen, zoom)?)
-        }
+        Some(Value::Object(spec)) => match rect_clip_segments(spec, projector, to_screen, zoom) {
+            Ok(segments) => {
+                rect_clip = true;
+                Some(segments)
+            }
+            Err(error) => {
+                drop_walked(gathered, out, walked);
+                gap_once("group-clip-rect", &format!("draw-group dropped, its clip cannot be built: {error}"));
+                return Ok(());
+            }
+        },
         _ => None,
     };
     if let Some(segments) = clip {
@@ -113,13 +126,7 @@ pub(super) fn paint_group(
     transform_walked(
         gathered,
         out,
-        Walked {
-            commands: start,
-            regions: region_start,
-            measured: measured_start,
-            hits: hits_start,
-            semantic: semantic_start,
-        },
+        walked,
         origin,
         translation,
         scale,
@@ -134,6 +141,19 @@ pub(super) fn paint_group(
         }
     }
     Ok(())
+}
+
+/// Drop everything a group walked: a group whose clip cannot be built draws nothing and answers no hit, and the
+/// rest of the scene still paints (G-CROSS-1158).
+fn drop_walked(gathered: &mut Gathered, out: &mut Vec<DrawCommand>, walked: Walked) {
+    out.truncate(walked.commands);
+    gathered
+        .animations
+        .retain(|a| a.path.first().unwrap_or(&a.first) < &walked.commands);
+    gathered.regions.truncate(walked.regions);
+    gathered.measured.truncate(walked.measured);
+    gathered.text_hits.truncate(walked.hits);
+    gathered.semantic.truncate(walked.semantic);
 }
 
 /// Where a walk began in each list it appends to, so what it walked can be moved as one.
@@ -274,6 +294,33 @@ pub(super) fn transform_walked(
     for entry in &mut gathered.measured[measured_start..] {
         entry.width *= scale.abs();
         entry.height *= scale.abs();
+    }
+    // a packet animation over what this group moved runs in the group's local units: its offsets scale and turn
+    // with the group, and its origin rides the group's transform
+    let (sin, cos) = radians.sin_cos();
+    for animation in &mut gathered.animations {
+        if *animation.path.first().unwrap_or(&animation.first) < start {
+            continue;
+        }
+        let (dx, dy) = (
+            (animation.origin.x - origin.x) * scale,
+            (animation.origin.y - origin.y) * scale,
+        );
+        animation.origin = Vec2 {
+            x: origin.x + dx * cos - dy * sin + translation.x,
+            y: origin.y + dx * sin + dy * cos + translation.y,
+        };
+        for frame in &mut animation.keyframes {
+            if frame.offset_x.is_none() && frame.offset_y.is_none() {
+                continue;
+            }
+            let (x, y) = (
+                frame.offset_x.unwrap_or(0.0) * scale,
+                frame.offset_y.unwrap_or(0.0) * scale,
+            );
+            frame.offset_x = Some(x * cos - y * sin);
+            frame.offset_y = Some(x * sin + y * cos);
+        }
     }
 }
 

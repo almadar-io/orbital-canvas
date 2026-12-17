@@ -16,6 +16,23 @@ pub struct InputEvent {
     pub key: Option<String>,
 }
 
+/// The device a pointer event came from, as the host that read it reports it.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
+pub enum PointerKind {
+    #[default]
+    Mouse,
+    Touch,
+}
+
+impl PointerKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Mouse => "mouse",
+            Self::Touch => "touch",
+        }
+    }
+}
+
 /// A scene host: the mapped canvas scene, its tappable/draggable regions, layout memory, clock and
 /// pointer state. [`Canvas`] wraps one for the mobile surfaces; the desktop clients use it directly
 /// and paint [`SceneHost::frame_packet`] on their own device.
@@ -79,6 +96,8 @@ pub struct SceneHost {
     pub(crate) active_drag: Option<ActiveDrag>,
     /// Where the pointer last went down (logical points); a tap is a down/up pair that stays near it.
     pub(crate) touch_down: Option<(f32, f32)>,
+    /// The long press the current press may still become.
+    pub(crate) hold: Option<Hold>,
     /// Scene events produced by taps, waiting for the host to take them.
     pub(crate) scene_events: Vec<mappers::scene::Emit>,
     /// The host's frame clock (ms) at the latest frame, and its value at the first one: scene time
@@ -147,6 +166,8 @@ pub struct SceneHost {
     pub(crate) touches: Vec<Touch>,
     pub(crate) primary_pointer: Option<i64>,
     pub(crate) touch_payload: Option<serde_json::Value>,
+    /// The device of the pointer event being dispatched, carried in every pointer-region payload as `pointerKind`.
+    pub(crate) pointer_kind: PointerKind,
     /// The modifier keys the host reported as held (shift, alt, ctrl, meta), carried on every pointer event.
     pub(crate) modifiers: [bool; 4],
     /// The page scroll of a canvas that declares `scroll`.
@@ -180,6 +201,7 @@ impl SceneHost {
             pan_from: None,
             active_drag: None,
             touch_down: None,
+            hold: None,
             scene_events: Vec::new(),
             clock_ms: 0.0,
             prev_clock_ms: f64::NEG_INFINITY,
@@ -225,6 +247,7 @@ impl SceneHost {
             touches: Vec::new(),
             primary_pointer: None,
             touch_payload: None,
+            pointer_kind: PointerKind::Mouse,
             modifiers: [false; 4],
             page_scroll: PageScroll::default(),
         }

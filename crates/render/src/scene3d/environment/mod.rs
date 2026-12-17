@@ -14,6 +14,7 @@
 //!    `roughness = ibl_material_roughness(object.params.y, normalize(in.normal))` (taken before any non-uniform
 //!    branch), then add `ibl.diffuse + ibl.specular` to the light. The ambient and hemisphere term stays as it is.
 
+use super::render::Render3DError;
 use glam::{Mat4, Quat, Vec3};
 use std::f64::consts::PI;
 
@@ -354,13 +355,13 @@ impl Slots {
 
 impl Environment {
     /// Generates the room environment and submits the work on `queue`.
-    pub fn room(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+    pub fn room(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Self, Render3DError> {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("scene3d room environment"),
         });
-        let environment = Self::encode_room(device, queue, &mut encoder);
+        let environment = Self::encode_room(device, queue, &mut encoder)?;
         queue.submit([encoder.finish()]);
-        environment
+        Ok(environment)
     }
 
     /// Records the generation on `encoder`; its uniforms are written through `queue`, so submit `encoder` on it.
@@ -368,7 +369,7 @@ impl Environment {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
-    ) -> Self {
+    ) -> Result<Self, Render3DError> {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("scene3d pmrem"),
             source: wgpu::ShaderSource::Wgsl(
@@ -396,7 +397,7 @@ impl Environment {
         let ping_pong_view = ping_pong.create_view(&Default::default());
         let sampler = linear_clamp(device);
 
-        Self::encode_scene(device, queue, encoder, &shader, &target_view);
+        Self::encode_scene(device, queue, encoder, &shader, &target_view)?;
 
         let (sizes, sigmas) = lods();
         // (lod in, lod out, sigma, pole axis): fromScene's blur, then _applyPMREM's
@@ -539,11 +540,11 @@ impl Environment {
             pass.set_scissor_rect(x, y, w, h);
             pass.draw(0..36, 0..1);
         }
-        Self {
+        Ok(Self {
             texture: target,
             view: target_view,
             sampler,
-        }
+        })
     }
 
     /// `_sceneToCubeUV`: the six faces into the top 3 x 2 block. RoomEnvironment's room box surrounds the camera in
@@ -554,10 +555,10 @@ impl Environment {
         encoder: &mut wgpu::CommandEncoder,
         shader: &wgpu::ShaderModule,
         target: &wgpu::TextureView,
-    ) {
+    ) -> Result<(), Render3DError> {
         use wgpu::util::DeviceExt;
-        let cube =
-            orbital_canvas_base::scene3d::geometry::cuboid(1.0, 1.0, 1.0).expect("a unit box");
+        let cube = orbital_canvas_base::scene3d::geometry::cuboid(1.0, 1.0, 1.0)
+            .map_err(|e| Render3DError::Invalid(e.0))?;
         let vertices: Vec<[f32; 6]> = cube
             .positions
             .iter()
@@ -747,6 +748,7 @@ impl Environment {
                 pass.draw_indexed(0..cube.indices.len() as u32, 0, 0..1);
             }
         }
+        Ok(())
     }
 
     /// A black 1 x 1 stand-in for the bind group when the scene has no environment (the shader must not sample it).

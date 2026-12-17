@@ -142,45 +142,47 @@ impl TargetStore {
         });
         entry.current ^= 1;
         let slot = entry.current;
-        let fits = entry.slots[slot]
-            .as_ref()
-            .is_some_and(|t| (t.width, t.height) == size);
-        if !fits {
-            self.serial += 1;
-            self.created += 1;
-            if let Some(old) = entry.slots[slot].take() {
-                self.retired.push(old.texture);
+        let target = match entry.slots[slot].take() {
+            Some(mut kept) if (kept.width, kept.height) == size => {
+                self.serial += 1;
+                kept.serial = self.serial;
+                kept.points = points;
+                kept
             }
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("render target"),
-                size: wgpu::Extent3d {
+            stale => {
+                self.serial += 1;
+                self.created += 1;
+                if let Some(old) = stale {
+                    self.retired.push(old.texture);
+                }
+                let texture = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("render target"),
+                    size: wgpu::Extent3d {
+                        width: size.0,
+                        height: size.1,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                });
+                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                TargetTexture {
+                    texture,
+                    view,
+                    serial: self.serial,
                     width: size.0,
                     height: size.1,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            });
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            entry.slots[slot] = Some(TargetTexture {
-                texture,
-                view,
-                serial: self.serial,
-                width: size.0,
-                height: size.1,
-                points,
-            });
-        } else if let Some(t) = entry.slots[slot].as_mut() {
-            self.serial += 1;
-            t.serial = self.serial;
-            t.points = points;
-        }
-        entry.slots[slot].clone().expect("slot just filled")
+                    points,
+                }
+            }
+        };
+        entry.slots[slot] = Some(target.clone());
+        target
     }
 
     #[cfg(test)]

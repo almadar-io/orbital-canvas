@@ -507,7 +507,7 @@ impl<'a> Pen<'a> {
                 pattern: pattern.into(),
                 width,
                 height,
-                draw_commands: self.cmds,
+                draw_commands: self.cmds.into(),
                 animations: self.animations,
                 ..Default::default()
             },

@@ -961,7 +961,10 @@ static MODELS: OnceLock<RwLock<HashMap<String, Parsed>>> = OnceLock::new();
 /// does not is an error, so it is never mistaken for a broken file.
 pub fn model_state(url: &str) -> Result<ModelState, GltfError> {
     let cache = MODELS.get_or_init(Default::default);
-    if let Some(parsed) = cache.read().expect("model cache poisoned").get(url) {
+    if let Some(parsed) = cache
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(url) {
         return state_of(parsed);
     }
     crate::asset::ensure_asset(url);
@@ -978,7 +981,7 @@ pub fn model_state(url: &str) -> Result<ModelState, GltfError> {
     let state = state_of(&parsed);
     cache
         .write()
-        .expect("model cache poisoned")
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(url.to_string(), parsed);
     state
 }

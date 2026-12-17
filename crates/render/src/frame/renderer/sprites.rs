@@ -35,12 +35,8 @@ impl SharedDeviceRenderer {
                     sprite.last_used = now;
                     return self.sprites.get(&key).map(|s| (key, s));
                 }
-                let decoded = match image::ImageReader::new(std::io::Cursor::new(&bytes))
-                    .with_guessed_format()
-                    .map_err(|e| e.to_string())
-                    .and_then(|r| r.decode().map_err(|e| e.to_string()))
-                {
-                    Ok(img) => img.into_rgba8(),
+                let decoded = match orbital_canvas_paint::asset::decode_raster(&bytes) {
+                    Ok(img) => img,
                     Err(e) => {
                         tracing::warn!(target: "almadar::game_renderer", url, error = %e, "sprite decode failed");
                         return None;
@@ -69,6 +65,11 @@ impl SharedDeviceRenderer {
             }
         };
         let (width, height) = tex;
+        let mip_levels = if key.raster.is_none() && target_scale < 1.0 {
+            crate::texture::full_mip_levels(width, height)
+        } else {
+            1
+        };
         let texture = crate::texture::upload_rgba(
             &self.device,
             &self.queue,
@@ -77,7 +78,7 @@ impl SharedDeviceRenderer {
             width,
             height,
             wgpu::TextureFormat::Rgba8Unorm,
-            1,
+            mip_levels,
             wgpu::TextureUsages::TEXTURE_BINDING,
         );
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());

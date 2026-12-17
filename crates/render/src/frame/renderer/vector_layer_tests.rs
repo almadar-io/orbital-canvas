@@ -21,7 +21,7 @@ fn packet(commands: Vec<DrawCommand>) -> GameRenderPacket {
         pattern: "learning-canvas".into(),
         width: 16.0,
         height: 16.0,
-        draw_commands: commands,
+        draw_commands: commands.into(),
         ..Default::default()
     }
 }
@@ -275,7 +275,7 @@ fn a_vector_run_is_rasterized_into_its_box_not_the_whole_target() {
             segments: rect(100.0, 100.0, 8.0, 8.0),
             fill: Some(RED),
             stroke: None,
-        }],
+        }].into(),
         ..Default::default()
     };
     let Some(rgba) = draw(&mut r, &packet, 128) else {
@@ -312,7 +312,7 @@ fn a_stroke_paints_past_its_outline_inside_the_box() {
             segments: rect(20.0, 20.0, 20.0, 20.0),
             fill: None,
             stroke: Some(stroke),
-        }],
+        }].into(),
         ..Default::default()
     };
     let Some(rgba) = draw(&mut r, &packet, 64) else {
@@ -361,14 +361,14 @@ fn a_cached_layer_is_not_reused_once_the_world_size_changes_under_the_same_targe
         pattern: "learning-canvas".into(),
         width: 16.0,
         height: 16.0,
-        draw_commands: vec![path()],
+        draw_commands: vec![path()].into(),
         ..Default::default()
     };
     let short = GameRenderPacket {
         pattern: "learning-canvas".into(),
         width: 16.0,
         height: 8.0,
-        draw_commands: vec![path()],
+        draw_commands: vec![path()].into(),
         ..Default::default()
     };
     let _ = draw(&mut r, &tall, 16);
@@ -413,7 +413,7 @@ fn text_packet(commands: Vec<DrawCommand>) -> GameRenderPacket {
         pattern: "learning-canvas".into(),
         width: SIDE as f32,
         height: SIDE as f32,
-        draw_commands: commands,
+        draw_commands: commands.into(),
         ..Default::default()
     }
 }
@@ -1455,4 +1455,30 @@ fn a_text_with_an_emoji_goes_to_the_cpu_layer_and_paints_its_colours() {
         rasterized(&r) > 0,
         "control: plain text still goes through the atlas"
     );
+}
+
+#[test]
+fn a_shadow_blur_layer_is_the_shape_box_plus_its_reach_not_the_surface() {
+    let Some(mut r) = renderer() else { return };
+    let _font = orbital_canvas_paint::vector::FONT_GENERATION_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let surface = GameRenderPacket {
+        pattern: "learning-canvas".into(),
+        width: 1024.0,
+        height: 1024.0,
+        draw_commands: vec![green_shadow()].into(),
+        ..Default::default()
+    };
+    if draw(&mut r, &surface, 1024).is_none() {
+        return;
+    }
+    assert_eq!(r.gpu_blurred_layer_count(), 1, "blurred on the GPU");
+    let bound = 2 * (6 + 2 * (orbital_canvas_paint::vector::BLUR_REACH * 1.5).ceil() as u32);
+    for (w, h) in r.vector_layer_sizes() {
+        assert!(
+            w <= bound && h <= bound,
+            "a 6x6 shadow of sigma 1.5 made a {w}x{h} layer on a 1024x1024 surface"
+        );
+    }
 }

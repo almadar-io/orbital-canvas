@@ -57,11 +57,44 @@ impl AssetKind {
     }
 }
 
+/// Why raster bytes did not become pixels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RasterRefusal {
+    /// The format is real but this build carries no decoder for it; the host decodes it.
+    HostDecoded(image::ImageFormat),
+    Undecodable(String),
+}
+
+impl std::fmt::Display for RasterRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RasterRefusal::HostDecoded(format) => write!(f, "format decoded by the host: {format:?}"),
+            RasterRefusal::Undecodable(why) => f.write_str(why),
+        }
+    }
+}
+
+/// Decode raster bytes to RGBA; a format this build did not compile in is a declared refusal, never a panic.
+pub fn decode_raster(bytes: &[u8]) -> Result<image::RgbaImage, RasterRefusal> {
+    let reader = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| RasterRefusal::Undecodable(e.to_string()))?;
+    if let Some(format) = reader.format() {
+        if !format.reading_enabled() {
+            return Err(RasterRefusal::HostDecoded(format));
+        }
+    }
+    reader
+        .decode()
+        .map(|img| img.into_rgba8())
+        .map_err(|e| RasterRefusal::Undecodable(e.to_string()))
+}
+
 enum State {
     InFlight,
     Ready(Arc<[u8]>, AssetKind),
-    /// Fetch failed — the error is logged at fetch time (see `ensure_asset`).
-    Failed,
+    /// Fetch failed — the reason is logged at fetch time (see `ensure_asset`) and kept for [`failed_assets`].
+    Failed(String),
 }
 
 static CACHE: OnceLock<RwLock<HashMap<String, State>>> = OnceLock::new();
@@ -111,7 +144,7 @@ pub fn ensure_asset(url: &str) {
             }
             Err(e) => {
                 tracing::warn!(target: NS, error = %e, "data url rejected");
-                State::Failed
+                State::Failed(e)
             }
         };
         map.insert(url.to_string(), state);
@@ -156,7 +189,7 @@ fn complete_fetch(url: String, outcome: Result<Fetched, String>) {
         }
         Err(error) => {
             tracing::warn!(target: NS, url = %url, %error, "asset fetch failed");
-            State::Failed
+            State::Failed(error)
         }
     };
     cache()
@@ -235,12 +268,28 @@ pub fn image_failed(url: &str) -> bool {
         .is_some_and(Option::is_none)
 }
 
+/// Every asset whose fetch completed in failure, as `(url, reason)` sorted by url: what a render probe reports as
+/// an image that could not paint.
+pub fn failed_assets() -> Vec<(String, String)> {
+    let mut failed: Vec<(String, String)> = cache()
+        .read()
+        .expect("asset cache poisoned")
+        .iter()
+        .filter_map(|(url, state)| match state {
+            State::Failed(reason) => Some((url.clone(), reason.clone())),
+            _ => None,
+        })
+        .collect();
+    failed.sort();
+    failed
+}
+
 /// A completed transport failure, independent of what kind of asset was requested.
 pub fn fetch_failed(url: &str) -> bool {
     ensure_asset(url);
     matches!(
         cache().read().expect("asset cache poisoned").get(url),
-        Some(State::Failed)
+        Some(State::Failed(_))
     )
 }
 
@@ -336,6 +385,7 @@ pub fn image_info(url: &str) -> Option<(u32, u32)> {
         AssetKind::Raster => image::ImageReader::new(Cursor::new(&bytes))
             .with_guessed_format()
             .ok()
+            .filter(|r| r.format().is_none_or(|f| f.reading_enabled()))
             .and_then(|r| r.into_dimensions().ok()),
     };
     dims()
@@ -426,6 +476,23 @@ mod tests {
         }
         assert!(!faces_loading(), "a face that landed or failed is final: nothing is loading");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn untrimmed_png_decodes_and_a_format_without_a_decoder_is_refused_by_the_host() {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([1, 2, 3, 255]))
+            .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("png");
+        assert_eq!(decode_raster(&png).expect("png decodes").dimensions(), (2, 2));
+        assert_eq!(image::ImageFormat::Png.reading_enabled(), true);
+        let refused = RasterRefusal::HostDecoded(image::ImageFormat::Tiff);
+        assert_eq!(refused.to_string(), "format decoded by the host: Tiff");
+        if !image::ImageFormat::Tiff.reading_enabled() {
+            let mut tiff = b"II*\0".to_vec();
+            tiff.extend_from_slice(&[8, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            assert_eq!(decode_raster(&tiff), Err(refused));
+        }
     }
 
     /// A file:// fixture round-trips through the cache: encode a 2×2 PNG with
@@ -533,7 +600,7 @@ mod tests {
         ensure_asset(url);
         for _ in 0..200 {
             let map = cache().read().expect("poisoned");
-            if matches!(map.get(url), Some(State::Failed)) {
+            if matches!(map.get(url), Some(State::Failed(_))) {
                 return;
             }
             drop(map);
@@ -559,5 +626,7 @@ mod tests {
         complete_fetch(failed_url.into(), Err("HTTP 404".into()));
         assert!(generation() > after_ready);
         assert!(fetch_failed(failed_url));
+        assert!(failed_assets().contains(&(failed_url.to_string(), "HTTP 404".to_string())));
+        assert!(failed_assets().iter().all(|(url, _)| url != svg_url));
     }
 }

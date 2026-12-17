@@ -12,6 +12,85 @@ pub enum ParticleSource {
     Gpu { id: u64, device: u64 },
 }
 
+/// A packet's ordered draw commands, shared between packets: a clone is a reference count, a read
+/// is a slice read, and a write copies the list first only when another packet still holds it.
+#[derive(Debug, Clone, Default)]
+pub struct Commands(std::sync::Arc<Vec<DrawCommand>>);
+
+impl Commands {
+    /// Whether `self` and `other` are the one shared list (no copy was made between them).
+    pub fn shares_with(&self, other: &Commands) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl std::ops::Deref for Commands {
+    type Target = Vec<DrawCommand>;
+    fn deref(&self) -> &Vec<DrawCommand> {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Commands {
+    fn deref_mut(&mut self) -> &mut Vec<DrawCommand> {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
+impl From<Vec<DrawCommand>> for Commands {
+    fn from(commands: Vec<DrawCommand>) -> Self {
+        Self(std::sync::Arc::new(commands))
+    }
+}
+
+impl From<Commands> for Vec<DrawCommand> {
+    fn from(commands: Commands) -> Self {
+        std::sync::Arc::try_unwrap(commands.0).unwrap_or_else(|shared| (*shared).clone())
+    }
+}
+
+impl FromIterator<DrawCommand> for Commands {
+    fn from_iter<I: IntoIterator<Item = DrawCommand>>(iter: I) -> Self {
+        Vec::from_iter(iter).into()
+    }
+}
+
+impl IntoIterator for Commands {
+    type Item = DrawCommand;
+    type IntoIter = std::vec::IntoIter<DrawCommand>;
+    fn into_iter(self) -> Self::IntoIter {
+        Vec::from(self).into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a Commands {
+    type Item = &'a DrawCommand;
+    type IntoIter = std::slice::Iter<'a, DrawCommand>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut Commands {
+    type Item = &'a mut DrawCommand;
+    type IntoIter = std::slice::IterMut<'a, DrawCommand>;
+    fn into_iter(self) -> Self::IntoIter {
+        std::sync::Arc::make_mut(&mut self.0).iter_mut()
+    }
+}
+
+impl Serialize for Commands {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.as_slice().serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Commands {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Vec::<DrawCommand>::deserialize(deserializer).map(Into::into)
+    }
+}
+
 /// Top-level packet describing one frame of game rendering.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GameRenderPacket {
@@ -28,7 +107,7 @@ pub struct GameRenderPacket {
     /// Optional 2D camera transform.
     pub camera: Option<Camera>,
     /// Ordered list of draw commands.
-    pub draw_commands: Vec<DrawCommand>,
+    pub draw_commands: Commands,
     /// Event name to emit each simulation tick.
     pub tick_event: Option<String>,
     /// Event name to emit each render frame.

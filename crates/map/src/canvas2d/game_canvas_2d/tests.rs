@@ -1211,6 +1211,27 @@ fn draw_group_animation_moves_children_on_the_host_clock() {
 }
 
 #[test]
+fn a_packet_animation_offset_in_a_scaled_group_scales_with_the_group() {
+    let keyframe_offset = |scale: f64| {
+        let packet = packet_for(json!({
+            "projection": "free", "scale": 1.0,
+            "drawables": [{"type": "draw-group", "position": {"x": 0, "y": 0}, "scale": scale,
+                "items": [{"type": "draw-shape", "shape": "rect",
+                    "position": {"x": 0, "y": 0}, "width": 1, "height": 1, "fill": "#ff0000",
+                    "animation": {"clock": "scroll", "from": 0, "to": 100,
+                        "keyframes": [{"at": 0, "offsetX": 0}, {"at": 1, "offsetX": 100}]}}]}]
+        }));
+        let [animation] = packet.animations.as_slice() else {
+            panic!("one packet animation: {:?}", packet.animations)
+        };
+        animation.keyframes[1].offset_x.expect("offset_x")
+    };
+    let whole = keyframe_offset(1.0);
+    let scaled = keyframe_offset(0.8);
+    assert!((scaled - whole * 0.8).abs() < 1e-3, "{scaled} vs {whole}");
+}
+
+#[test]
 fn draw_group_clip_scopes_mixed_child_commands() {
     let p = packet_for(json!({
         "projection": "free", "scale": 1.0,
@@ -2764,18 +2785,25 @@ fn a_rounded_rect_clip_has_curved_corners_and_a_square_one_has_none() {
 }
 
 #[test]
-fn a_malformed_rect_clip_is_a_scene_error_naming_clip() {
+fn g_cross_1158_a_rect_clip_the_canvas_cannot_build_drops_only_its_own_group() {
     for clip in [
         json!({"x": 0, "y": 0, "height": 20}),
         json!({"x": 0, "y": 0, "width": 0, "height": 20}),
+        json!({"x": 0, "y": 0, "width": null, "height": 20}),
         json!({"x": 0, "y": 0, "width": 50, "height": 20, "radius": [1, 2, 3]}),
         json!({"x": 0, "y": 0, "width": 50, "height": 20, "radius": -2}),
     ] {
-        let error = from_props(&clipped_group(clip.clone())).unwrap_err();
+        let mut props = clipped_group(clip.clone());
+        props["drawables"].as_array_mut().unwrap().push(json!({"type": "draw-shape", "shape": "rect", "id": "sibling",
+            "hit": true, "anchor": "top-left", "position": {"x": 60, "y": 60}, "width": 10, "height": 10, "fill": "#00ff00"}));
+        let (packet, gathered) = from_props_mapped(&props, 0.0)
+            .unwrap_or_else(|error| panic!("{clip}: the scene still builds, got {error:?}"));
         assert!(
-            matches!(&error, CanvasSceneError::InvalidProp { field, .. } if field == "clip"),
-            "{clip}: {error:?}"
+            !packet.draw_commands.iter().any(|c| matches!(c, DrawCommand::ClipGroup { .. } | DrawCommand::Text { .. })),
+            "{clip}: the clipped group draws nothing: {:?}", packet.draw_commands
         );
+        let ids: Vec<&str> = gathered.regions.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, vec!["sibling"], "{clip}: the group's regions go with it; a sibling stays");
     }
 }
 
@@ -3772,7 +3800,7 @@ fn an_inset_on_a_plain_rect_and_an_ellipse_keeps_the_outer_commands_and_adds_inn
     assert!(with.draw_commands.len() > without.draw_commands.len());
     assert_eq!(
         format!("{:?}", &with.draw_commands[..without.draw_commands.len()]),
-        format!("{:?}", without.draw_commands),
+        format!("{:?}", &without.draw_commands[..]),
         "the outer outline is the control's commands"
     );
     let ellipse = |extra: Value| {
@@ -5083,6 +5111,65 @@ fn semantic_nodes_read_in_page_order_unless_an_order_overrides() {
         vec!["right", "left"],
         "right to left, a row reads from its right end"
     );
+}
+
+fn text_order(p: &GameRenderPacket) -> Vec<String> {
+    p.draw_commands
+        .iter()
+        .filter_map(|c| match c {
+            DrawCommand::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn nodes_are_painted_in_ascending_position_z_not_list_order() {
+    let p = packet_for(json!({
+        "projection": "free", "scale": 1.0,
+        "drawables": [
+            {"type": "draw-text", "text": "top", "position": {"x": 1, "y": 1, "z": 2}, "color": "#ffffff"},
+            {"type": "draw-text", "text": "low", "position": {"x": 1, "y": 1, "z": 1}, "color": "#ffffff"},
+            {"type": "draw-text", "text": "flat", "position": {"x": 1, "y": 1}, "color": "#ffffff"}
+        ]
+    }));
+    assert_eq!(text_order(&p), ["flat", "low", "top"]);
+}
+
+#[test]
+fn control_nodes_of_equal_z_keep_list_order() {
+    let p = packet_for(json!({
+        "projection": "free", "scale": 1.0,
+        "drawables": [
+            {"type": "draw-text", "text": "b", "position": {"x": 1, "y": 1, "z": 1}, "color": "#ffffff"},
+            {"type": "draw-text", "text": "a", "position": {"x": 1, "y": 1, "z": 1}, "color": "#ffffff"}
+        ]
+    }));
+    assert_eq!(text_order(&p), ["b", "a"]);
+}
+
+#[test]
+fn a_groups_items_are_painted_in_ascending_position_z() {
+    let p = packet_for(json!({
+        "projection": "free", "scale": 1.0,
+        "drawables": [{"type": "draw-group", "position": {"x": 0, "y": 0}, "items": [
+            {"type": "draw-text", "text": "top", "position": {"x": 1, "y": 1, "z": 2}, "color": "#ffffff"},
+            {"type": "draw-text", "text": "low", "position": {"x": 1, "y": 1, "z": 1}, "color": "#ffffff"}
+        ]}]
+    }));
+    assert_eq!(text_order(&p), ["low", "top"]);
+}
+
+#[test]
+fn an_arc_anchored_at_its_center_centres_on_its_position() {
+    let rect_of = |node: Value| match sdf_commands(&packet_for(free_props(json!([node])))).as_slice() {
+        [DrawCommand::Sdf { rect, .. }] => *rect,
+        other => panic!("one Sdf: {other:?}"),
+    };
+    let arc = rect_of(rect_shape(json!({"shape": "arc", "anchor": "center", "width": 40, "height": 40, "sweep": 3.0, "thickness": 4})));
+    let top_left = rect_of(rect_shape(json!({"shape": "arc", "anchor": "top-left", "width": 40, "height": 40, "sweep": 3.0, "thickness": 4})));
+    assert_eq!((arc.x + arc.w / 2.0, arc.y + arc.h / 2.0), (10.5, 20.5), "a centred arc centres on its cell's centre, as a centred ellipse does");
+    assert_ne!((top_left.x, top_left.y), (arc.x, arc.y), "control: top-left keeps the box at the position");
 }
 
 #[test]

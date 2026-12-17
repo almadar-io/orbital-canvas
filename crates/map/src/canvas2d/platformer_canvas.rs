@@ -104,7 +104,7 @@ pub fn from_props(props: &serde_json::Value) -> GameRenderPacket {
         background_image: None,
         asset_base_url: None,
         camera: None,
-        draw_commands,
+        draw_commands: draw_commands.into(),
         tick_event: get_string(props, "tickEvent"),
         draw_event: get_string(props, "drawEvent"),
         fps: None,

@@ -76,11 +76,14 @@ pub(super) fn char_font(c: char, script: Script, bold: bool, italic: bool, famil
         return named;
     }
     if script == Script::Arabic {
-        return if bold {
+        let arabic = if bold {
             FontId::ArabicBold
         } else {
             FontId::ArabicRegular
         };
+        if font_for(arabic).is_some_and(|f| f.glyph_index(c).is_some()) {
+            return arabic;
+        }
     }
     if face().is_some_and(|f| f.glyph_index(c).is_some()) {
         return FontId::Latin;

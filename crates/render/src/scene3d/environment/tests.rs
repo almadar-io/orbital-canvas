@@ -130,7 +130,7 @@ fn generate() -> Option<Vec<[f32; 4]>> {
     let shared = crate::device::shared_device().ok()?;
     let (device, queue) = (&shared.device, &shared.queue);
     let mut encoder = device.create_command_encoder(&Default::default());
-    let environment = Environment::encode_room(device, queue, &mut encoder);
+    let environment = Environment::encode_room(device, queue, &mut encoder).expect("room");
     Some(read_rgba16f(
         device,
         queue,
@@ -176,7 +176,7 @@ fn the_lit_shader_snippet_lights_an_upward_surface_more_than_a_downward_one() {
         return;
     };
     let (device, queue) = (&shared.device, &shared.queue);
-    let environment = Environment::room(device, queue);
+    let environment = Environment::room(device, queue).expect("room");
     let probe = r#"
 @vertex
 fn vs_ibl_probe(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {

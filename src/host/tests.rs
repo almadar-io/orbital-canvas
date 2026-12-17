@@ -1,5 +1,14 @@
 use super::*;
 
+/// Tests that load an image (moving the asset generation) and tests that need `wants_frames()` false take turns.
+static ASSET_GENERATION_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn hold_assets() -> std::sync::MutexGuard<'static, ()> {
+    ASSET_GENERATION_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
 fn graph() -> serde_json::Value {
     serde_json::json!({
         "type": "graph-canvas",
@@ -371,7 +380,7 @@ fn a_press_on_a_world_scaled_canvas_hits_the_region_where_it_is_shown_and_report
     );
     assert_eq!(
         got[0].payload,
-        serde_json::json!({ "target": "far", "x": 1050.0, "y": 650.0, "shift": false, "alt": false, "ctrl": false, "meta": false })
+        serde_json::json!({ "target": "far", "x": 1050.0, "y": 650.0, "pointerKind": "mouse", "shift": false, "alt": false, "ctrl": false, "meta": false })
     );
 }
 
@@ -476,7 +485,7 @@ fn a_press_captures_the_region_and_its_up_arrives_from_outside() {
     assert_eq!(up[0].event, "UP_a");
     assert_eq!(
         up[0].payload,
-        serde_json::json!({ "target": "a", "x": 400.0, "y": 400.0, "shift": false, "alt": false, "ctrl": false, "meta": false })
+        serde_json::json!({ "target": "a", "x": 400.0, "y": 400.0, "pointerKind": "mouse", "shift": false, "alt": false, "ctrl": false, "meta": false })
     );
     r.input("touch-move", 500.0, 500.0, 0, None);
     assert!(events(&mut r).is_empty(), "released and outside: no move");
@@ -1023,6 +1032,7 @@ fn shown_width(r: &SceneHost) -> f64 {
 
 #[test]
 fn a_spring_moves_to_the_new_width_and_settles() {
+    let _assets = hold_assets();
     let mut r = SceneHost::new();
     r.set_scene(sprung(100.0, 170.0)).unwrap();
     assert!(
@@ -1115,6 +1125,7 @@ fn a_colour_springs_through_rgba() {
 
 #[test]
 fn a_live_material_asks_for_frames_and_a_static_one_does_not() {
+    let _assets = hold_assets();
     let scene = |live: bool| {
         serde_json::json!({
             "type": "canvas", "mode": "2d", "projection": "free", "scale": 1.0,
@@ -1233,7 +1244,7 @@ fn packet_roundtrips_through_json() {
         height: 600.0,
         draw_commands: vec![packet::DrawCommand::Clear {
             color: [0.0, 0.0, 0.0, 1.0],
-        }],
+        }].into(),
         ..Default::default()
     };
     let json = serde_json::to_string(&packet).unwrap();
@@ -1309,7 +1320,7 @@ fn headless_rgba_golden_packet_is_non_blank() {
                 },
                 color: [1.0, 0.0, 0.0, 1.0],
             },
-        ],
+        ].into(),
         ..Default::default()
     };
 
@@ -1355,7 +1366,7 @@ fn headless_rgba_blank_packet_stays_blank() {
         pattern: "canvas-2d".into(),
         width: 32.0,
         height: 32.0,
-        draw_commands: vec![],
+        draw_commands: vec![].into(),
         ..Default::default()
     };
 
@@ -1439,6 +1450,9 @@ fn a_plain_tap_selects_and_a_read_only_plan_does_not_drag() {
 
 #[test]
 fn settling_assets_remaps_a_scene_whose_sprite_sheet_was_still_loading() {
+    let _assets = ASSET_GENERATION_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join("orbital-canvas-settle-test");
     std::fs::create_dir_all(&dir).expect("tempdir");
     image::RgbaImage::from_pixel(32, 32, image::Rgba([10, 200, 90, 255]))
@@ -1650,7 +1664,7 @@ fn shared_device_renderer_golden_packet_is_non_blank() {
                 },
                 color: [1.0, 0.0, 0.0, 1.0],
             },
-        ],
+        ].into(),
         ..Default::default()
     };
 
@@ -1705,6 +1719,9 @@ fn shared_device_renderer_golden_packet_is_non_blank() {
 /// upload + draw through the textured pipeline onto the target.
 #[test]
 fn shared_device_renderer_draws_fetched_sprite() {
+    let _assets = ASSET_GENERATION_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
         backends: wgpu::Backends::all(),
         flags: wgpu::InstanceFlags::default(),
@@ -1782,7 +1799,7 @@ fn shared_device_renderer_draws_fetched_sprite() {
             flip_x: false,
             flip_y: false,
             tint: None,
-        }],
+        }].into(),
         ..Default::default()
     };
 
@@ -1854,6 +1871,7 @@ fn ring_alpha(p: &GameRenderPacket) -> f32 {
 
 #[test]
 fn an_animated_scene_asks_for_frames_and_reduced_motion_stops_them() {
+    let _assets = hold_assets();
     let mut r = Canvas::new_headless().unwrap();
     r.set_scene(pulse_scene()).unwrap();
     assert!(r.is_animated() && r.wants_frames());
@@ -1865,6 +1883,9 @@ fn an_animated_scene_asks_for_frames_and_reduced_motion_stops_them() {
 
 #[test]
 fn a_static_scene_runs_no_frame_loop() {
+    let _assets = ASSET_GENERATION_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut r = Canvas::new_headless().unwrap();
     r.set_scene(serde_json::json!({"type": "svg-ring", "r": 30}))
         .unwrap();
@@ -1922,6 +1943,7 @@ fn painted_glyphs(renderer: &Canvas) -> Vec<String> {
 
 #[test]
 fn wants_frames_while_particles_live_and_not_after() {
+    let _assets = hold_assets();
     let host = |node: serde_json::Value, at: f64| {
         let mut host = SceneHost::new();
         host.set_epoch_clock(at);
@@ -1949,6 +1971,9 @@ fn wants_frames_while_particles_live_and_not_after() {
 
 #[test]
 fn a_text_reveal_wants_frames_while_it_runs_and_not_after() {
+    let _assets = ASSET_GENERATION_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     assert!(painted_glyphs(&reveal_host(500.0, true)).is_empty());
     assert!(
         reveal_host(500.0, true).wants_frames(),
@@ -1964,6 +1989,7 @@ fn a_text_reveal_wants_frames_while_it_runs_and_not_after() {
 
 #[test]
 fn reduced_motion_draws_a_text_reveal_complete_and_asks_for_no_frames() {
+    let _assets = hold_assets();
     let off = reveal_host(1050.0, false);
     assert_eq!(painted_glyphs(&off), ["abcdef"]);
     assert!(!off.wants_frames());
@@ -2005,6 +2031,7 @@ fn text_alpha(renderer: &Canvas) -> f32 {
 
 #[test]
 fn a_start_ms_animation_wants_frames_until_it_ends_and_reduced_motion_shows_its_end() {
+    let _assets = hold_assets();
     assert!(
         started_host(4000.0, true, false).wants_frames(),
         "it has not started"
@@ -2028,6 +2055,7 @@ fn a_start_ms_animation_wants_frames_until_it_ends_and_reduced_motion_shows_its_
 
 #[test]
 fn a_scene_is_read_for_what_keeps_it_moving_once_when_set_not_at_every_frame() {
+    let _assets = hold_assets();
     let mut renderer = started_host(4000.0, true, false);
     let reads = renderer.liveness_reads();
     for (at, moving) in [
@@ -2059,6 +2087,7 @@ fn a_scene_is_read_for_what_keeps_it_moving_once_when_set_not_at_every_frame() {
 
 #[test]
 fn world_fx_remaps_at_the_epoch_clock_without_changing_kernel_ttl() {
+    let _assets = hold_assets();
     let mut renderer = Canvas::new_headless().unwrap();
     renderer
         .set_scene(serde_json::json!({
@@ -2334,6 +2363,7 @@ const SHADE: &str = "fn shade(px: Pixel) -> vec4<f32> { return px.color; }";
 
 #[test]
 fn a_live_material_scrolled_out_of_view_asks_for_no_frames_and_asks_again_in_view() {
+    let _assets = hold_assets();
     let live = serde_json::json!({"wgsl": SHADE, "live": true});
     let mut below = clocked_page(live.clone(), 300.0, serde_json::json!({}), true);
     assert!(!below.wants_frames(), "the art is below the 100-high view");
@@ -2355,6 +2385,7 @@ fn a_live_material_scrolled_out_of_view_asks_for_no_frames_and_asks_again_in_vie
 
 #[test]
 fn edge_a_live_material_touching_the_view_edge_by_any_amount_is_in_view() {
+    let _assets = hold_assets();
     let live = serde_json::json!({"wgsl": SHADE, "live": true});
     let mut host = clocked_page(live, 300.0, serde_json::json!({}), true);
     assert!(host.wheel(10.0, 50.0, 0.0, 201.0, false));
@@ -2371,6 +2402,7 @@ fn edge_a_live_material_touching_the_view_edge_by_any_amount_is_in_view() {
 
 #[test]
 fn an_anchored_material_out_of_view_asks_for_no_frames() {
+    let _assets = hold_assets();
     let anchored = serde_json::json!({"wgsl": SHADE, "live": false, "anchor": 1000.0});
     assert!(!clocked_page(anchored.clone(), 300.0, serde_json::json!({}), true).wants_frames());
     assert!(
@@ -2416,6 +2448,7 @@ fn an_anchored_material_reads_its_elapsed_time_at_every_frame() {
 
 #[test]
 fn a_fixed_live_material_keeps_its_frames_however_far_the_page_scrolls() {
+    let _assets = hold_assets();
     let live = serde_json::json!({"wgsl": SHADE, "live": true});
     let mut host = clocked_page(live, 20.0, serde_json::json!({"fixed": true}), true);
     assert!(host.wheel(10.0, 50.0, 0.0, 400.0, false));
@@ -2424,12 +2457,14 @@ fn a_fixed_live_material_keeps_its_frames_however_far_the_page_scrolls() {
 
 #[test]
 fn control_without_page_scroll_a_live_material_keeps_its_frames_wherever_it_is() {
+    let _assets = hold_assets();
     let live = serde_json::json!({"wgsl": SHADE, "live": true});
     assert!(clocked_page(live, 300.0, serde_json::json!({}), false).wants_frames());
 }
 
 #[test]
 fn control_a_live_material_the_host_cannot_place_keeps_its_frames() {
+    let _assets = hold_assets();
     let live = serde_json::json!({"wgsl": SHADE, "live": true});
     let frames = serde_json::json!([{"at": 0, "offsetY": -400}, {"at": 1, "offsetY": 0}]);
     assert!(
@@ -2744,6 +2779,9 @@ fn the_semantic_tree_follows_the_scroll_except_fixed_nodes() {
 
 #[test]
 fn the_offset_reaches_the_program_at_most_once_per_report_interval_and_trails_the_last_move() {
+    let _assets = ASSET_GENERATION_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut r = SceneHost::new();
     r.set_scene(scroll_scene(true)).unwrap();
     r.set_clock(1000.0);
@@ -2771,6 +2809,7 @@ fn the_offset_reaches_the_program_at_most_once_per_report_interval_and_trails_th
 
 #[test]
 fn a_touch_that_travels_scrolls_the_page_glides_on_and_rests() {
+    let _assets = hold_assets();
     let mut r = SceneHost::new();
     r.set_scene(scroll_scene(true)).unwrap();
     r.set_clock(1000.0);
@@ -2831,6 +2870,7 @@ fn control_a_touch_within_the_slop_is_a_tap() {
 
 #[test]
 fn a_scroll_clocked_drawable_plays_at_the_page_scroll_without_a_clock() {
+    let _assets = hold_assets();
     let mut scene = scroll_scene(true);
     scene["drawables"][1]["animation"] = serde_json::json!({
         "clock": "scroll", "from": 0, "to": 100,
@@ -2870,6 +2910,7 @@ fn first_point(p: &GameRenderPacket) -> (f32, f32) {
 
 #[test]
 fn a_path_morphs_between_outlines_as_the_page_scrolls() {
+    let _assets = hold_assets();
     let mut r = SceneHost::new();
     r.set_scene(morph_scene(serde_json::json!({
         "clock": "scroll", "from": 0, "to": 100,
@@ -2897,6 +2938,7 @@ fn a_path_morphs_between_outlines_as_the_page_scrolls() {
 
 #[test]
 fn a_morph_on_the_paint_clock_needs_frames_and_a_duration() {
+    let _assets = hold_assets();
     let mut r = SceneHost::new();
     r.set_scene(morph_scene(serde_json::json!({
         "durationMs": 1000,
@@ -2950,6 +2992,19 @@ fn pairs(touches: &[(i64, f32, f32)]) -> serde_json::Value {
             .map(|(id, x, y)| serde_json::json!({"pointerId": id, "x": x, "y": y}))
             .collect(),
     )
+}
+
+#[test]
+fn a_touch_reports_pointer_kind_touch_and_a_mouse_reports_mouse() {
+    let mut r = pointer_host(vec![region("a", 0.0, 0.0, 100.0, 100.0, 0.0)]);
+    r.input_pointer_of("touch-down", 10.0, 10.0, 0, None, 1, PointerKind::Touch);
+    let finger = r.take_scene_events();
+    assert!(!finger.is_empty());
+    assert!(finger.iter().all(|e| e.payload["pointerKind"] == "touch"));
+    r.input_pointer_of("touch-up", 10.0, 10.0, 0, None, 1, PointerKind::Touch);
+    r.take_scene_events();
+    let mouse = touch(&mut r, "touch-down", 20.0, 20.0, 1);
+    assert!(mouse.iter().all(|e| e.payload["pointerKind"] == "mouse"));
 }
 
 #[test]
@@ -3131,6 +3186,7 @@ fn a_timed_frame_maps_the_props_the_scene_mapping_prepared_without_preparing_aga
 
 #[test]
 fn a_settled_timed_frame_follows_a_new_scene() {
+    let _assets = hold_assets();
     let mut host = started_host(7000.0, true, false);
     assert!((text_alpha(&host) - 0.25).abs() < 1e-3);
     host.set_scene(serde_json::json!({
@@ -3189,7 +3245,7 @@ mod contrast_audit {
             pattern: "canvas-2d".into(),
             width: 240.0,
             height: 100.0,
-            draw_commands: commands,
+            draw_commands: commands.into(),
             ..Default::default()
         });
         host
@@ -3223,6 +3279,35 @@ mod contrast_audit {
             found[0].ratio.unwrap() < 4.5,
             "control: a faint text is measured and fails"
         );
+    }
+
+    #[test]
+    fn contrast_audit_skips_text_covered_by_an_opaque_fixed_paint() {
+        let strip = DrawCommand::Quad {
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 240.0,
+                h: 100.0,
+            },
+            color: WHITE,
+        };
+        let Some(covered) = all(vec![ground(WHITE), text(GREY_999, 16.0, 400, None), strip.clone()])
+        else {
+            return;
+        };
+        assert_eq!(covered.len(), 1);
+        assert_eq!(covered[0].ratio, None, "{covered:?}");
+        let uncovered = all(vec![ground(WHITE), strip, text(GREY_999, 16.0, 400, None)]).unwrap();
+        assert!(uncovered[0].ratio.unwrap() < 4.5, "control: a text above the paint is measured");
+        let failing = host(vec![
+            ground(WHITE),
+            text(GREY_999, 16.0, 400, None),
+            ground(WHITE),
+        ])
+        .contrast_audit()
+        .unwrap();
+        assert!(failing.is_empty(), "{failing:?}");
     }
 
     #[test]
@@ -3695,6 +3780,7 @@ fn faded_glow(renderer: &Canvas) -> (f32, serde_json::Value) {
 
 #[test]
 fn a_fading_glow_carries_its_opacity_outside_one_unchanging_layer() {
+    let _assets = hold_assets();
     let (a, content_a) = faded_glow(&glow_host(5250.0));
     let (b, content_b) = faded_glow(&glow_host(5750.0));
     assert!(
@@ -4296,6 +4382,23 @@ fn control_a_fixed_group_still_folds_the_fixed_groups_nested_in_it_into_one_rang
     assert!(draws_pinned_ground(&r.frame_packet().unwrap()));
 }
 
+#[test]
+fn a_frame_replaying_an_unchanged_scene_shares_its_commands_with_the_last_frame() {
+    let mut r = SceneHost::new();
+    r.set_scene(serde_json::json!({"type": "svg-ring", "r": 30}))
+        .unwrap();
+    r.set_motion(false);
+    r.set_clock(100.0);
+    let first = r.frame_packet().unwrap();
+    r.set_clock(350.0);
+    let second = r.frame_packet().unwrap();
+    assert!(!first.draw_commands.is_empty());
+    assert!(
+        first.draw_commands.shares_with(&second.draw_commands),
+        "the second frame holds the first frame's command list, not a copy"
+    );
+}
+
 fn selectable_text_host() -> (SceneHost, mappers::scene::TextHit) {
     let mut r = SceneHost::new();
     r.set_scene(serde_json::json!({
@@ -4366,6 +4469,37 @@ fn control_a_long_press_with_nothing_held_sends_no_hold() {
     let (mut r, _) = selectable_text_host();
     r.input("long-press", 500.0, 500.0, 0, None);
     assert!(r.take_scene_events().iter().all(|e| e.event != "HOLD"));
+}
+
+#[test]
+fn a_held_press_is_recognized_as_a_long_press_once() {
+    let (mut r, _) = selectable_text_host();
+    r.input("touch-down", 10.0, 120.0, 0, None);
+    r.take_scene_events();
+    assert!(!r.poll_hold(1000.0));
+    assert!(!r.poll_hold(1000.0 + HOLD_MS - 1.0));
+    assert!(r.poll_hold(1000.0 + HOLD_MS));
+    assert!(r.take_scene_events().iter().any(|e| e.event == "HOLD"));
+    assert!(!r.poll_hold(5000.0));
+}
+
+#[test]
+fn control_a_moved_released_or_two_finger_press_is_no_long_press() {
+    let (mut r, _) = selectable_text_host();
+    r.input("touch-down", 10.0, 120.0, 0, None);
+    assert!(!r.poll_hold(0.0));
+    r.input("touch-move", 10.0 + TAP_SLOP + 1.0, 120.0, 0, None);
+    r.input("touch-move", 10.0, 120.0, 0, None);
+    assert!(!r.poll_hold(HOLD_MS));
+    r.input("touch-up", 10.0, 120.0, 0, None);
+    r.input("touch-down", 10.0, 120.0, 0, None);
+    assert!(!r.poll_hold(0.0));
+    r.input("touch-up", 10.0, 120.0, 0, None);
+    assert!(!r.poll_hold(HOLD_MS));
+    r.input_pointer("touch-down", 10.0, 120.0, 0, None, 1);
+    assert!(!r.poll_hold(0.0));
+    r.input_pointer("touch-down", 60.0, 120.0, 0, None, 2);
+    assert!(!r.poll_hold(HOLD_MS));
 }
 
 fn modifier_host() -> SceneHost {

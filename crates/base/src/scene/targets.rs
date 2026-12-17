@@ -35,6 +35,23 @@ pub fn visit(commands: &[DrawCommand], into_targets: bool, f: &mut dyn FnMut(&Dr
     }
 }
 
+/// Whether [`stamp_since`] at `epoch_ms` would change anything in `commands`; a read, so a shared list stays shared.
+pub fn stale_since(commands: &[DrawCommand], epoch_ms: f64) -> bool {
+    let mut stale = false;
+    visit(commands, true, &mut |command| {
+        if let DrawCommand::Sdf {
+            material: Some(material),
+            ..
+        } = command
+        {
+            if let Some(anchor) = material.anchor_ms {
+                stale |= material.since != ((epoch_ms - anchor) / 1000.0) as f32;
+            }
+        }
+    });
+    stale
+}
+
 /// Set every anchored material's `since` to the seconds from its anchor to `epoch_ms`, everywhere in `commands`.
 pub fn stamp_since(commands: &mut [DrawCommand], epoch_ms: f64) {
     for command in commands {

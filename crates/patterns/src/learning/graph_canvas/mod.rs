@@ -1351,7 +1351,7 @@ pub fn map_with(
                 pattern: "graph-canvas".into(),
                 width: pw,
                 height: ph,
-                draw_commands: cmds,
+                draw_commands: cmds.into(),
                 ..Default::default()
             },
             hits: Vec::new(),
@@ -1496,7 +1496,7 @@ pub fn map_with(
             pattern: "graph-canvas".into(),
             width: pw,
             height: ph,
-            draw_commands: cmds,
+            draw_commands: cmds.into(),
             ..Default::default()
         },
         hits: hit_list,
