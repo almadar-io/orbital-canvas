@@ -68,6 +68,17 @@ fn posing_plays_the_clip_through_the_skin() {
 }
 
 #[test]
+fn a_clip_on_a_browser_clock_keeps_its_fraction_of_a_second() {
+    let model = Model::from_glb(&rig(rig_material()), "m.glb").unwrap();
+    let half = model.pose(Some(0), 0.5).unwrap();
+    // a page clock in epoch seconds: in f32 it has no fraction left and every frame drew one pose
+    let wall = model.pose(Some(0), 1_797_613_000.5).unwrap();
+    close(wall[0].mesh.positions[2], half[0].mesh.positions[2]);
+    let control = model.pose(Some(0), 1_797_613_000.0).unwrap();
+    assert_ne!(control[0].mesh.positions[2], wall[0].mesh.positions[2]);
+}
+
+#[test]
 fn the_clip_fades_in_from_the_rest_pose() {
     let model = Model::from_glb(&rig(rig_material()), "m.glb").unwrap();
     let start = model.pose(Some(0), 0.0).unwrap();

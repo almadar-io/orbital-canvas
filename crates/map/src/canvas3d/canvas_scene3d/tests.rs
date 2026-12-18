@@ -1544,3 +1544,20 @@ fn an_outline_of_width_zero_adds_no_shell() {
     );
     assert_eq!(boxed(json!({})), 2, "edge: no width is the default width");
 }
+
+#[test]
+fn a_named_clip_moves_the_scene_unless_a_clock_pins_it() {
+    let model = |extra: Value| {
+        let mut d = json!({"type": "draw-sprite", "position": {"x": 0, "y": 0}, "asset": {"url": "guard.glb", "dimension": "3d"}});
+        for (k, v) in extra.as_object().unwrap() {
+            d[k] = v.clone();
+        }
+        json!({"drawables": [{"type": "draw-group", "position": {"x": 0, "y": 0}, "items": [d]}]})
+    };
+    assert!(drawable_moves(&model(json!({"animation": "walk"}))));
+    assert!(!drawable_moves(&model(json!({}))));
+    assert!(!drawable_moves(&model(json!({"animation": ""}))));
+    assert!(!drawable_moves(&model(
+        json!({"animation": "walk", "clockMs": 120})
+    )));
+}

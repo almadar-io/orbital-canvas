@@ -284,7 +284,7 @@ impl Walk<'_> {
             self.animated = true;
         }
         let posed = match self.elapsed_ms {
-            Some(ms) => model.pose(clip, (ms / 1000.0) as f32),
+            Some(ms) => model.pose(clip, ms / 1000.0),
             None => model.pose(None, 0.0),
         }
         .map_err(|e| bad(&join(&asset_path, "url"), format!("{url}: {e}")))?;
