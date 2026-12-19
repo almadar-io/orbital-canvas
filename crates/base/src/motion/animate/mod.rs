@@ -118,7 +118,7 @@ pub fn drawable_track(animation: &Value, time_ms: f64, key: &str) -> Option<Valu
     let easing_of = |value: Option<&Value>| -> Option<Easing> {
         value
             .cloned()
-            .and_then(|v| serde_json::from_value::<Easing>(v).ok())
+            .and_then(|v| orbital_core_base::json_value::from_json_value::<Easing>(&v).ok())
     };
     let default_easing = easing_of(animation.get("easing")).unwrap_or(Easing::Linear);
     let mut defined: Vec<_> = frames

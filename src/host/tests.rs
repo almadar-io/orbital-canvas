@@ -690,7 +690,7 @@ fn kernel_scene_props(tile_x: f64, label: orbital_core_base::value::Value, shade
             {"type": "draw-text", "id": "label", "text": "", "position": {"x": 5, "y": 5}}
         ]
     });
-    let mut props: orbital_core_base::value::Value = serde_json::from_value(json).unwrap();
+    let mut props: orbital_core_base::value::Value = orbital_core_base::json_value::from_json_value(&json).unwrap();
     use orbital_core_base::value::Value as K;
     if let K::Object(fields) = &mut props {
         fields.edit(|fields| {
@@ -784,10 +784,10 @@ fn a_kept_scene_paints_as_its_whole_text_and_converts_only_the_drawables_the_ker
     if let K::Object(f) = &mut second_props { f.edit(|f| { f.insert("drawables".into(), second.clone()); }); }
     text.set_scene_text(&whole(&second_props)).unwrap();
     assert_eq!(packet(&kept), packet(&text), "control: the changed label paints as from text");
-    let mut own = serde_json::from_str::<serde_json::Value>(&frame(&first)).unwrap();
+    let mut own = orbital_core_base::json_value::from_json_str::<serde_json::Value>(&frame(&first)).unwrap();
     own["drawables"] = serde_json::json!([{"type": "draw-text", "id": "child", "text": "c", "position": {"x": 1, "y": 1}}]);
     kept.set_scene_kept(&own.to_string(), &second).unwrap();
-    let mut joined = serde_json::from_str::<serde_json::Value>(&whole(&second_props)).unwrap();
+    let mut joined = orbital_core_base::json_value::from_json_str::<serde_json::Value>(&whole(&second_props)).unwrap();
     joined["drawables"].as_array_mut().unwrap().push(own["drawables"][0].clone());
     text.set_scene_text(&joined.to_string()).unwrap();
     assert_eq!(packet(&kept), packet(&text), "edge: the frame's own drawables paint after the kernel's");
@@ -824,7 +824,7 @@ fn a_drawable_the_kernel_rebuilt_equal_is_shared_with_the_last_scene_and_replaye
     assert!(!std::sync::Arc::ptr_eq(&before, &label(&kept)), "control: a label rebuilt with new text is new");
     assert_eq!(kept.memory.drawables.reused, 1, "control: and walked");
     let mut text = SceneHost::new();
-    let mut whole: serde_json::Value = serde_json::from_str(&frame).unwrap();
+    let mut whole: serde_json::Value = orbital_core_base::json_value::from_json_str(&frame).unwrap();
     whole["drawables"] = serde_json::to_value(list(&tiles, "two")).unwrap();
     text.set_scene_text(&whole.to_string()).unwrap();
     let packet = |r: &SceneHost| serde_json::to_value(r.frame_packet().unwrap()).unwrap();
@@ -869,10 +869,10 @@ fn a_scene_read_from_text_walks_its_changed_drawables_without_comparing_and_a_pa
     from_text.set_scene_text(&reordered).unwrap();
     assert_eq!(from_text.memory.drawables.reused, 1, "the box's text changed: walked, never compared; the label's did not: replayed");
     let mut from_node = SceneHost::new();
-    from_node.set_scene(serde_json::from_str::<serde_json::Value>(&text_scene("one")).unwrap()).unwrap();
-    from_node.set_scene(serde_json::from_str::<serde_json::Value>(&reordered).unwrap()).unwrap();
+    from_node.set_scene(orbital_core_base::json_value::from_json_str::<serde_json::Value>(&text_scene("one")).unwrap()).unwrap();
+    from_node.set_scene(orbital_core_base::json_value::from_json_str::<serde_json::Value>(&reordered).unwrap()).unwrap();
     assert_eq!(from_node.memory.drawables.reused, 2, "control: a parsed scene shares nothing, so equal drawables are found by comparing");
-    from_text.set_scene(serde_json::from_str::<serde_json::Value>(&text_scene("one")).unwrap()).unwrap();
+    from_text.set_scene(orbital_core_base::json_value::from_json_str::<serde_json::Value>(&text_scene("one")).unwrap()).unwrap();
     assert_eq!(from_text.memory.drawables.reused, 2, "edge: a parsed scene after text ones compares again");
 }
 
@@ -881,7 +881,7 @@ fn a_scene_set_from_text_draws_what_its_parsed_node_draws_and_keeps_the_drawable
     let mut from_text = SceneHost::new();
     let mut from_node = SceneHost::new();
     from_text.set_scene_text(&text_scene("one")).unwrap();
-    from_node.set_scene(serde_json::from_str::<serde_json::Value>(&text_scene("one")).unwrap()).unwrap();
+    from_node.set_scene(orbital_core_base::json_value::from_json_str::<serde_json::Value>(&text_scene("one")).unwrap()).unwrap();
     assert_eq!(
         serde_json::to_value(from_text.frame_packet().unwrap()).unwrap(),
         serde_json::to_value(from_node.frame_packet().unwrap()).unwrap(),
@@ -889,7 +889,7 @@ fn a_scene_set_from_text_draws_what_its_parsed_node_draws_and_keeps_the_drawable
     );
     let first = from_text.scene.clone().unwrap();
     from_text.set_scene_text(&text_scene("two")).unwrap();
-    from_node.set_scene(serde_json::from_str::<serde_json::Value>(&text_scene("two")).unwrap()).unwrap();
+    from_node.set_scene(orbital_core_base::json_value::from_json_str::<serde_json::Value>(&text_scene("two")).unwrap()).unwrap();
     assert_eq!(
         serde_json::to_value(from_text.frame_packet().unwrap()).unwrap(),
         serde_json::to_value(from_node.frame_packet().unwrap()).unwrap(),
@@ -4928,7 +4928,7 @@ fn a_kept_scene_plays_a_sheet_sprite_animation() {
                 ]}
         }]}]
     });
-    let props: K = serde_json::from_value(node.clone()).unwrap();
+    let props: K = orbital_core_base::json_value::from_json_value(&node).unwrap();
     let list = match &props {
         K::Object(p) => p.get("drawables").cloned().unwrap(),
         _ => unreachable!(),

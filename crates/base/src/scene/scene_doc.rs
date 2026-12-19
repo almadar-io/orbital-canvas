@@ -142,7 +142,7 @@ impl SceneDoc {
     /// drawables, not all of them.
     pub fn split_text(text: &str, memo: &mut SceneTextMemo) -> Result<SceneDoc, String> {
         let names_held = text.contains(orbital_core_base::held_values::HELD_MARKER);
-        let parse = |piece: &str| serde_json::from_str::<Value>(piece).map_err(|e| e.to_string());
+        let parse = |piece: &str| orbital_core_base::json_value::from_json_str::<Value>(piece).map_err(|e| e.to_string());
         let Some((list, items)) = text_drawables(text) else {
             let held = std::mem::take(&mut memo.held);
             let materials = std::mem::take(&mut memo.materials);
@@ -389,7 +389,7 @@ mod tests {
         ];
         let mut memo = SceneTextMemo::default();
         for text in &texts {
-            let node: serde_json::Value = serde_json::from_str(text).unwrap();
+            let node: serde_json::Value = orbital_core_base::json_value::from_json_str(text).unwrap();
             let expected = SceneDoc::split(node);
             assert_eq!(SceneDoc::split_text(text, &mut memo).unwrap(), expected, "{text}");
             assert_eq!(SceneDoc::split_text(text, &mut memo).unwrap(), expected, "read again from the memo: {text}");
