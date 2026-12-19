@@ -64,7 +64,7 @@ impl KernelSceneMemo {
     ) -> SceneDoc {
         let listed = match props {
             KernelValue::Object(fields) => match fields.get("drawables") {
-                Some(KernelValue::Array(items)) => Some(items.clone()),
+                Some(KernelValue::Array(items)) if items.as_boxed_or_empty().is_some() => Some(items.clone()),
                 _ => None,
             },
             _ => None,
@@ -108,7 +108,7 @@ impl KernelSceneMemo {
                 return SceneDoc::whole(frame);
             }
         };
-        let drawables = self.drawables(&listed, &frame_names, materials);
+        let drawables = self.drawables(listed.as_boxed_or_empty().unwrap_or(&[]), &frame_names, materials);
         SceneDoc { frame, drawables: Some(Arc::new(drawables)) }
     }
 
@@ -182,7 +182,7 @@ impl KernelSceneMemo {
                         .collect(),
                 )
             }
-            KernelValue::Array(items) => Value::Array(items.iter().map(|item| self.convert(item, materials)).collect()),
+            KernelValue::Array(items) => Value::Array(items.view().iter().map(|item| self.convert(&item, materials)).collect()),
             leaf => serde_json::to_value(leaf).unwrap_or(Value::Null),
         }
     }

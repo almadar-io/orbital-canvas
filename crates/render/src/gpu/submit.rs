@@ -193,7 +193,7 @@ impl GpuHost {
             .iter()
             .enumerate()
             .map(|(index, item)| {
-                let id = as_id(item, "bind group")?;
+                let id = as_id(&item, "bind group")?;
                 let group = self.owned(id, device, "bind group", |e| match &e.object {
                     Object::BindGroup(g) => Some(g.clone()),
                     _ => None,
@@ -224,7 +224,7 @@ impl GpuHost {
                     _ => None,
                 })?;
                 let groups = self.bind_groups(required(body, "bindGroups")?, device)?;
-                let dims = list(required(body, "dispatch")?, "dispatch")?;
+                let dims: Vec<_> = list(required(body, "dispatch")?, "dispatch")?.iter().collect();
                 let [x, y, z] = dims.as_slice() else {
                     return Err(invalid("dispatch is [x, y, z]"));
                 };
@@ -544,7 +544,7 @@ impl GpuHost {
             .contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS);
         let commands = list(arg(args, 1, "commands")?, "commands")?
             .iter()
-            .map(|c| self.parse_command(c, device, timestamps))
+            .map(|c| self.parse_command(&c, device, timestamps))
             .collect::<Result<Vec<_>, _>>()?;
         if commands.is_empty() {
             return Err(invalid("no commands to submit"));

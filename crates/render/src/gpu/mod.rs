@@ -22,6 +22,7 @@ use crate::device::{shared_device_async, SharedDevice};
 #[cfg(not(target_arch = "wasm32"))]
 use orbital_core_base::gpu::GpuAnswerer;
 use orbital_core_base::os::{OsError, OsErrorKind, OsOp};
+use orbital_core_base::array_data::ListView;
 use orbital_core_base::value::{Value, ValueMap};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
@@ -103,9 +104,9 @@ pub(super) fn text<'a>(value: &'a Value, name: &str) -> Result<&'a str, OsError>
         .ok_or_else(|| invalid(format!("`{name}` must be text")))
 }
 
-pub(super) fn list<'a>(value: &'a Value, name: &str) -> Result<&'a Vec<Value>, OsError> {
+pub(super) fn list<'a>(value: &'a Value, name: &str) -> Result<ListView<'a>, OsError> {
     value
-        .as_array()
+        .as_list()
         .ok_or_else(|| invalid(format!("`{name}` must be a list")))
 }
 

@@ -696,14 +696,14 @@ fn kernel_scene_props(tile_x: f64, label: orbital_core_base::value::Value, shade
         fields.edit(|fields| {
             if let Some(K::Array(drawables)) = fields.get_mut("drawables") {
                 drawables.edit(|drawables| {
-                    if let K::Object(text) = &mut drawables[1] {
+                    if let K::Object(text) = &mut drawables.boxed_mut()[1] {
                         text.edit(|text| { text.insert("text".into(), label.clone()); });
                     }
-                    if let K::Object(group) = &mut drawables[0] {
+                    if let K::Object(group) = &mut drawables.boxed_mut()[0] {
                         group.edit(|group| {
                             if let Some(K::Array(items)) = group.get_mut("items") {
                                 items.edit(|items| {
-                                    if let K::Object(tile) = &mut items[0] {
+                                    if let K::Object(tile) = &mut items.boxed_mut()[0] {
                                         tile.edit(|tile| {
                                             if let Some(K::Object(material)) = tile.get_mut("material") {
                                                 material.edit(|m| { m.insert("wgsl".into(), shade.clone()); });
@@ -737,12 +737,12 @@ fn a_scene_handed_over_as_kernel_values_converts_only_new_drawables_and_holds_th
     assert!(!tiles["items"][0]["material"]["wgsl"].is_string(), "the material is the kernel's string by reference: {tiles}");
     let mut second = first.clone();
     if let (K::Object(fields), K::Object(old)) = (&mut second, &first) {
-        let mut drawables = match old.get("drawables") { Some(K::Array(d)) => (**d).clone(), _ => unreachable!() };
+        let mut drawables = match old.get("drawables") { Some(K::Array(d)) => d.as_boxed().expect("boxed drawables").to_vec(), _ => unreachable!() };
         drawables[1] = match kernel_scene_props(0.0, K::String(Shared::new("two".to_string())), &shade) {
-            K::Object(p) => match p.get("drawables") { Some(K::Array(d)) => d[1].clone(), _ => unreachable!() },
+            K::Object(p) => match p.get("drawables") { Some(K::Array(d)) => d.as_boxed().expect("boxed drawables")[1].clone(), _ => unreachable!() },
             _ => unreachable!(),
         };
-        fields.edit(|f| { f.insert("drawables".into(), K::Array(Shared::new(drawables))); });
+        fields.edit(|f| { f.insert("drawables".into(), K::Array(Shared::from(drawables))); });
     }
     kernel.set_scene_kernel("canvas", &second, None).unwrap();
     assert_eq!(kernel.kernel_scene.converted, 1, "the tiles the kernel did not rebuild are shared; the new label is converted");
@@ -772,12 +772,12 @@ fn a_kept_scene_paints_as_its_whole_text_and_converts_only_the_drawables_the_ker
     text.set_scene_text(&whole(&first)).unwrap();
     assert_eq!(packet(&kept), packet(&text), "the kept scene paints as its whole text");
     assert_eq!(kept.kernel_scene.converted, 2);
-    let mut drawables = match &list { K::Array(d) => (**d).clone(), _ => unreachable!() };
+    let mut drawables = match &list { K::Array(d) => d.as_boxed().expect("boxed drawables").to_vec(), _ => unreachable!() };
     drawables[1] = match kernel_scene_props(0.0, K::String(Shared::new("two".to_string())), &shade) {
-        K::Object(p) => match p.get("drawables") { Some(K::Array(d)) => d[1].clone(), _ => unreachable!() },
+        K::Object(p) => match p.get("drawables") { Some(K::Array(d)) => d.as_boxed().expect("boxed drawables")[1].clone(), _ => unreachable!() },
         _ => unreachable!(),
     };
-    let second = K::Array(Shared::new(drawables));
+    let second = K::Array(Shared::from(drawables));
     kept.set_scene_kept(&frame(&first), &second).unwrap();
     assert_eq!(kept.kernel_scene.converted, 1, "only the rebuilt label is converted");
     let mut second_props = first.clone();
@@ -808,10 +808,10 @@ fn a_drawable_the_kernel_rebuilt_equal_is_shared_with_the_last_scene_and_replaye
         let fresh = kernel_scene_props(0.0, K::String(Shared::new(label.to_string())), &shade);
         let K::Object(p) = fresh else { unreachable!() };
         let Some(K::Array(d)) = p.get("drawables") else { unreachable!() };
-        K::Array(Shared::new(vec![tiles.clone(), d[1].clone()]))
+        K::Array(Shared::from(vec![tiles.clone(), d.as_boxed().expect("boxed drawables")[1].clone()]))
     };
     let first = kernel_scene_props(0.0, K::String(Shared::new("one".to_string())), &shade);
-    let tiles = match &first { K::Object(p) => match p.get("drawables") { Some(K::Array(d)) => d[0].clone(), _ => unreachable!() }, _ => unreachable!() };
+    let tiles = match &first { K::Object(p) => match p.get("drawables") { Some(K::Array(d)) => d.as_boxed().expect("boxed drawables")[0].clone(), _ => unreachable!() }, _ => unreachable!() };
     let mut kept = SceneHost::new();
     kept.set_scene_kept(&frame, &list(&tiles, "one")).unwrap();
     let label = |r: &SceneHost| std::sync::Arc::clone(&r.scene.as_ref().unwrap().drawables.as_ref().unwrap()[1]);

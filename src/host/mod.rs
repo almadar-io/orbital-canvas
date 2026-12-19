@@ -371,7 +371,7 @@ impl SceneHost {
         frame_text: &str,
         drawables: &orbital_core_base::value::Value,
     ) -> std::result::Result<(), String> {
-        let orbital_core_base::value::Value::Array(listed) = drawables else {
+        let Some(listed) = drawables.as_boxed_list() else {
             return Err("a kept scene's drawables are not a list".to_string());
         };
         let doc = orbital_canvas_base::scene_doc::SceneDoc::split_text(frame_text, &mut self.scene_text)

@@ -104,8 +104,8 @@ impl GpuHost {
         }
         let shared = self.open_shared().await?;
         if let Some(requested) = field(desc, "features") {
-            for item in list(requested, "features")? {
-                let name = text(item, "feature")?;
+            for item in list(requested, "features")?.iter() {
+                let name = text(&item, "feature")?;
                 let (_, needs) = FEATURES
                     .iter()
                     .find(|(known, _)| *known == name)
@@ -319,7 +319,7 @@ impl GpuHost {
         let targets = match field(desc, "targets") {
             Some(v) => list(v, "targets")?
                 .iter()
-                .map(|t| names::parse_format(text(t, "target")?))
+                .map(|t| names::parse_format(text(&t, "target")?))
                 .collect::<Result<Vec<_>, _>>()?,
             None => Vec::new(),
         };
@@ -415,8 +415,8 @@ impl GpuHost {
             _ => None,
         })?;
         let mut resources: Vec<(u32, Resource)> = Vec::with_capacity(entries.len());
-        for entry in entries {
-            let map = object(entry, "binding entry")?;
+        for entry in entries.iter() {
+            let map = object(&entry, "binding entry")?;
             let binding = as_u32(required(map, "binding")?, "binding")?;
             let buffer = field(map, "buffer");
             let texture = field(map, "texture");

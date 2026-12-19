@@ -127,10 +127,10 @@ pub(super) fn flags<F: Copy + std::ops::BitOr<Output = F>>(
     what: &str,
 ) -> Result<F, OsError> {
     let items = value
-        .as_array()
+        .as_list()
         .ok_or_else(|| invalid(format!("{what} usage must be a list of names")))?;
     let mut out: Option<F> = None;
-    for item in items {
+    for item in items.iter() {
         let name = item
             .as_str()
             .ok_or_else(|| invalid(format!("{what} usage entries must be strings")))?;
