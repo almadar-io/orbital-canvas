@@ -1134,6 +1134,24 @@ fn a_label_is_a_billboard_lifted_over_its_position_and_control_empty_text_draws_
 }
 
 #[test]
+fn a_lighter_sprite_is_additive_and_control_a_plain_one_is_not() {
+    let url = "test://canvas-scene3d/lighter.png";
+    register_png(url, 32, 16);
+    let sprite = |extra: serde_json::Value| {
+        let mut d = json!({"type": "draw-sprite", "position": {"x": 0, "y": 0},
+            "asset": {"url": url, "role": "tile", "category": "c"}, "width": 2});
+        for (k, v) in extra.as_object().unwrap() {
+            d[k] = v.clone();
+        }
+        scene(json!({"drawables": [d]}))
+    };
+    assert!(flat(&sprite(json!({"blendMode": "lighter"})).unwrap().meshes[0].material).additive);
+    assert!(!flat(&sprite(json!({})).unwrap().meshes[0].material).additive);
+    assert!(!flat(&sprite(json!({"blendMode": "source-over"})).unwrap().meshes[0].material).additive);
+    assert!(message(sprite(json!({"blendMode": "multiply"}))).starts_with("drawables[0].blendMode: "));
+}
+
+#[test]
 fn a_sprite_is_a_nearest_cut_out_ground_decal_by_default_and_a_billboard_when_standing() {
     let url = "test://canvas-scene3d/tile.png";
     register_png(url, 32, 16);

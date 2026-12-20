@@ -71,6 +71,17 @@ pub(crate) fn wrap_backdrop(
     Ok(())
 }
 
+/// A material's `wrap`: `clamp` (the default) or `repeat`.
+pub(crate) fn material_wrap(spec: &Value) -> Result<orbital_canvas_base::packet::SdfWrap, CanvasSceneError> {
+    use orbital_canvas_base::packet::SdfWrap;
+    match spec.get("wrap").filter(|w| !w.is_null()).map(Value::as_str) {
+        None => Ok(SdfWrap::Clamp),
+        Some(Some("clamp")) => Ok(SdfWrap::Clamp),
+        Some(Some("repeat")) => Ok(SdfWrap::Repeat),
+        Some(_) => Err(invalid("material.wrap", "is `clamp` or `repeat`")),
+    }
+}
+
 /// The ids in a material's `targets` list.
 pub(crate) fn material_targets(spec: &Value) -> Result<Vec<String>, CanvasSceneError> {
     let Some(list) = spec.get("targets").filter(|t| !t.is_null()) else {
@@ -473,6 +484,64 @@ mod tests {
             sprite[key] = value.clone();
         }
         sprite
+    }
+
+    #[test]
+    fn material_wrap_reaches_the_command_and_control_the_default_clamps() {
+        use orbital_canvas_base::packet::SdfWrap;
+        let wrap = |extra: Value| {
+            map(json!([material(extra)])).map(|p| {
+                p.draw_commands.iter().find_map(|c| match c {
+                    DrawCommand::Sdf {
+                        material: Some(m), ..
+                    } => Some(m.wrap),
+                    _ => None,
+                })
+            })
+        };
+        assert_eq!(wrap(json!({"wrap": "repeat"})).unwrap(), Some(SdfWrap::Repeat));
+        assert_eq!(wrap(json!({})).unwrap(), Some(SdfWrap::Clamp));
+        assert_eq!(wrap(json!({"wrap": "clamp"})).unwrap(), Some(SdfWrap::Clamp));
+        assert_eq!(field(wrap(json!({"wrap": "mirror"})).unwrap_err()), "material.wrap");
+    }
+
+    #[test]
+    fn blend_mode_lighter_wraps_a_sprite_and_a_group_and_control_the_default_does_not() {
+        let kinds = |drawables: Value| {
+            map(drawables)
+                .unwrap()
+                .draw_commands
+                .iter()
+                .filter_map(|c| match c {
+                    DrawCommand::AdditiveGroup { commands } => {
+                        Some(format!("additive:{}", commands.len()))
+                    }
+                    DrawCommand::Sprite { .. } => Some("sprite".to_owned()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            kinds(json!([target_sprite("target:t", json!({"blendMode": "lighter"}))])),
+            ["additive:1"]
+        );
+        assert_eq!(kinds(json!([target_sprite("target:t", json!({}))])), ["sprite"]);
+        assert_eq!(
+            kinds(json!([target_sprite("target:t", json!({"blendMode": "source-over"}))])),
+            ["sprite"]
+        );
+        let group = |extra: Value| {
+            let mut g = json!({"type": "draw-group", "position": {"x": 0, "y": 0},
+                "items": [target_sprite("target:t", json!({}))]});
+            for (key, value) in extra.as_object().unwrap() {
+                g[key] = value.clone();
+            }
+            json!([g])
+        };
+        assert_eq!(kinds(group(json!({"blendMode": "lighter"}))), ["additive:1"]);
+        assert_eq!(kinds(group(json!({}))), ["sprite"]);
+        let refused = map(group(json!({"target": {"id": "g", "width": 4, "height": 4}, "blendMode": "lighter"})));
+        assert_eq!(field(refused.unwrap_err()), "blendMode");
     }
 
     #[test]

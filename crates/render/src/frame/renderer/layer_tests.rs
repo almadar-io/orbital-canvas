@@ -112,6 +112,7 @@ fn material(wgsl: &str, targets: &[&str]) -> SdfMaterial {
         anchor_ms: None,
         at: None,
         targets: targets.iter().map(|t| (*t).to_owned()).collect(),
+        wrap: Default::default(),
     }
 }
 
@@ -591,4 +592,87 @@ fn a_sprite_frame_on_a_target_is_read_in_the_targets_own_units_at_any_density() 
         [255, 255, 255, 255],
         "at 2x the same frame shows the same right half"
     );
+}
+
+fn split_target_colours(id: &str, left: [f32; 4], right: [f32; 4]) -> DrawCommand {
+    DrawCommand::Target {
+        id: id.into(),
+        width: 16,
+        height: 16,
+        live: false,
+        commands: vec![quad(0.0, 0.0, 8.0, 16.0, left), quad(8.0, 0.0, 8.0, 16.0, right)].into(),
+        content: None,
+    }
+}
+
+#[test]
+fn a_material_samples_target_b_and_the_later_slots() {
+    let Some(mut r) = renderer() else { return };
+    let rect = Rect {
+        x: 16.0,
+        y: 16.0,
+        w: 16.0,
+        h: 16.0,
+    };
+    let sample = |name: &str| {
+        format!("fn shade(px: Pixel) -> vec4<f32> {{ return textureSampleLevel({name}, target_sampler, px.uv, 0.0); }}")
+    };
+    for (name, expected) in [
+        ("target_a", [0, 255, 0, 255]),
+        ("target_b", [255, 0, 0, 255]),
+        ("target_c", [0, 0, 255, 255]),
+        ("target_d", [255, 255, 0, 255]),
+    ] {
+        let commands = vec![
+            target("g", GREEN),
+            target("r", RED),
+            target("b", [0.0, 0.0, 1.0, 1.0]),
+            target("y", [1.0, 1.0, 0.0, 1.0]),
+            sdf(rect, WHITE, Some(material(&sample(name), &["g", "r", "b", "y"]))),
+        ];
+        let Some(pixels) = draw(&mut r, &frame(commands), 64) else {
+            return;
+        };
+        assert_eq!(at(&pixels, 24, 24), expected, "{name} shows its own target");
+    }
+    let one = frame(vec![
+        target("g", GREEN),
+        sdf(rect, WHITE, Some(material(&sample("target_b"), &["g"]))),
+    ]);
+    let Some(pixels) = draw(&mut r, &one, 64) else {
+        return;
+    };
+    assert_eq!(
+        at(&pixels, 24, 24)[3],
+        0,
+        "control: with one target the other slots are empty"
+    );
+}
+
+#[test]
+fn a_repeat_material_wraps_its_target_and_a_clamp_one_does_not() {
+    let Some(mut r) = renderer() else { return };
+    let rect = Rect {
+        x: 16.0,
+        y: 16.0,
+        w: 16.0,
+        h: 16.0,
+    };
+    let wgsl = "fn shade(px: Pixel) -> vec4<f32> { return textureSampleLevel(target_a, target_sampler, px.uv + vec2<f32>(0.5, 0.0), 0.0); }";
+    let build = |wrap| {
+        let mut m = material(wgsl, &["t"]);
+        m.wrap = wrap;
+        frame(vec![
+            split_target_colours("t", GREEN, RED),
+            sdf(rect, WHITE, Some(m)),
+        ])
+    };
+    let Some(clamped) = draw(&mut r, &build(Default::default()), 64) else {
+        return;
+    };
+    assert_eq!(at(&clamped, 28, 24), [255, 0, 0, 255], "clamp holds the edge");
+    let Some(repeated) = draw(&mut r, &build(orbital_canvas_base::packet::SdfWrap::Repeat), 64) else {
+        return;
+    };
+    assert_eq!(at(&repeated, 28, 24), [0, 255, 0, 255], "repeat wraps back to the left half");
 }

@@ -913,15 +913,25 @@ fn walk_paint(
         }
     }
     match node.get("type").and_then(Value::as_str) {
-        Some("draw-sprite") => paint_sprite_gathering(
-            node,
-            projector,
-            to_screen,
-            zoom,
-            epoch_now_ms,
-            gathered,
-            out,
-        )?,
+        Some("draw-sprite") => {
+            let Some(additive) = shape::node_additive(node, "draw-sprite") else {
+                return Ok(());
+            };
+            let start = out.len();
+            paint_sprite_gathering(
+                node,
+                projector,
+                to_screen,
+                zoom,
+                epoch_now_ms,
+                gathered,
+                out,
+            )?;
+            if additive && out.len() > start {
+                let commands = out.drain(start..).collect();
+                out.push(DrawCommand::AdditiveGroup { commands });
+            }
+        }
         Some("draw-scene3d") => paint_scene3d_gathering(
             node,
             projector,
@@ -997,15 +1007,31 @@ fn walk_paint(
                 )?;
             }
         }
-        Some("draw-group") => paint_group(
-            node,
-            projector,
-            to_screen,
-            zoom,
-            epoch_now_ms,
-            gathered,
-            out,
-        )?,
+        Some("draw-group") => {
+            let Some(additive) = shape::node_additive(node, "draw-group") else {
+                return Ok(());
+            };
+            if additive && node.get("target").is_some_and(|t| !t.is_null()) {
+                return Err(invalid(
+                    "blendMode",
+                    "a render-target group paints into its target, which takes no blendMode",
+                ));
+            }
+            let start = out.len();
+            paint_group(
+                node,
+                projector,
+                to_screen,
+                zoom,
+                epoch_now_ms,
+                gathered,
+                out,
+            )?;
+            if additive && out.len() > start {
+                let commands = out.drain(start..).collect();
+                out.push(DrawCommand::AdditiveGroup { commands });
+            }
+        }
         Some("draw-emitter") => {
             let particles = crate::emitter::expand(node, epoch_now_ms)
                 .map_err(|e| invalid(e.field, e.detail))?;

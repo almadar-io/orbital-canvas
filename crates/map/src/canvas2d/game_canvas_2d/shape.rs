@@ -639,6 +639,7 @@ pub(super) fn paint_sdf_shape(
                     })? as f32),
                 },
                 targets: crate::layer_props::material_targets(spec)?,
+                wrap: crate::layer_props::material_wrap(spec)?,
             })
         }
     };
@@ -786,16 +787,10 @@ pub(super) fn paint_vector_shape(
         gap_once("shape-position", "draw-shape without position");
         return;
     };
-    let blend_mode = node.get("blendMode").and_then(Value::as_str);
-    if blend_mode.is_some_and(|mode| !matches!(mode, "source-over" | "lighter")) {
-        gap_once(
-            "shape-blend",
-            "draw-shape blendMode needs scoped GPU compositing",
-        );
+    let Some(additive) = node_additive(node, "draw-shape") else {
         return;
-    }
+    };
     let blur = get_f32(node, "blur", 0.0).max(0.0);
-    let additive = blend_mode == Some("lighter");
     let shadow = node.get("shadow").filter(|shadow| !shadow.is_null());
     let shadow = match shadow {
         None => None,
@@ -1205,4 +1200,19 @@ pub(super) fn push_shape_stroke(
         fill: None,
         stroke: Some(stroke),
     });
+}
+
+/// A drawable's `blendMode`: `source-over` (the default, `false`) or `lighter` (`true`); any other mode is a gap.
+pub(super) fn node_additive(node: &Value, pattern: &str) -> Option<bool> {
+    match node.get("blendMode").and_then(Value::as_str) {
+        None | Some("source-over") => Some(false),
+        Some("lighter") => Some(true),
+        Some(_) => {
+            gap_once(
+                "shape-blend",
+                &format!("{pattern} blendMode needs scoped GPU compositing"),
+            );
+            None
+        }
+    }
 }

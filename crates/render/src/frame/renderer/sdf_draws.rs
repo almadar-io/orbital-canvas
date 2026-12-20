@@ -7,7 +7,29 @@ pub(super) struct PendingSdf {
     pub(super) key: u64,
     pub(super) wgsl: Option<orbital_canvas_base::shaders::Wgsl>,
     pub(super) instances: Vec<crate::sdf::SdfInstance>,
-    pub(super) target: Option<crate::render_target::TargetTexture>,
+    pub(super) reads: SdfReads,
+}
+
+/// The render targets a material samples (`target_a..target_d`) and whether its sampler repeats.
+#[derive(Clone, Default)]
+pub(super) struct SdfReads {
+    pub(super) targets: [Option<crate::render_target::TargetTexture>; 4],
+    pub(super) repeat: bool,
+}
+
+impl SdfReads {
+    fn same(&self, other: &Self) -> bool {
+        self.repeat == other.repeat
+            && self
+                .targets
+                .iter()
+                .zip(&other.targets)
+                .all(|(a, b)| a.as_ref().map(|t| t.serial) == b.as_ref().map(|t| t.serial))
+    }
+
+    pub(super) fn views(&self) -> [Option<&wgpu::TextureView>; 4] {
+        std::array::from_fn(|i| self.targets[i].as_ref().map(|t| &t.view))
+    }
 }
 
 impl SharedDeviceRenderer {
@@ -26,12 +48,11 @@ impl SharedDeviceRenderer {
                     key,
                     wgsl,
                     mut instances,
-                    target,
+                    reads,
                 } => match pending.take() {
                     Some(mut run)
                         if run.key == key
-                            && run.target.as_ref().map(|t| t.serial)
-                                == target.as_ref().map(|t| t.serial) =>
+                            && run.reads.same(&reads) =>
                     {
                         run.instances.append(&mut instances);
                         pending = Some(run);
@@ -44,7 +65,7 @@ impl SharedDeviceRenderer {
                             key,
                             wgsl,
                             instances,
-                            target,
+                            reads,
                         });
                     }
                 },
@@ -95,7 +116,8 @@ impl SharedDeviceRenderer {
             &queue,
             header,
             None,
-            run.target.as_ref().map(|t| &t.view),
+            run.reads.views(),
+            run.reads.repeat,
         );
         for chunk in crate::sdf::batches(&run.instances) {
             let bind_group = pass.bind_group(&device, &queue, chunk);
@@ -108,13 +130,18 @@ impl SharedDeviceRenderer {
         }
     }
 
-    /// The first render target a material names, as the reader resolving now sees it.
+    /// The render targets a material names (the first four), as the reader resolving now sees them.
     pub(super) fn material_target(
         &self,
         material: Option<&orbital_canvas_base::packet::SdfMaterial>,
-    ) -> Option<crate::render_target::TargetTexture> {
-        material
-            .and_then(|m| m.targets.first())
-            .and_then(|id| self.targets.read(id))
+    ) -> SdfReads {
+        let mut reads = SdfReads::default();
+        if let Some(m) = material {
+            for (slot, id) in reads.targets.iter_mut().zip(&m.targets) {
+                *slot = self.targets.read(id);
+            }
+            reads.repeat = m.wrap == orbital_canvas_base::packet::SdfWrap::Repeat;
+        }
+        reads
     }
 }

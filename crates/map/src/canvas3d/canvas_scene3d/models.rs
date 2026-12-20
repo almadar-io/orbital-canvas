@@ -230,7 +230,7 @@ impl Walk<'_> {
             }
         }
         for key in [
-            "anchor", "frame", "loop", "clockMs", "flipX", "opacity", "shadow",
+            "anchor", "frame", "loop", "clockMs", "flipX", "opacity", "shadow", "blendMode",
         ] {
             if present(f, key).is_some() {
                 return Err(bad(

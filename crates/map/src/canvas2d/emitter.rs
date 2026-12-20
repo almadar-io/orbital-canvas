@@ -1,6 +1,7 @@
 //! `draw-emitter` (rasm floor contract §14.8): particles that instantiate a template subtree, each a pure function of
 //! the paint clock, the emitter's `seed` and the particle's index.
 
+use orbital_canvas_base::color::parse_css_color;
 use serde_json::Value;
 
 #[derive(Debug, PartialEq)]
@@ -24,6 +25,42 @@ struct Spec<'a> {
     seed: u64,
     start_ms: f64,
     over: &'a Value,
+    area: Option<Area>,
+    ease: Ease,
+    size_jitter: Option<[f64; 2]>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Ease {
+    Linear,
+    Out,
+    InOut,
+}
+
+impl Ease {
+    fn parse(v: &Value, field: &'static str) -> Result<Ease, EmitterError> {
+        match v.as_str() {
+            Some("linear") => Ok(Ease::Linear),
+            Some("out") => Ok(Ease::Out),
+            Some("in-out") => Ok(Ease::InOut),
+            _ => Err(err(field, "ease is \"linear\", \"out\" or \"in-out\"")),
+        }
+    }
+
+    fn apply(self, t: f64) -> f64 {
+        let t = t.clamp(0.0, 1.0);
+        match self {
+            Ease::Linear => t,
+            Ease::Out => 1.0 - (1.0 - t) * (1.0 - t),
+            Ease::InOut => t * t * (3.0 - 2.0 * t),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Area {
+    Disc(f64),
+    Rect(f64, f64),
 }
 
 fn err(field: &'static str, detail: &str) -> EmitterError {
@@ -101,6 +138,45 @@ fn spec(node: &Value) -> Result<Spec<'_>, EmitterError> {
             }
         }
     }
+    if let Some(colors) = over.get("color").filter(|v| !v.is_null()) {
+        let parsed = colors.as_array().filter(|a| !a.is_empty()).is_some_and(|a| {
+            a.iter()
+                .all(|c| c.as_str().and_then(parse_css_color).is_some())
+        });
+        if !parsed {
+            return Err(err("over", "`color` is a non-empty list of css colours"));
+        }
+    }
+    let area = match node.get("area").filter(|v| !v.is_null()) {
+        None => None,
+        Some(a) => {
+            let size = |key: &str| a.get(key).and_then(Value::as_f64).filter(|n| n.is_finite() && *n >= 0.0);
+            match (size("radius"), size("w"), size("h")) {
+                (Some(r), None, None) => Some(Area::Disc(r)),
+                (None, Some(w), Some(h)) => Some(Area::Rect(w, h)),
+                _ => return Err(err("area", "is {radius} or {w, h}, each zero or more")),
+            }
+        }
+    };
+    let ease = match node.get("ease").filter(|v| !v.is_null()) {
+        None => Ease::Linear,
+        Some(v) => Ease::parse(v, "ease")?,
+    };
+    if let Some(eases) = over.get("ease").filter(|v| !v.is_null()) {
+        let ok = eases.as_object().is_some_and(|m| {
+            m.iter().all(|(k, v)| {
+                ["opacity", "scale", "rotate", "color"].contains(&k.as_str())
+                    && Ease::parse(v, "over").is_ok()
+            })
+        });
+        if !ok {
+            return Err(err("over", "`ease` maps opacity/scale/rotate/color to linear, out or in-out"));
+        }
+    }
+    let size_jitter = pair(node, "sizeJitter")?;
+    if size_jitter.is_some_and(|[lo, hi]| lo <= 0.0 || hi < lo) {
+        return Err(err("sizeJitter", "is [min, max] with 0 < min <= max"));
+    }
     Ok(Spec {
         position,
         template,
@@ -113,6 +189,9 @@ fn spec(node: &Value) -> Result<Spec<'_>, EmitterError> {
         seed: seed as i64 as u64,
         start_ms: number(node, "startMs")?.unwrap_or(0.0),
         over,
+        area,
+        ease,
+        size_jitter,
     })
 }
 
@@ -145,21 +224,95 @@ fn sample(track: Option<&Value>, age: f64, rest: f64) -> f64 {
     at(i) + (at(i + 1) - at(i)) * (pos - i as f64)
 }
 
+fn sample_color(colors: &[[f32; 4]], age: f64) -> [f32; 4] {
+    if colors.len() == 1 {
+        return colors[0];
+    }
+    let pos = age.clamp(0.0, 1.0) * (colors.len() - 1) as f64;
+    let i = (pos.floor() as usize).min(colors.len() - 2);
+    let f = (pos - i as f64) as f32;
+    std::array::from_fn(|c| colors[i][c] + (colors[i + 1][c] - colors[i][c]) * f)
+}
+
+/// Each sprite under `items` starts its animation at frame 0 at birth (`clockMs` is the particle's age); the
+/// particle's colour tints its sprites and fills its shapes.
+fn decorate(items: &mut Value, tint: Option<&str>, clock_ms: f64) {
+    match items {
+        Value::Array(list) => list.iter_mut().for_each(|i| decorate(i, tint, clock_ms)),
+        Value::Object(node) => {
+            if node.get("type").and_then(Value::as_str) == Some("draw-sprite") {
+                if let Some(tint) = tint {
+                    node.insert("tint".into(), Value::String(tint.to_owned()));
+                }
+                node.entry("clockMs").or_insert_with(|| clock_ms.into());
+            }
+            if node.get("type").and_then(Value::as_str) == Some("draw-shape") {
+                if let Some(tint) = tint {
+                    node.insert("fill".into(), Value::String(tint.to_owned()));
+                }
+            }
+            if let Some(children) = node.get_mut("items") {
+                decorate(children, tint, clock_ms);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn track_ease(spec: &Spec, key: &str) -> Ease {
+    spec.over
+        .get("ease")
+        .and_then(|m| m.get(key))
+        .and_then(|v| Ease::parse(v, "over").ok())
+        .unwrap_or(Ease::Linear)
+}
+
 fn particle(spec: &Spec, index: u64, age: f64) -> Value {
     let angle = spec.spread[0] + (spec.spread[1] - spec.spread[0]) * unit(spec.seed, index, 1);
     let speed = spec.speed[0] + (spec.speed[1] - spec.speed[0]) * unit(spec.seed, index, 2);
-    let x = spec.position["x"].as_f64().unwrap_or(0.0) + angle.cos() * speed * age;
+    let (ox, oy) = match spec.area {
+        None => (0.0, 0.0),
+        Some(Area::Disc(radius)) => {
+            let r = radius * unit(spec.seed, index, 3).sqrt();
+            let turn = std::f64::consts::TAU * unit(spec.seed, index, 4);
+            (r * turn.cos(), r * turn.sin())
+        }
+        Some(Area::Rect(w, h)) => (
+            (unit(spec.seed, index, 3) - 0.5) * w,
+            (unit(spec.seed, index, 4) - 0.5) * h,
+        ),
+    };
+    let travel = spec.ease.apply(age / spec.lifetime) * spec.lifetime;
+    let x = spec.position["x"].as_f64().unwrap_or(0.0) + ox + angle.cos() * speed * travel;
     let y = spec.position["y"].as_f64().unwrap_or(0.0)
-        + angle.sin() * speed * age
+        + oy
+        + angle.sin() * speed * travel
         + 0.5 * spec.gravity * age * age;
     let u = age / spec.lifetime;
+    let tint = spec
+        .over
+        .get("color")
+        .and_then(Value::as_array)
+        .map(|list| {
+            let colors: Vec<[f32; 4]> = list
+                .iter()
+                .filter_map(|c| c.as_str().and_then(parse_css_color))
+                .collect();
+            let [r, g, b, a] = sample_color(&colors, track_ease(spec, "color").apply(u));
+            format!("rgba({},{},{},{})", r * 255.0, g * 255.0, b * 255.0, a)
+        });
+    let jitter = spec
+        .size_jitter
+        .map_or(1.0, |[lo, hi]| lo + (hi - lo) * unit(spec.seed, index, 5));
+    let mut items = spec.template.clone();
+    decorate(&mut items, tint.as_deref(), age * 1000.0);
     serde_json::json!({
         "type": "draw-group",
         "position": {"x": x, "y": y},
-        "scale": sample(spec.over.get("scale"), u, 1.0),
-        "rotate": sample(spec.over.get("rotate"), u, 0.0),
-        "opacity": sample(spec.over.get("opacity"), u, 1.0),
-        "items": spec.template,
+        "scale": sample(spec.over.get("scale"), track_ease(spec, "scale").apply(u), 1.0) * jitter,
+        "rotate": sample(spec.over.get("rotate"), track_ease(spec, "rotate").apply(u), 0.0),
+        "opacity": sample(spec.over.get("opacity"), track_ease(spec, "opacity").apply(u), 1.0),
+        "items": items,
     })
 }
 
@@ -374,5 +527,148 @@ mod tests {
         assert!(format!("{bad:?}").contains("lifetime"), "{bad:?}");
         let bad = from_props_mapped(&scene(emitter(json!({"speed": [1]}))), 1000.0).unwrap_err();
         assert!(format!("{bad:?}").contains("speed"), "{bad:?}");
+    }
+
+    fn sprite_emitter(extra: Value) -> Value {
+        let mut node = emitter(json!({"rate": 0, "burst": 1, "speed": [0, 0], "lifetime": 2.0}));
+        node["template"] = json!([{"type": "draw-sprite", "position": {"x": 0, "y": 0},
+            "asset": {"url": "fire.png", "atlas": "fire.atlas", "role": "fx", "category": "c"},
+            "animation": "burn"}]);
+        for (key, value) in extra.as_object().unwrap() {
+            node[key] = value.clone();
+        }
+        node
+    }
+
+    fn born(node: &Value, at_ms: f64) -> Value {
+        expand(node, at_ms).unwrap().remove(0)
+    }
+
+    #[test]
+    fn over_color_lerps_into_the_sprite_tint_and_control_no_color_leaves_it_alone() {
+        let node = sprite_emitter(json!({"over": {"color": ["#ff0000", "#0000ff"]}}));
+        let tint = |ms: f64| {
+            let p = born(&node, ms);
+            parse_css_color(p["items"][0]["tint"].as_str().expect("a tint")).unwrap()
+        };
+        let start = tint(0.0);
+        let mid = tint(1000.0);
+        assert!((start[0] - 1.0).abs() < 1e-3 && start[2].abs() < 1e-3, "{start:?}");
+        assert!((mid[0] - 0.5).abs() < 1e-3 && (mid[2] - 0.5).abs() < 1e-3, "{mid:?}");
+        let plain = born(&sprite_emitter(json!({})), 1000.0);
+        assert!(plain["items"][0].get("tint").is_none(), "control: no color, no tint");
+        let bad = expand(&sprite_emitter(json!({"over": {"color": ["nope"]}})), 0.0).unwrap_err();
+        assert_eq!(bad.field, "over");
+    }
+
+    #[test]
+    fn a_sprite_particle_plays_from_frame_zero_at_its_birth() {
+        let node = sprite_emitter(json!({"startMs": 5000}));
+        assert_eq!(born(&node, 5000.0)["items"][0]["clockMs"], json!(0.0));
+        assert_eq!(born(&node, 5500.0)["items"][0]["clockMs"], json!(500.0));
+        let authored = sprite_emitter(json!({"startMs": 5000, "template": [{"type": "draw-sprite",
+            "position": {"x": 0, "y": 0}, "clockMs": 123}]}));
+        assert_eq!(
+            born(&authored, 5000.0)["items"][0]["clockMs"],
+            json!(123),
+            "control: an authored clockMs stays"
+        );
+    }
+
+    #[test]
+    fn an_area_spreads_the_spawn_inside_its_bounds_deterministically() {
+        let burst = |extra: Value| {
+            let mut base = json!({"rate": 0, "burst": 60, "speed": [0, 0], "lifetime": 2.0,
+                "seed": 3, "position": {"x": 100, "y": 200}});
+            for (key, value) in extra.as_object().unwrap() {
+                base[key] = value.clone();
+            }
+            expand(&emitter(base), 0.0)
+                .unwrap()
+                .iter()
+                .map(|p| {
+                    (
+                        p["position"]["x"].as_f64().unwrap(),
+                        p["position"]["y"].as_f64().unwrap(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let disc = burst(json!({"area": {"radius": 20}}));
+        assert!(disc.iter().all(|(x, y)| ((x - 100.0).hypot(y - 200.0)) <= 20.0 + 1e-9));
+        assert!(disc.iter().any(|(x, _)| (x - 100.0).abs() > 1.0), "it spreads");
+        let rect = burst(json!({"area": {"w": 40, "h": 10}}));
+        assert!(rect
+            .iter()
+            .all(|(x, y)| (x - 100.0).abs() <= 20.0 && (y - 200.0).abs() <= 5.0));
+        assert_eq!(rect, burst(json!({"area": {"w": 40, "h": 10}})), "same seed, same spawn");
+        let none = burst(json!({}));
+        assert!(none.iter().all(|p| *p == (100.0, 200.0)), "control: no area is the point");
+        let bad = expand(&emitter(json!({"area": {"radius": -1}})), 0.0).unwrap_err();
+        assert_eq!(bad.field, "area");
+    }
+
+    #[test]
+    fn over_color_fills_shape_particles_and_control_no_color_keeps_the_authored_fill() {
+        let node = emitter(json!({"rate": 0, "burst": 1, "speed": [0, 0], "lifetime": 2.0,
+            "over": {"color": ["#ff0000", "#0000ff"]}}));
+        let fill = |ms: f64| {
+            let p = born(&node, ms);
+            parse_css_color(p["items"][0]["fill"].as_str().expect("a fill")).unwrap()
+        };
+        let start = fill(0.0);
+        let mid = fill(1000.0);
+        assert!((start[0] - 1.0).abs() < 1e-3 && start[2].abs() < 1e-3, "{start:?}");
+        assert!((mid[0] - 0.5).abs() < 1e-3 && (mid[2] - 0.5).abs() < 1e-3, "{mid:?}");
+        let plain = emitter(json!({"rate": 0, "burst": 1, "speed": [0, 0], "lifetime": 2.0}));
+        assert_eq!(born(&plain, 1000.0)["items"][0]["fill"], "#ff0000", "control: authored fill stays");
+    }
+
+    #[test]
+    fn ease_out_moves_farther_early_same_end() {
+        let at = |ease: &str, ms: f64| {
+            let n = emitter(json!({"rate": 0, "burst": 1, "spread": [0, 0], "speed": [100, 100], "ease": ease}));
+            born(&n, ms)["position"]["x"].as_f64().unwrap()
+        };
+        assert!(at("out", 250.0) > at("linear", 250.0) + 1.0);
+        assert!((at("out", 999.999) - at("linear", 999.999)).abs() < 0.01);
+        assert!(expand(&emitter(json!({"ease": "bounce"})), 0.0).is_err());
+    }
+
+    #[test]
+    fn ease_in_out_on_opacity_track() {
+        let at = |over: Value, ms: f64| {
+            let n = emitter(json!({"rate": 0, "burst": 1, "over": over}));
+            born(&n, ms)["opacity"].as_f64().unwrap()
+        };
+        let lin = at(json!({"opacity": [0.0, 1.0]}), 250.0);
+        let eased = at(json!({"opacity": [0.0, 1.0], "ease": {"opacity": "in-out"}}), 250.0);
+        assert!((lin - 0.25).abs() < 1e-9);
+        assert!((eased - 0.15625).abs() < 1e-9, "{eased}");
+        let mid = at(json!({"opacity": [0.0, 1.0], "ease": {"opacity": "in-out"}}), 500.0);
+        assert!((mid - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn size_jitter_is_deterministic_and_in_range() {
+        let sizes = || {
+            let n = emitter(json!({"rate": 0, "burst": 40, "sizeJitter": [0.5, 2.0]}));
+            expand(&n, 0.0).unwrap().iter().map(|p| p["scale"].as_f64().unwrap()).collect::<Vec<_>>()
+        };
+        let a = sizes();
+        assert_eq!(a, sizes());
+        assert!(a.iter().all(|s| (0.5..=2.0).contains(s)));
+        assert!(a.iter().any(|s| (s - a[0]).abs() > 1e-6));
+    }
+
+    #[test]
+    fn no_ease_no_jitter_unchanged() {
+        let base = emitter(json!({"rate": 0, "burst": 5, "over": {"scale": [1.0, 3.0], "opacity": [1.0, 0.0]}}));
+        let explicit = emitter(json!({"rate": 0, "burst": 5, "ease": "linear",
+            "over": {"scale": [1.0, 3.0], "opacity": [1.0, 0.0], "ease": {"opacity": "linear"}}}));
+        assert_eq!(expand(&base, 400.0).unwrap(), expand(&explicit, 400.0).unwrap());
+        let p = born(&emitter(json!({"rate": 0, "burst": 1, "spread": [0, 0], "speed": [100, 100]})), 500.0);
+        assert!((p["position"]["x"].as_f64().unwrap() - 150.0).abs() < 1e-9);
+        assert_eq!(p["scale"], json!(1.0));
     }
 }

@@ -568,6 +568,7 @@ pub mod fixtures {
                 anchor_ms: None,
                 at: None,
                 targets: targets.iter().map(|t| (*t).to_owned()).collect(),
+                wrap: Default::default(),
             }),
         }
     }

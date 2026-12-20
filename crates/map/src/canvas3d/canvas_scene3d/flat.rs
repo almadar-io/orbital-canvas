@@ -521,10 +521,15 @@ impl Walk<'_> {
             [x0, y0, x1, y1]
         };
         let opacity = opt_number(f, "opacity", path)?.unwrap_or(1.0) * group_opacity;
+        let additive = match opt_str(f, "blendMode", path)? {
+            None | Some("source-over") => false,
+            Some("lighter") => true,
+            Some(_) => return Err(undrawn(&join(path, "blendMode"), STEP_PARITY)),
+        };
         let flat = Flat {
             nearest: true,
             cutout: true,
-            additive: false,
+            additive,
             billboard: !decal,
         };
         let material = flat_material(flat, [1.0; 3], opacity, Some(url.to_owned()));

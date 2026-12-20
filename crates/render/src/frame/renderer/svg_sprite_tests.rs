@@ -377,3 +377,42 @@ fn a_tint_alpha_scales_the_icon_alpha() {
     );
     assert!((100..=156).contains(&half[3]) && half[1] > 100, "{half:?}");
 }
+
+#[test]
+fn a_sprite_in_an_additive_group_adds_to_what_is_behind_it_and_a_plain_one_covers_it() {
+    let Some(mut r) = renderer() else { return };
+    let url = fixture("lighter-half-blue.svg", HALF_BLUE.as_bytes());
+    let behind = DrawCommand::Quad {
+        rect: Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 8.0,
+            h: 8.0,
+        },
+        color: [0.5, 0.0, 0.0, 1.0],
+    };
+    let mut plain = sprite_packet(&url, 8.0);
+    let sprite = plain.draw_commands[0].clone();
+    let build = |top: DrawCommand| {
+        let mut packet = sprite_packet(&url, 8.0);
+        packet.draw_commands = vec![behind.clone(), top].into();
+        packet
+    };
+    plain = build(sprite.clone());
+    let Some(covered) = draw(&mut r, &plain, 8) else {
+        return;
+    };
+    let Some(added) = draw(
+        &mut r,
+        &build(DrawCommand::AdditiveGroup {
+            commands: vec![sprite],
+        }),
+        8,
+    ) else {
+        return;
+    };
+    let covered = px(&covered, 8, 1, 4);
+    let added = px(&added, 8, 1, 4);
+    assert!(covered[0] < 20 && covered[2] > 200, "control: a plain sprite covers the red {covered:?}");
+    assert!(added[0] > 100 && added[2] > 200, "lighter keeps the red and adds the blue {added:?}");
+}

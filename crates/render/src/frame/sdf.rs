@@ -214,6 +214,7 @@ pub(crate) struct SdfPass {
     pipelines: orbital_canvas_base::targets::FrameMap<u64, wgpu::RenderPipeline>,
     backdrop: Option<(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
     sampler: wgpu::Sampler,
+    repeat_sampler: wgpu::Sampler,
     empty: wgpu::TextureView,
     /// Each pooled uniform buffer, its bind group, and the frame header and shapes it last held.
     pool: Vec<PooledBatch>,
@@ -282,6 +283,9 @@ impl SdfPass {
             entries: &[
                 texture_entry(0),
                 texture_entry(1),
+                texture_entry(4),
+                texture_entry(5),
+                texture_entry(6),
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -323,6 +327,14 @@ impl SdfPass {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let repeat_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("sdf aux repeat sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let empty = device
             .create_texture(&wgpu::TextureDescriptor {
                 label: Some("sdf empty texture"),
@@ -347,6 +359,7 @@ impl SdfPass {
             pipelines,
             backdrop: None,
             sampler,
+            repeat_sampler,
             empty,
             pool: Vec::new(),
             used: 0,
@@ -361,7 +374,8 @@ impl SdfPass {
         }
     }
 
-    /// The aux bind group of a run: the backdrop under it, its first render target and the frame `header` it reads.
+    /// The aux bind group of a run: the backdrop under it, its render targets (`target_a..target_d`), the sampler
+    /// (repeating when `repeat`) and the frame `header` it reads.
     /// A plain run's group is made once per frame header slot.
     pub(crate) fn aux_group(
         &mut self,
@@ -369,10 +383,11 @@ impl SdfPass {
         queue: &wgpu::Queue,
         header: [f32; HEADER_FLOATS],
         behind: Option<&wgpu::TextureView>,
-        target: Option<&wgpu::TextureView>,
+        targets: [Option<&wgpu::TextureView>; 4],
+        repeat: bool,
     ) -> wgpu::BindGroup {
         let slot = self.frame_slot(device, queue, header);
-        let plain = behind.is_none() && target.is_none();
+        let plain = behind.is_none() && targets.iter().all(Option::is_none) && !repeat;
         if plain {
             if let Some(kept) = &self.frames[slot].plain_aux {
                 return kept.clone();
@@ -392,11 +407,27 @@ impl SdfPass {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(target.unwrap_or(&self.empty)),
+                    resource: wgpu::BindingResource::TextureView(targets[0].unwrap_or(&self.empty)),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    resource: wgpu::BindingResource::Sampler(if repeat {
+                        &self.repeat_sampler
+                    } else {
+                        &self.sampler
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(targets[1].unwrap_or(&self.empty)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(targets[2].unwrap_or(&self.empty)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(targets[3].unwrap_or(&self.empty)),
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,

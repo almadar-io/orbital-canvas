@@ -38,12 +38,16 @@ struct SdfFrame {
 
 @group(0) @binding(0) var<uniform> sdf_params: SdfParams;
 
-// Group 1: the backdrop (the blurred frame under the shape, premultiplied, frame-sized), the shape's first render
-// target (`material.targets[0]`, premultiplied), and the sampler for both (linear, clamped).
+// Group 1: the backdrop (the blurred frame under the shape, premultiplied, frame-sized), the shape's render targets
+// (`material.targets[0..4]` as target_a..target_d, premultiplied, a 1x1 transparent texture for an unused slot), and
+// the sampler for all (linear; clamped, or repeating when the material declares `wrap: "repeat"`).
 @group(1) @binding(0) var sdf_behind: texture_2d<f32>;
 @group(1) @binding(1) var target_a: texture_2d<f32>;
 @group(1) @binding(2) var target_sampler: sampler;
 @group(1) @binding(3) var<uniform> sdf_frame: SdfFrame;
+@group(1) @binding(4) var target_b: texture_2d<f32>;
+@group(1) @binding(5) var target_c: texture_2d<f32>;
+@group(1) @binding(6) var target_d: texture_2d<f32>;
 
 fn sdf_behind_raw(pos: vec2<f32>) -> vec4<f32> {
   let dims = vec2<f32>(textureDimensions(sdf_behind));

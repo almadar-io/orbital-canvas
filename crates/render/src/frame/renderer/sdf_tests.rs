@@ -95,6 +95,7 @@ fn with_material(wgsl: &str) -> DrawCommand {
             anchor_ms: None,
             at: None,
             targets: Vec::new(),
+            wrap: Default::default(),
         });
     }
     command

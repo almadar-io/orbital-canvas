@@ -55,7 +55,7 @@ enum Draw {
         key: u64,
         wgsl: Option<orbital_canvas_base::shaders::Wgsl>,
         instances: Vec<crate::sdf::SdfInstance>,
-        target: Option<crate::render_target::TargetTexture>,
+        reads: sdf_draws::SdfReads,
     },
     Sdf {
         key: u64,
@@ -95,6 +95,7 @@ pub struct SharedDeviceRenderer {
     pipeline: wgpu::RenderPipeline,
     sprite_pipeline: wgpu::RenderPipeline,
     additive_sprite_pipeline: wgpu::RenderPipeline,
+    additive_tinted_sprite_pipeline: wgpu::RenderPipeline,
     tinted_sprite_pipeline: wgpu::RenderPipeline,
     sprite_layout: wgpu::BindGroupLayout,
     masked_sprite_pipeline: wgpu::RenderPipeline,
@@ -169,23 +170,31 @@ impl SharedDeviceRenderer {
         let format = format.remove_srgb_suffix();
         let pipeline = build_pipeline(&device, format);
         let (sprite_pipeline, sprite_layout) = build_sprite_pipeline(&device, format);
+        let additive_blend = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::SrcAlpha,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+        };
         let additive_sprite_pipeline = textured_pipeline(
             &device,
             format,
             &sprite_layout,
             SPRITE_SHADER_SOURCE,
-            wgpu::BlendState {
-                color: wgpu::BlendComponent {
-                    src_factor: wgpu::BlendFactor::SrcAlpha,
-                    dst_factor: wgpu::BlendFactor::One,
-                    operation: wgpu::BlendOperation::Add,
-                },
-                alpha: wgpu::BlendComponent {
-                    src_factor: wgpu::BlendFactor::One,
-                    dst_factor: wgpu::BlendFactor::One,
-                    operation: wgpu::BlendOperation::Add,
-                },
-            },
+            additive_blend,
+        );
+        let additive_tinted_sprite_pipeline = textured_pipeline(
+            &device,
+            format,
+            &sprite_layout,
+            TINTED_SPRITE_SHADER_SOURCE,
+            additive_blend,
         );
         let tinted_sprite_pipeline = textured_pipeline(
             &device,
@@ -217,6 +226,7 @@ impl SharedDeviceRenderer {
             pipeline,
             sprite_pipeline,
             additive_sprite_pipeline,
+            additive_tinted_sprite_pipeline,
             tinted_sprite_pipeline,
             sprite_layout,
             masked_sprite_pipeline,
@@ -565,8 +575,22 @@ impl SharedDeviceRenderer {
         {
             self.culled = commands.len() - shown.len();
         }
-        let mut pending = shown.iter().copied().peekable();
-        while let Some(command) = pending.next() {
+        let mut flat: Vec<(&DrawCommand, bool)> = Vec::with_capacity(shown.len());
+        for command in shown.iter().copied() {
+            match command {
+                DrawCommand::AdditiveGroup { commands }
+                    if commands.iter().all(|c| {
+                        matches!(c, DrawCommand::Sprite { texture, .. }
+                            if !texture.starts_with(orbital_canvas_base::targets::TARGET_PREFIX))
+                    }) =>
+                {
+                    flat.extend(commands.iter().map(|c| (c, true)));
+                }
+                other => flat.push((other, false)),
+            }
+        }
+        let mut pending = flat.into_iter().peekable();
+        while let Some((command, additive_sprite)) = pending.next() {
             match command {
                 DrawCommand::Faded {
                     opacity,
@@ -580,13 +604,16 @@ impl SharedDeviceRenderer {
                         draws.push(Draw::Quads(std::mem::take(&mut quad_batch)));
                     }
                     let mut layer: Vec<&DrawCommand> = commands.iter().collect();
-                    while let Some(DrawCommand::Faded {
-                        opacity: next,
-                        scale: next_scale,
-                        origin: next_origin,
-                        offset: next_offset,
-                        commands,
-                    }) = pending.peek()
+                    while let Some((
+                        DrawCommand::Faded {
+                            opacity: next,
+                            scale: next_scale,
+                            origin: next_origin,
+                            offset: next_offset,
+                            commands,
+                        },
+                        _,
+                    )) = pending.peek()
                     {
                         if next != opacity
                             || next_scale != scale
@@ -681,7 +708,7 @@ impl SharedDeviceRenderer {
                             key: wgsl.as_ref().map_or(crate::sdf::PLAIN_KEY, |w| w.key()),
                             wgsl,
                             instances: vec![instance],
-                            target: self.material_target(material),
+                            reads: self.material_target(material),
                         });
                     }
                 }
@@ -696,7 +723,7 @@ impl SharedDeviceRenderer {
                             key: wgsl.as_ref().map_or(crate::sdf::PLAIN_KEY, |w| w.key()),
                             wgsl,
                             instances: pair.to_vec(),
-                            target: self.material_target(material),
+                            reads: self.material_target(material),
                         });
                     }
                 }
@@ -914,7 +941,7 @@ impl SharedDeviceRenderer {
                     draws.push(Draw::Sprite {
                         key,
                         verts: verts.to_vec(),
-                        additive: false,
+                        additive: additive_sprite,
                         tinted: tint.is_some(),
                     });
                 }
@@ -994,7 +1021,9 @@ impl SharedDeviceRenderer {
                             let Some(sprite) = self.sprites.get(key) else {
                                 continue;
                             };
-                            pass.set_pipeline(if *additive {
+                            pass.set_pipeline(if *additive && *tinted {
+                                &self.additive_tinted_sprite_pipeline
+                            } else if *additive {
                                 &self.additive_sprite_pipeline
                             } else if *tinted {
                                 &self.tinted_sprite_pipeline

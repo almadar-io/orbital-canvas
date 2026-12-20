@@ -69,7 +69,8 @@ impl SharedDeviceRenderer {
             &queue,
             header,
             Some(&behind),
-            target.as_ref().map(|t| &t.view),
+            target.views(),
+            target.repeat,
         );
         Some(Draw::Backdrop(Box::new(BackdropDraw {
             job: crate::backdrop::BackdropJob {

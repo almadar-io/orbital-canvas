@@ -527,9 +527,21 @@ pub struct SdfMaterial {
     /// draws one frame of its animation (a bake draws each sheet cell this way).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<f32>,
-    /// Ids of render targets (`DrawCommand::Target`) the material samples; the first is `target_a` at `@group(1)`.
+    /// Ids of render targets (`DrawCommand::Target`) the material samples; the first four are `target_a..target_d`
+    /// at `@group(1)`.
     #[serde(default)]
     pub targets: Vec<String>,
+    #[serde(default)]
+    pub wrap: SdfWrap,
+}
+
+/// How a material's sampler addresses outside the unit square.
+#[derive(Debug, Copy, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SdfWrap {
+    #[default]
+    Clamp,
+    Repeat,
 }
 
 /// What a backdrop shape shows behind itself: the frame painted so far, Gaussian-blurred by sigma `blur / 2`
