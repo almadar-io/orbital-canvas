@@ -720,7 +720,7 @@ pub enum DrawCommand {
         height: u32,
         #[serde(default)]
         live: bool,
-        commands: Vec<DrawCommand>,
+        commands: Commands,
         /// A hash of `commands` taken once where the scene walk built them, so a frame need not hash them again.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         content: Option<u64>,

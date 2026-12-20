@@ -119,7 +119,7 @@ fn job(host: &GpuHost, device: &Value, commands: Vec<Value>) -> Result<Vec<Vec<u
     )?;
     Ok(reply
         .get("reads")
-        .and_then(|r| r.as_array())
+        .and_then(|r| r.as_boxed_list())
         .expect("reads")
         .iter()
         .map(|r| r.as_bytes().expect("bytes").to_vec())
@@ -430,7 +430,7 @@ fn a_write_or_read_off_a_multiple_of_four_or_past_the_buffer_is_invalid() {
     )
     .unwrap();
     assert_eq!(
-        empty.get("reads").and_then(|r| r.as_array()).map(Vec::len),
+        empty.get("reads").and_then(|r| r.as_boxed_list()).map(<[_]>::len),
         Some(0),
         "a job without a read answers an empty reads list"
     );

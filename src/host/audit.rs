@@ -168,7 +168,7 @@ fn bare(
                 width: *width,
                 height: *height,
                 live: *live,
-                commands: bare(commands, texts, false, covers, false),
+                commands: bare(commands, texts, false, covers, false).into(),
                 content: None,
             }),
             other => kept.push(other.clone()),

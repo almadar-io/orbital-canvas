@@ -4393,6 +4393,72 @@ fn a_frame_replaying_an_unchanged_scene_shares_its_commands_with_the_last_frame(
     );
 }
 
+fn ground_scene(fill: &str) -> serde_json::Value {
+    let tiles: Vec<_> = (0..40)
+        .map(|i| {
+            serde_json::json!({"type": "draw-shape", "shape": "rect", "position": {"x": i * 4, "y": 3},
+                "width": 3, "height": 6, "fill": fill, "id": format!("tile{i}")})
+        })
+        .collect();
+    serde_json::json!({
+        "type": "canvas", "mode": "2d", "projection": "free", "scale": 1,
+        "drawables": [
+            {"type": "draw-group", "id": "ground", "position": {"x": 0, "y": 40},
+             "target": {"id": "ground", "width": 160, "height": 16}, "items": tiles},
+            {"type": "draw-text", "text": "hi", "color": "#000000",
+             "font": "12px sans-serif", "position": {"x": 5, "y": 5},
+             "animation": {"startMs": 5000, "durationMs": 1000, "loop": true,
+                "keyframes": [{"at": 0, "opacity": 1}, {"at": 1, "opacity": 0.25}]}}]
+    })
+}
+
+fn ground_commands(renderer: &Canvas) -> packet::Commands {
+    renderer
+        .frame_packet()
+        .unwrap()
+        .draw_commands
+        .iter()
+        .find_map(|c| match c {
+            packet::DrawCommand::Target { id, commands, .. } if id == "ground" => Some(commands.clone()),
+            _ => None,
+        })
+        .expect("the ground target")
+}
+
+#[test]
+fn target_commands_shared_between_two_frames_of_a_live_timed_scene() {
+    let _assets = hold_assets();
+    let mut renderer = Canvas::new_headless().unwrap();
+    renderer.set_motion(true);
+    renderer.set_scene(ground_scene("#00ff00")).unwrap();
+    renderer.set_epoch_clock(5300.0);
+    let first = ground_commands(&renderer);
+    renderer.set_epoch_clock(5400.0);
+    let second = ground_commands(&renderer);
+    assert!(first.len() >= 40, "the target holds its tiles");
+    assert!(
+        first.shares_with(&second),
+        "the unchanged target's tiles are the one list in both frames, not a copy"
+    );
+}
+
+#[test]
+fn target_commands_shared_control_changed_content_gives_an_unshared_list() {
+    let _assets = hold_assets();
+    let mut renderer = Canvas::new_headless().unwrap();
+    renderer.set_motion(true);
+    renderer.set_scene(ground_scene("#00ff00")).unwrap();
+    renderer.set_epoch_clock(5300.0);
+    let first = ground_commands(&renderer);
+    renderer.set_scene(ground_scene("#ff0000")).unwrap();
+    renderer.set_epoch_clock(5400.0);
+    let second = ground_commands(&renderer);
+    assert!(
+        !first.shares_with(&second),
+        "control: a changed tile colour is a new list"
+    );
+}
+
 fn selectable_text_host() -> (SceneHost, mappers::scene::TextHit) {
     let mut r = SceneHost::new();
     r.set_scene(serde_json::json!({
@@ -4758,7 +4824,7 @@ fn a_scene_put_into_a_target_drops_that_target_content_key_and_the_keys_around_i
         width: 8,
         height: 8,
         live: false,
-        commands,
+        commands: commands.into(),
         content: Some(7),
     };
     let mut commands = vec![
@@ -4893,9 +4959,13 @@ fn sprite_src_x(commands: &[DrawCommand]) -> Option<f32> {
     for command in commands {
         match command {
             Sprite { src, .. } => return Some(src.x),
+            Target { commands, .. } => {
+                if let Some(x) = sprite_src_x(commands) {
+                    return Some(x);
+                }
+            }
             ClipGroup { commands, .. }
             | AdditiveGroup { commands }
-            | Target { commands, .. }
             | Faded { commands, .. }
             | Shadow { commands, .. } => {
                 if let Some(x) = sprite_src_x(commands) {
@@ -5036,7 +5106,7 @@ fn a_clipped_sheet_sprite_animation_survives_the_scroll_frames_view_cut() {
 #[test]
 fn a_model_playing_a_clip_films_moving_frames_through_the_host() {
     use orbital_canvas_paint::scene3d::gltf::fixtures::{rig, rig_material};
-    let _assets = asset_generation_held();
+    let _assets = hold_assets();
     let (url, bytes) = match std::env::var("ORB_FILM_GLB") {
         Ok(path) => (
             "film://model.glb",
@@ -5093,7 +5163,7 @@ fn a_model_playing_a_clip_films_moving_frames_through_the_host() {
 /// every clip draws a new pose on every frame of a 24 fps second.
 #[test]
 fn the_rigged_guard_plays_every_clip_a_new_pose_each_frame() {
-    let _assets = asset_generation_held();
+    let _assets = hold_assets();
     let url = "test://host/guard-st-animated.glb";
     let bytes = include_bytes!("../../tests/fixtures/guard-st-animated.glb");
     orbital_canvas_paint::asset::register_asset(

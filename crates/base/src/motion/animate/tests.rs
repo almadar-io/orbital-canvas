@@ -1405,7 +1405,7 @@ fn an_animation_inside_a_target_drops_the_target_content_key_and_one_outside_kee
         width: 8,
         height: 8,
         live: false,
-        commands,
+        commands: commands.into(),
         content: Some(7),
     };
     let mut inside = pulse();

@@ -150,7 +150,7 @@ fn paint_scene3d(
         live: false,
         commands: vec![DrawCommand::Scene3D {
             scene: Box::new(scene3d),
-        }],
+        }].into(),
         content: None,
     });
     out.push(DrawCommand::Sprite {

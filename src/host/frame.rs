@@ -521,13 +521,14 @@ fn replace_in(
                 };
                 *commands = vec![DrawCommand::Scene3D {
                     scene: Box::new(scene),
-                }];
+                }]
+                .into();
                 *content = None;
                 return true;
             }
             DrawCommand::Target {
                 commands, content, ..
-            } => {
+            } if holds_target(commands, id) => {
                 if replace_in(commands, id, scene) {
                     *content = None;
                     return true;
@@ -545,6 +546,15 @@ fn replace_in(
         }
     }
     false
+}
+
+/// Whether `commands` hold a target `id`, read-only so a shared list stays shared.
+fn holds_target(commands: &[DrawCommand], id: &str) -> bool {
+    let mut found = false;
+    crate::targets::visit(commands, true, &mut |command| {
+        found |= matches!(command, DrawCommand::Target { id: target, .. } if target == id);
+    });
+    found
 }
 
 /// Whether `drawable` or anything under it paints a live material or live target, and whether one carries an anchor.

@@ -77,8 +77,10 @@ pub fn stamp_since(commands: &mut [DrawCommand], epoch_ms: f64) {
             DrawCommand::Shadow { commands, .. }
             | DrawCommand::AdditiveGroup { commands }
             | DrawCommand::Faded { commands, .. }
-            | DrawCommand::ClipGroup { commands, .. }
-            | DrawCommand::Target { commands, .. } => stamp_since(commands, epoch_ms),
+            | DrawCommand::ClipGroup { commands, .. } => stamp_since(commands, epoch_ms),
+            DrawCommand::Target { commands, .. } if stale_since(commands, epoch_ms) => {
+                stamp_since(commands, epoch_ms)
+            }
             _ => {}
         }
     }
@@ -540,7 +542,7 @@ pub mod fixtures {
             width: 8,
             height: 8,
             live: false,
-            commands,
+            commands: commands.into(),
             content: None,
         }
     }
@@ -621,6 +623,25 @@ mod tests {
             -0.5,
             "edge: before its anchor the time is negative"
         );
+    }
+
+    #[test]
+    fn target_commands_shared_by_a_cloned_target() {
+        let original = target("t", vec![sprite("a.png"), sprite("b.png")]);
+        let mut copy = original.clone();
+        let (DrawCommand::Target { commands: kept, .. }, DrawCommand::Target { commands, .. }) =
+            (&original, &mut copy)
+        else {
+            panic!("targets");
+        };
+        assert!(kept.shares_with(commands), "a clone holds the one list");
+        commands.push(sprite("c.png"));
+        assert!(
+            !kept.shares_with(commands),
+            "control: a write copies the list first"
+        );
+        assert_eq!(kept.len(), 2, "control: the original is unchanged");
+        assert_eq!(commands.len(), 3);
     }
 
     #[test]

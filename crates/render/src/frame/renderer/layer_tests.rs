@@ -295,7 +295,7 @@ fn target(id: &str, color: [f32; 4]) -> DrawCommand {
         width: 16,
         height: 16,
         live: false,
-        commands: vec![quad(0.0, 0.0, 16.0, 16.0, color)],
+        commands: vec![quad(0.0, 0.0, 16.0, 16.0, color)].into(),
         content: None,
     }
 }
@@ -545,7 +545,7 @@ fn split_target(id: &str) -> DrawCommand {
         commands: vec![
             quad(0.0, 0.0, 8.0, 16.0, GREEN),
             quad(8.0, 0.0, 8.0, 16.0, WHITE),
-        ],
+        ].into(),
         content: None,
     }
 }

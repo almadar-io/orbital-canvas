@@ -3556,9 +3556,10 @@ fn texts_in(commands: &[DrawCommand], out: &mut Vec<(f32, f32, f32)>) {
     for command in commands {
         match command {
             DrawCommand::Text { color, pos, .. } => out.push((color[3], pos.x, pos.y)),
-            DrawCommand::ClipGroup { commands, .. }
-            | DrawCommand::AdditiveGroup { commands }
-            | DrawCommand::Target { commands, .. } => texts_in(commands, out),
+            DrawCommand::Target { commands, .. } => texts_in(commands, out),
+            DrawCommand::ClipGroup { commands, .. } | DrawCommand::AdditiveGroup { commands } => {
+                texts_in(commands, out)
+            }
             _ => {}
         }
     }

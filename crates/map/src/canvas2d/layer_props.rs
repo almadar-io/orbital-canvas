@@ -139,7 +139,7 @@ pub(crate) fn collect_target(
         width,
         height,
         live,
-        commands,
+        commands: commands.into(),
         content,
     });
     Ok(())
