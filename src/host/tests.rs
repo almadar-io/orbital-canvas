@@ -5029,3 +5029,118 @@ fn a_clipped_sheet_sprite_animation_survives_the_scroll_frames_view_cut() {
     assert_eq!(shown(&mut canvas, 1_797_000_000_300.0), Some(0.0));
     assert_eq!(shown(&mut canvas, 1_797_000_000_600.0), Some(16.0));
 }
+
+/// A 3D model playing a named clip, filmed through the host's own frame loop: the frames a browser draws differ.
+/// `ORB_FILM_GLB` films that model instead of the fixture rig, `ORB_FILM_CLIP` its clip, and `ORB_FILM_DIR` keeps
+/// each frame there as raw RGBA.
+#[test]
+fn a_model_playing_a_clip_films_moving_frames_through_the_host() {
+    use orbital_canvas_paint::scene3d::gltf::fixtures::{rig, rig_material};
+    let _assets = asset_generation_held();
+    let (url, bytes) = match std::env::var("ORB_FILM_GLB") {
+        Ok(path) => (
+            "film://model.glb",
+            std::fs::read(path).expect("ORB_FILM_GLB"),
+        ),
+        Err(_) => ("test://host/film-rig.glb", rig(rig_material())),
+    };
+    orbital_canvas_paint::asset::register_asset(url, bytes.into(), Some("model/gltf-binary"));
+    let clip = std::env::var("ORB_FILM_CLIP").unwrap_or_else(|_| "walk".to_string());
+    let Ok(mut host) = Canvas::new_headless() else {
+        return;
+    };
+    host.set_motion(true);
+    host.set_scene(serde_json::json!({
+        "type": "canvas", "projection": "free", "scale": 1.0, "width": 240, "height": 240,
+        "backgroundColor": "#dde3ea",
+        "drawables": [{"type": "draw-scene3d", "id": "stage",
+            "position": {"x": 0, "y": 0}, "width": 240, "height": 240,
+            "scene": {"drawables": [{"type": "draw-sprite", "id": "guard",
+                "position": {"x": 0, "y": 0}, "width": 4,
+                "asset": {"url": url, "role": "unit", "category": "character", "dimension": "3d"},
+                "animation": clip}]}}]
+    }))
+    .unwrap();
+    let epoch: f64 = std::env::var("ORB_FILM_EPOCH")
+        .ok()
+        .and_then(|e| e.parse().ok())
+        .unwrap_or(1_797_613_000_000.0);
+    host.set_epoch_clock(epoch);
+    assert!(
+        host.wants_frames(),
+        "a model playing a clip keeps the host drawing"
+    );
+    let dir = std::env::var("ORB_FILM_DIR").ok();
+    let mut frames = Vec::new();
+    for i in 0..24 {
+        host.set_epoch_clock(epoch + f64::from(i) * 1000.0 / 24.0);
+        let packet = host.frame_packet().expect("frame");
+        if let Some(dir) = &dir {
+            let Ok(rgba) = host.render_packet_to_rgba(&packet) else {
+                return;
+            };
+            std::fs::write(format!("{dir}/frame-{i:02}.rgba"), &rgba).unwrap();
+        }
+        frames.push(format!("{:?}", packet.draw_commands));
+    }
+    assert!(
+        frames[0] != frames[8] && frames[8] != frames[16] && frames[0] != frames[16],
+        "the clip draws a new pose every third of a second"
+    );
+}
+
+/// The shipped fantasy-town guard (SkinTokens rig, retargeted clips) played through the host at a browser clock:
+/// every clip draws a new pose on every frame of a 24 fps second.
+#[test]
+fn the_rigged_guard_plays_every_clip_a_new_pose_each_frame() {
+    let _assets = asset_generation_held();
+    let url = "test://host/guard-st-animated.glb";
+    let bytes = include_bytes!("../../tests/fixtures/guard-st-animated.glb");
+    orbital_canvas_paint::asset::register_asset(
+        url,
+        bytes.to_vec().into(),
+        Some("model/gltf-binary"),
+    );
+    let model = orbital_canvas_paint::scene3d::gltf::Model::from_glb(bytes, url).unwrap();
+    let names: Vec<&str> = model.clips.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["idle", "walk", "run", "attack", "hit", "death", "jump"]
+    );
+    for clip in &model.clips {
+        // a browser clock, at the start of the clip's own loop: its held ending (death lies still) is not a frame
+        let period = f64::from(clip.duration) * 1000.0;
+        let epoch = (1_797_613_000_000.0 / period).floor() * period + 1.0;
+        let clip = clip.name.as_str();
+        let Ok(mut host) = Canvas::new_headless() else {
+            return;
+        };
+        host.set_motion(true);
+        host.set_scene(serde_json::json!({
+            "type": "canvas", "projection": "free", "scale": 1.0, "width": 240, "height": 240,
+            "drawables": [{"type": "draw-scene3d", "id": "stage",
+                "position": {"x": 0, "y": 0}, "width": 240, "height": 240,
+                "scene": {"drawables": [{"type": "draw-sprite", "id": "guard",
+                    "position": {"x": 0, "y": 0}, "width": 4,
+                    "asset": {"url": url, "role": "unit", "category": "character", "dimension": "3d"},
+                    "animation": clip}]}}]
+        }))
+        .unwrap();
+        host.set_epoch_clock(epoch);
+        assert!(
+            host.wants_frames(),
+            "{clip}: a playing clip keeps the host drawing"
+        );
+        let frames: Vec<String> = (0..24)
+            .map(|i| {
+                host.set_epoch_clock(epoch + f64::from(i) * 1000.0 / 24.0);
+                format!("{:?}", host.frame_packet().expect("frame").draw_commands)
+            })
+            .collect();
+        let still: Vec<usize> = (1..24).filter(|&i| frames[i] == frames[i - 1]).collect();
+        assert!(
+            still.is_empty(),
+            "{clip}: frames {still:?} repeat the pose before them"
+        );
+    }
+}

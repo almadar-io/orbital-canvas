@@ -5536,3 +5536,39 @@ fn a_material_at_a_fixed_instant_carries_it_and_a_negative_one_is_refused() {
     let bad = from_props(&free_props(json!([rect_shape(json!({"material": {"wgsl": WGSL, "at": -1}}))]))).unwrap_err();
     assert!(matches!(&bad, CanvasSceneError::InvalidProp { field, .. } if field == "material.at"), "{bad:?}");
 }
+
+#[test]
+fn a_scene3d_model_playing_a_named_clip_is_live_and_moves_at_the_clock() {
+    use orbital_canvas_paint::scene3d::gltf::fixtures::{rig, rig_material};
+    let url = "test://game-canvas-2d/guard.glb";
+    orbital_canvas_paint::asset::register_asset(
+        url,
+        rig(rig_material()).into(),
+        Some("model/gltf-binary"),
+    );
+    let model = |animation: Value| {
+        orb(
+            json!({"scene": {"drawables": [{"type": "draw-sprite", "id": "guard",
+            "position": {"x": 0, "y": 0}, "width": 1,
+            "asset": {"url": url, "role": "unit", "category": "character", "dimension": "3d"},
+            "animation": animation}]}}),
+        )
+    };
+    let live = |node: Value| {
+        let (_, gathered) = from_canvas_node_mapped(&scene3d_canvas(node), 0.0).unwrap();
+        gathered.live_scenes3d
+    };
+    assert!(
+        live(model(json!(""))).is_empty(),
+        "control: no clip, nothing moves"
+    );
+    let found = live(model(json!("walk")));
+    assert_eq!(found.len(), 1, "a model playing a clip is a live scene");
+    let early = found[0].scene_at(400.0).unwrap();
+    let later = found[0].scene_at(900.0).unwrap();
+    assert_ne!(
+        serde_json::to_value(&early.meshes).unwrap(),
+        serde_json::to_value(&later.meshes).unwrap(),
+        "the clip advances between frames"
+    );
+}

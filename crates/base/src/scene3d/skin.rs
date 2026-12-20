@@ -3,7 +3,7 @@
 //! the mesh's world transform like any other mesh and needs no skinning pipeline (it works the same on WebGL2).
 
 use super::model::MeshData;
-use glam::{Mat4, Vec4};
+use glam::{Mat4, Vec3};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SkinError {
@@ -64,6 +64,8 @@ pub fn skin_mesh(
             });
         }
     }
+    // bind_inverse and bind are the same for every vertex, so they fold into each bone once
+    let bones: Vec<Mat4> = bones.iter().map(|b| bind_inverse * *b * bind).collect();
     let mut positions = Vec::with_capacity(vertices);
     let mut normals = Vec::with_capacity(mesh.normals.len());
     for (vertex, position) in mesh.positions.iter().enumerate() {
@@ -83,20 +85,19 @@ pub fn skin_mesh(
             };
         }
         let w = weights[vertex];
-        let skin_vertex = bind * Vec4::new(position[0], position[1], position[2], 1.0);
-        let mut skinned = Vec4::ZERO;
-        for k in 0..4 {
-            skinned += matrices[k] * skin_vertex * w[k];
-        }
-        positions.push((bind_inverse * skinned).truncate().to_array());
+        let skin_matrix =
+            matrices[0] * w[0] + matrices[1] * w[1] + matrices[2] * w[2] + matrices[3] * w[3];
+        positions.push(
+            skin_matrix
+                .transform_point3(Vec3::from(*position))
+                .to_array(),
+        );
         if let Some(normal) = mesh.normals.get(vertex) {
-            let mut skin_matrix = Mat4::ZERO;
-            for k in 0..4 {
-                skin_matrix += matrices[k] * w[k];
-            }
-            let skin_matrix = bind_inverse * skin_matrix * bind;
-            let n = skin_matrix * Vec4::new(normal[0], normal[1], normal[2], 0.0);
-            normals.push(n.truncate().to_array());
+            normals.push(
+                skin_matrix
+                    .transform_vector3(Vec3::from(*normal))
+                    .to_array(),
+            );
         }
     }
     Ok(MeshData {

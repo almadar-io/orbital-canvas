@@ -211,6 +211,11 @@ pub fn drawable_moves(value: &Value) -> bool {
         Value::Array(items) => items.iter().any(drawable_moves),
         Value::Object(fields) => {
             fields.get("animation").is_some_and(Value::is_object)
+                || (fields
+                    .get("animation")
+                    .and_then(Value::as_str)
+                    .is_some_and(|clip| !clip.is_empty())
+                    && fields.get("clockMs").is_none())
                 || fields.get("kind").and_then(Value::as_str) == Some("shader")
                 || fields.get("type").and_then(Value::as_str) == Some("draw-fx-layer")
                 || fields.values().any(drawable_moves)

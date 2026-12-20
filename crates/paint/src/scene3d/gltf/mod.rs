@@ -219,12 +219,14 @@ pub struct Clip {
 }
 
 impl Clip {
-    /// The mixer's `LoopRepeat` wrap of an action that has run for `elapsed` seconds.
-    pub fn time(&self, elapsed: f32) -> f32 {
-        if self.duration == 0.0 || (elapsed >= 0.0 && elapsed < self.duration) {
-            return elapsed;
+    /// The mixer's `LoopRepeat` wrap of an action that has run for `elapsed` seconds, wrapped in f64: a page clock
+    /// in f32 seconds keeps no fraction of a second.
+    pub fn time(&self, elapsed: f64) -> f32 {
+        let duration = f64::from(self.duration);
+        if duration == 0.0 || (elapsed >= 0.0 && elapsed < duration) {
+            return elapsed as f32;
         }
-        elapsed - self.duration * (elapsed / self.duration).floor()
+        (elapsed - duration * (elapsed / duration).floor()) as f32
     }
 }
 
@@ -579,12 +581,12 @@ impl Model {
 
     /// The local transforms after `clip` has played for `elapsed` seconds: the mixer samples the clip at its looped
     /// time and blends it with the rest pose by the fade-in weight.
-    fn animated_pose(&self, clip: Option<usize>, elapsed: f32) -> Vec<Trs> {
+    fn animated_pose(&self, clip: Option<usize>, elapsed: f64) -> Vec<Trs> {
         let mut pose = self.rest_pose();
         let Some(clip) = clip.and_then(|i| self.clips.get(i)) else {
             return pose;
         };
-        let weight = (elapsed / FADE_IN_SECONDS).clamp(0.0, 1.0);
+        let weight = (elapsed / f64::from(FADE_IN_SECONDS)).clamp(0.0, 1.0) as f32;
         if weight <= 0.0 {
             return pose;
         }
@@ -724,7 +726,7 @@ impl Model {
 
     /// The model posed with `clip` after it has played `elapsed` seconds, in model space (the transform the
     /// caller's group applies comes on top). `None` is the rest pose.
-    pub fn pose(&self, clip: Option<usize>, elapsed: f32) -> Result<Vec<MeshInstance>, GltfError> {
+    pub fn pose(&self, clip: Option<usize>, elapsed: f64) -> Result<Vec<MeshInstance>, GltfError> {
         let pose = self.animated_pose(clip, elapsed);
         self.instances(&self.world(&pose))
     }
