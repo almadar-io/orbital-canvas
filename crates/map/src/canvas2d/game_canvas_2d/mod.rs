@@ -1022,8 +1022,12 @@ fn walk_paint(
             }
         }
         Some("draw-fx-layer") => {
+            let layer = node.as_object().map_or_else(
+                || node.clone(),
+                orbital_canvas_base::fx_projection::with_host_defaults,
+            );
             for drawable in orbital_canvas_base::fx_projection::expand_layer(
-                node,
+                &layer,
                 epoch_now_ms,
                 "2d",
                 f64::from(projector.tile_width),

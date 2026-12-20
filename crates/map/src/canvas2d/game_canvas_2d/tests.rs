@@ -1108,13 +1108,13 @@ fn skinned_mesh_errors_reach_the_scene_error() {
 fn fx_layer_errors_reach_the_scene_error() {
     let props = json!({
         "projection": "free", "scale": 1.0,
-        "drawables": [{ "type": "draw-fx-layer", "items": [] }]
+        "drawables": [{ "type": "draw-fx-layer" }]
     });
     assert!(matches!(
         from_props(&props),
         Err(CanvasSceneError::Fx(
             orbital_canvas_base::fx_projection::FxError::Layer {
-                field: "tickMs",
+                field: "items",
                 ..
             }
         ))
@@ -5571,4 +5571,50 @@ fn a_scene3d_model_playing_a_named_clip_is_live_and_moves_at_the_clock() {
         serde_json::to_value(&later.meshes).unwrap(),
         "the clip advances between frames"
     );
+}
+
+#[test]
+fn fx_host_defaults_2d_3d() {
+    let layer = |extra: Value| {
+        let mut l = json!({ "type": "draw-fx-layer",
+            "items": [{ "id": "hit-1", "type": "hit", "position": { "x": 2, "y": 3 },
+                "ttl": 2, "maxTtl": 4, "bornAt": 1000, "message": "-2" }],
+            "presets": [{ "type": "hit", "shape": "ring", "size": 0.5, "color": "#ff0000",
+                "vx": 0, "vy": 0, "vz": 0, "gravity": 0 }] });
+        l.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        l
+    };
+    let text_color = |p: &GameRenderPacket| {
+        p.draw_commands.iter().find_map(|c| match c {
+            DrawCommand::Text { color, .. } => Some(*color),
+            _ => None,
+        })
+    };
+    let p2 = |l: Value| {
+        from_props_at(
+            &json!({ "projection": "free", "scale": 1.0, "drawables": [l] }),
+            1500.0,
+        )
+    };
+    let p3 = |l: Value| {
+        crate::canvas_scene3d::scene_from_canvas_node_at_epoch(
+            &json!({ "type": "canvas", "mode": "3d", "showGrid": false, "drawables": [l] }),
+            800.0,
+            600.0,
+            &crate::canvas_scene3d::SceneTheme::default(),
+            0.0,
+            1500.0,
+        )
+    };
+    let bare_2d = p2(layer(json!({}))).expect("2d fills the host defaults");
+    p3(layer(json!({}))).expect("3d fills the host defaults");
+    let default_color = text_color(&bare_2d).expect("the message paints as text");
+    assert_eq!(&default_color[..3], &[1.0, 224.0 / 255.0, 102.0 / 255.0]);
+    let own = json!({ "textColor": "#ff0000", "tickMs": 500 });
+    let own_2d = p2(layer(own.clone())).unwrap();
+    assert!(p3(layer(own)).is_ok());
+    let own_color = text_color(&own_2d).unwrap();
+    assert_eq!(&own_color[..3], &[1.0, 0.0, 0.0], "an explicit textColor is kept");
 }
