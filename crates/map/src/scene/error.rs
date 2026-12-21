@@ -14,8 +14,6 @@ pub enum CanvasSceneError {
     #[error("`{field}`: {detail}")]
     InvalidProp { field: String, detail: String },
     #[error(transparent)]
-    Fx(#[from] orbital_canvas_base::fx_projection::FxError),
-    #[error(transparent)]
     Skin(#[from] orbital_canvas_base::skinning_2d::SkinError),
     #[error(transparent)]
     SkinnedMesh(crate::skinned_mesh_2d::SkinMeshError),

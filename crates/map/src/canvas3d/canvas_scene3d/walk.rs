@@ -205,7 +205,6 @@ impl Walk<'_> {
             "draw-sprite-layer" => self.layer(fields, path, parent, place, opacity, "draw-sprite"),
             "draw-shape-layer" => self.layer(fields, path, parent, place, opacity, "draw-shape"),
             "draw-text-layer" => self.layer(fields, path, parent, place, opacity, "draw-text"),
-            "draw-fx-layer" => self.fx_layer(fields, path, parent, place, opacity),
             other => Err(bad(
                 &join(path, "type"),
                 format!("`{other}` is not a drawable"),

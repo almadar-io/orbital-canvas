@@ -1,4 +1,4 @@
-//! 2D drawables laid flat in a 3D scene: shapes, text, layers and fx layers, outlined and lifted off the ground.
+//! 2D drawables laid flat in a 3D scene: shapes, text and layers, outlined and lifted off the ground.
 
 use super::*;
 
@@ -39,17 +39,6 @@ pub(super) const TEXT_KEYS: &[&str] = &[
 ];
 
 pub(super) const LAYER_KEYS: &[&str] = &["type", "id", "items"];
-
-pub(super) const FX_LAYER_KEYS: &[&str] = &[
-    "type",
-    "id",
-    "items",
-    "presets",
-    "art",
-    "sprites",
-    "tickMs",
-    "textColor",
-];
 
 /// The shape props a keyframe animates, all drawn here.
 pub(super) const SHAPE_TRACKS: &[&str] = &[
@@ -999,36 +988,6 @@ impl Walk<'_> {
             };
             self.pick_id = outer.clone();
             drawn?;
-        }
-        Ok(())
-    }
-
-    /// `FxLayer3D`: the layer expanded by the shared projection (`fx_projection`, as the 2D painter expands it) on the
-    /// page clock, its pieces drawn as their atoms; a live layer keeps the host mapping frames.
-    pub(super) fn fx_layer(
-        &mut self,
-        f: &Fields,
-        path: &str,
-        parent: DMat4,
-        place: Placement,
-        opacity: f64,
-    ) -> Result<(), CanvasSceneError> {
-        check_keys(f, FX_LAYER_KEYS, path)?;
-        let layer = orbital_canvas_base::fx_projection::with_host_defaults(f);
-        if layer["items"]
-            .as_array()
-            .is_some_and(|items| !items.is_empty())
-        {
-            self.animated = true;
-        }
-        let pieces = orbital_canvas_base::fx_projection::expand_layer(
-            &layer,
-            self.epoch_ms.unwrap_or(0.0),
-            "3d",
-            f64::from(TILE_WIDTH),
-        )?;
-        for (i, piece) in pieces.iter().enumerate() {
-            self.drawable(piece, &format!("{path}.fx[{i}]"), parent, place, opacity)?;
         }
         Ok(())
     }

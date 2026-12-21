@@ -93,7 +93,7 @@ pub(super) fn animated_shape(node: &Value, epoch_now_ms: f64) -> Option<Value> {
 
 pub(super) fn shape_gradient(
     source: &Value,
-    position: ScenePos,
+    origin: (f32, f32),
     projector: &Projector,
     to_screen: &dyn Fn(f32, f32) -> (f32, f32),
     zoom: f32,
@@ -113,7 +113,7 @@ pub(super) fn shape_gradient(
     if stops.is_empty() {
         return None;
     }
-    let (origin_x, origin_y) = projector.project(position);
+    let (origin_x, origin_y) = origin;
     let point = |key: &str| -> Option<Vec2> {
         let value = source.get(key)?;
         let x = value.get("x")?.as_f64()? as f32;
@@ -142,6 +142,29 @@ pub(super) fn shape_gradient(
         }),
         _ => None,
     }
+}
+
+/// The world point a shape's gradient coordinates are relative to: an ellipse's centre (anchor and offset applied), else the projected position.
+pub(super) fn gradient_origin(
+    node: &Value,
+    shape: &str,
+    position: ScenePos,
+    projector: &Projector,
+) -> (f32, f32) {
+    if shape != "ellipse" {
+        return projector.project(position);
+    }
+    let anchor = node
+        .get("anchor")
+        .and_then(Value::as_str)
+        .and_then(Anchor::parse)
+        .unwrap_or(Anchor::Ground);
+    let (px, py) = projector.anchor_point(position, anchor);
+    let tw = projector.tile_width;
+    (
+        px + get_f32(node, "offsetX", 0.0) * tw,
+        py + get_f32(node, "offsetY", 0.0) * tw,
+    )
 }
 
 pub(super) fn polygon_segments(points: &[Vec2]) -> Vec<PathSegment> {
@@ -814,13 +837,14 @@ pub(super) fn paint_vector_shape(
             }
         }
     };
+    let gradient_origin = gradient_origin(node, shape, position, projector);
     let opacity = get_f32(node, "opacity", 1.0);
     let fill_gradient = node
         .get("gradient")
-        .and_then(|source| shape_gradient(source, position, projector, to_screen, zoom, opacity));
+        .and_then(|source| shape_gradient(source, gradient_origin, projector, to_screen, zoom, opacity));
     let stroke_gradient = node
         .get("strokeGradient")
-        .and_then(|source| shape_gradient(source, position, projector, to_screen, zoom, opacity));
+        .and_then(|source| shape_gradient(source, gradient_origin, projector, to_screen, zoom, opacity));
     let pattern = node.get("fillPattern").and_then(shape_fill_pattern);
     let uses_vector_style = fill_gradient.is_some()
         || stroke_gradient.is_some()

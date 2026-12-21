@@ -507,7 +507,7 @@ pub(super) fn skin_rows(
 }
 
 /// `collectDrawnItems` over the top-level list: each drawable's scene position and hit id for the bounds and the
-/// hit index, a layer's items by their own, an fx layer none (its effects are never click targets). A skinned mesh's
+/// hit index, a layer's items by their own. A skinned mesh's
 /// position is offset by its posed hull's local minimum (`skinnedMeshDrawnItem`).
 /// A drawable's scene position and its hit id.
 pub(super) type DrawnItem = ([f64; 3], Option<String>);

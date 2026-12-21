@@ -1105,23 +1105,6 @@ fn skinned_mesh_errors_reach_the_scene_error() {
 }
 
 #[test]
-fn fx_layer_errors_reach_the_scene_error() {
-    let props = json!({
-        "projection": "free", "scale": 1.0,
-        "drawables": [{ "type": "draw-fx-layer" }]
-    });
-    assert!(matches!(
-        from_props(&props),
-        Err(CanvasSceneError::Fx(
-            orbital_canvas_base::fx_projection::FxError::Layer {
-                field: "items",
-                ..
-            }
-        ))
-    ));
-}
-
-#[test]
 fn background_color_remains_under_camera_tiled_whole_image() {
     let background = "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2230%22%20height%3D%2210%22%2F%3E";
     let packet = packet_for(json!({
@@ -1277,55 +1260,6 @@ fn draw_group_uses_shared_affine_transform_for_rotated_shape() {
         .draw_commands
         .iter()
         .any(|cmd| matches!(cmd, DrawCommand::Quad { .. })));
-}
-
-#[test]
-fn fx_layer_uses_core_projection_and_epoch_paint_clock() {
-    let props = json!({
-        "projection": "free", "scale": 1.0,
-        "drawables": [{ "type": "draw-fx-layer", "tickMs": 500,
-            "fontFamily": "system-ui, sans-serif", "textColor": "#ffe066",
-            "items": [{ "id": "fx-1", "type": "hit", "position": { "x": 2, "y": 3 },
-                "ttl": 2, "maxTtl": 4, "bornAt": 1000, "message": "-2" }],
-            "presets": [{ "type": "hit", "shape": "ring", "color": "#ff0000", "size": 0.5,
-                "vx": 0, "vz": 0, "gravity": 0 }]
-        }]
-    });
-    let p = from_props_at(&props, 1500.0).unwrap();
-    let stroke_alpha = p
-        .draw_commands
-        .iter()
-        .find_map(|cmd| match cmd {
-            DrawCommand::Path {
-                stroke: Some(stroke),
-                ..
-            } => Some(stroke.color[3]),
-            DrawCommand::AdditiveGroup { commands } => {
-                commands.iter().find_map(|inner| match inner {
-                    DrawCommand::Path {
-                        stroke: Some(stroke),
-                        ..
-                    }
-                    | DrawCommand::GradientPath {
-                        stroke: Some(stroke),
-                        ..
-                    } => Some(stroke.color[3]),
-                    _ => None,
-                })
-            }
-            _ => None,
-        })
-        .expect("ring stroke");
-    assert_eq!(stroke_alpha, 0.75);
-    assert!(p
-        .draw_commands
-        .iter()
-        .any(|cmd| matches!(cmd, DrawCommand::Text { text, .. } if text == "-2")));
-    let expired = from_props_at(&props, 3000.0).unwrap();
-    assert!(!expired.draw_commands.iter().any(|cmd| matches!(
-        cmd,
-        DrawCommand::Text { .. } | DrawCommand::Path { .. } | DrawCommand::AdditiveGroup { .. }
-    )));
 }
 
 #[test]
@@ -5574,48 +5508,110 @@ fn a_scene3d_model_playing_a_named_clip_is_live_and_moves_at_the_clock() {
     );
 }
 
-#[test]
-fn fx_host_defaults_2d_3d() {
-    let layer = |extra: Value| {
-        let mut l = json!({ "type": "draw-fx-layer",
-            "items": [{ "id": "hit-1", "type": "hit", "position": { "x": 2, "y": 3 },
-                "ttl": 2, "maxTtl": 4, "bornAt": 1000, "message": "-2" }],
-            "presets": [{ "type": "hit", "shape": "ring", "size": 0.5, "color": "#ff0000",
-                "vx": 0, "vy": 0, "vz": 0, "gravity": 0 }] });
-        l.as_object_mut()
-            .unwrap()
-            .extend(extra.as_object().unwrap().clone());
-        l
-    };
-    let text_color = |p: &GameRenderPacket| {
-        p.draw_commands.iter().find_map(|c| match c {
-            DrawCommand::Text { color, .. } => Some(*color),
+
+fn radial_circle_centre_and_radii(scale: f32, group_at: Value) -> ((f32, f32), f32, (f32, f32), f32) {
+    let circle = json!({
+        "type": "draw-shape", "shape": "ellipse", "position": {"x": 0, "y": 0},
+        "radiusX": 0.5, "radiusY": 0.5,
+        "gradient": {"kind": "radial", "center": {"x": 0, "y": 0}, "radius": 0.5,
+            "stops": [{"offset": 0, "color": "#ffffff"}, {"offset": 1, "color": "#00000000"}]}
+    });
+    let p = packet_for(json!({
+        "projection": "free", "scale": 1.0,
+        "drawables": [{"type": "draw-group", "position": group_at, "scale": scale, "items": [circle]}]
+    }));
+    p.draw_commands
+        .iter()
+        .find_map(|cmd| match cmd {
+            DrawCommand::GradientPath {
+                segments,
+                fill_gradient: Some(Gradient::Radial { center, radius, .. }),
+                ..
+            } => segments.iter().find_map(|segment| match segment {
+                PathSegment::Arc { cx, cy, rx, .. } => {
+                    Some(((*cx, *cy), *rx, (center.x, center.y), *radius))
+                }
+                _ => None,
+            }),
             _ => None,
         })
-    };
-    let p2 = |l: Value| {
-        from_props_at(
-            &json!({ "projection": "free", "scale": 1.0, "drawables": [l] }),
-            1500.0,
-        )
-    };
-    let p3 = |l: Value| {
-        crate::canvas_scene3d::scene_from_canvas_node_at_epoch(
-            &json!({ "type": "canvas", "mode": "3d", "showGrid": false, "drawables": [l] }),
-            800.0,
-            600.0,
-            &crate::canvas_scene3d::SceneTheme::default(),
-            0.0,
-            1500.0,
-        )
-    };
-    let bare_2d = p2(layer(json!({}))).expect("2d fills the host defaults");
-    p3(layer(json!({}))).expect("3d fills the host defaults");
-    let default_color = text_color(&bare_2d).expect("the message paints as text");
-    assert_eq!(&default_color[..3], &[1.0, 224.0 / 255.0, 102.0 / 255.0]);
-    let own = json!({ "textColor": "#ff0000", "tickMs": 500 });
-    let own_2d = p2(layer(own.clone())).unwrap();
-    assert!(p3(layer(own)).is_ok());
-    let own_color = text_color(&own_2d).unwrap();
-    assert_eq!(&own_color[..3], &[1.0, 0.0, 0.0], "an explicit textColor is kept");
+        .expect("a radial gradient circle")
+}
+
+#[test]
+fn radial_gradient_circle_under_scaled_group_shares_the_circle_transform() {
+    let (circle, circle_radius, centre, radius) =
+        radial_circle_centre_and_radii(60.0, json!({"x": 640.0 / TILE_WIDTH, "y": 400.0 / TILE_WIDTH}));
+    assert!((centre.0 - circle.0).abs() < 0.01 && (centre.1 - circle.1).abs() < 0.01);
+    assert!((radius - circle_radius).abs() < 0.01);
+}
+
+#[test]
+fn radial_gradient_circle_at_identity_keeps_its_centre_and_radius() {
+    let (circle, circle_radius, centre, radius) =
+        radial_circle_centre_and_radii(1.0, json!({"x": 0, "y": 0}));
+    assert!((centre.0 - circle.0).abs() < 0.01 && (centre.1 - circle.1).abs() < 0.01);
+    assert!((radius - circle_radius).abs() < 0.01);
+}
+
+fn tw_origins() -> Value {
+    json!({
+        "page": {"x": 0, "y": 0, "scale": 1, "origin": ""},
+        "arena": {"x": 0, "y": 0, "scale": 1, "origin": "page"},
+        "stage": {"x": 0, "y": 0, "scale": 1, "origin": "arena"},
+        "board:space": {"x": 640, "y": 136.11111111111103, "scale": 111.1111111111111, "origin": "stage",
+            "clip": {"x": 0, "y": 0, "width": 1280, "height": 600}}
+    })
+}
+
+fn tw_fx_group(start_ms: i64) -> Value {
+    let at = json!({"x": 1.1, "y": 1.1, "z": 7});
+    json!({"type": "draw-group", "id": "fx:7", "position": {"x": 0, "y": 0, "z": 7}, "items": [
+        {"type": "draw-emitter", "id": "fx:7:1", "position": at, "burst": 10, "gravity": 0, "lifetime": 0.45,
+            "rate": 0, "seed": 8, "speed": [1.2, 2.4], "spread": [0, 6.2832], "startMs": start_ms,
+            "over": {"opacity": [1, 1, 0], "scale": [1, 0.4]}, "ease": "out", "align": true, "stretch": 0.4,
+            "template": [{"type": "draw-shape", "id": "fx:7:1:dot", "shape": "ellipse", "anchor": "center",
+                "position": {"x": 0, "y": 0, "z": 7}, "radiusX": 0.3, "radiusY": 0.03, "fill": "#ff8a2b", "blendMode": "lighter"}]},
+        {"type": "draw-emitter", "id": "fx:7:2", "position": at, "burst": 8, "gravity": -0.5, "lifetime": 0.9,
+            "rate": 0, "seed": 8, "speed": [0.3, 0.9], "spread": [-2.6, -0.5], "startMs": start_ms,
+            "over": {"opacity": [1, 1, 0], "scale": [1, 0.3]}, "area": {"radius": 0.2},
+            "template": [{"type": "draw-shape", "id": "fx:7:2:dot", "shape": "ellipse", "anchor": "center",
+                "position": {"x": 0, "y": 0, "z": 7}, "radiusX": 0.1, "blendMode": "lighter",
+                "gradient": {"kind": "radial", "center": {"x": 0, "y": 0}, "radius": 0.1,
+                    "stops": [{"offset": 0, "color": "#ff8a2b"}, {"offset": 1, "color": "rgba(0,0,0,0)"}]}}]}
+    ]})
+}
+
+fn tw_scene(with_fx: bool, start_ms: i64) -> Value {
+    let terrain = json!({"type": "draw-group", "id": "in:terrain", "position": {"x": 0, "y": 0, "z": 4},
+        "origin": "board:space", "items": [{"type": "draw-shape", "id": "terrain:cell", "shape": "rect",
+            "anchor": "top-left", "position": {"x": 0, "y": 0, "z": 4}, "width": 8, "height": 8, "fill": "#8a6a2c"}]});
+    let fx = json!({"type": "draw-group", "id": "in:fx", "position": {"x": 0, "y": 0, "z": 7},
+        "origin": "board:space", "items": [tw_fx_group(start_ms)]});
+    let mut props = origin_props(if with_fx { json!([terrain, fx]) } else { json!([terrain]) }, tw_origins());
+    props["width"] = json!(1280);
+    props["height"] = json!(600);
+    props
+}
+
+/// The filter: `cargo test -p orbital-canvas-map tw_fx_emitter_under_board_space_draws_at_its_start`.
+#[test]
+fn tw_fx_emitter_under_board_space_draws_at_its_start() {
+    let painted = |p: &GameRenderPacket| serde_json::to_string(&p.draw_commands).unwrap().len();
+    let start = 1_797_810_746_322_i64;
+    let at = start as f64 + 100.0;
+    let with = from_props_at(&tw_scene(true, start), at).expect("the scene with fx maps");
+    let without = from_props_at(&tw_scene(false, start), at).expect("control: the scene without fx maps");
+    assert!(
+        painted(&with) > painted(&without),
+        "the fx group's particles are missing from the packet at startMs + 100 ms: {} bytes with fx, {} without",
+        painted(&with),
+        painted(&without)
+    );
+    let later = from_props_at(&tw_scene(true, start), start as f64 + 5000.0).expect("control: the scene maps after the fx ended");
+    assert_eq!(
+        painted(&later),
+        painted(&without),
+        "control: after the lifetimes the fx leave no command"
+    );
 }

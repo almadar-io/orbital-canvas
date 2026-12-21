@@ -766,3 +766,165 @@ fn a_material_fixed_at_an_instant_reads_it_as_time_and_since_at_any_clock() {
     let red = px(&clocked, 64, 32, 32)[0];
     assert!((50..80).contains(&red), "control: without an instant it reads the clock: {red}");
 }
+
+fn ellipse_at_centre(radius: f32) -> Vec<orbital_canvas_base::packet::PathSegment> {
+    use orbital_canvas_base::packet::PathSegment;
+    vec![
+        PathSegment::MoveTo { x: 32.0 + radius, y: 32.0 },
+        PathSegment::Arc {
+            cx: 32.0,
+            cy: 32.0,
+            rx: radius,
+            ry: radius,
+            start: 0.0,
+            end: std::f32::consts::TAU,
+        },
+        PathSegment::Close,
+    ]
+}
+
+fn in_one_group(commands: Vec<DrawCommand>) -> GameRenderPacket {
+    let group = DrawCommand::ClipGroup {
+        clip: super::vector_layer_tests::rect(0.0, 0.0, 64.0, 64.0),
+        commands,
+    };
+    packet(vec![group], 0.0, None)
+}
+
+#[test]
+fn material_draw_before_a_path_in_one_group_does_not_cover_it() {
+    let Some(mut r) = renderer() else { return };
+    let green = [0.0, 1.0, 0.0, 1.0];
+    let material = with_material(
+        "fn shade(px: Pixel) -> vec4<f32> { return vec4<f32>(0.0, 0.0, 1.0, 1.0); }",
+    );
+    let ellipse = DrawCommand::Path {
+        segments: ellipse_at_centre(8.0),
+        fill: Some(green),
+        stroke: None,
+    };
+    let Some(over) = draw(&mut r, &in_one_group(vec![material, ellipse.clone()]), 64) else {
+        return;
+    };
+    assert_eq!(px(&over, 64, 32, 32), [0, 255, 0, 255], "the ellipse over the material");
+    assert_eq!(px(&over, 64, 4, 4), [0, 0, 255, 255], "the material shows around it");
+    let Some(alone) = draw(&mut r, &in_one_group(vec![ellipse]), 64) else {
+        return;
+    };
+    assert_eq!(px(&alone, 64, 32, 32), [0, 255, 0, 255], "control: no material keeps the ellipse colour");
+}
+
+#[test]
+fn material_draw_before_a_scaled_faded_glow_in_one_group_does_not_cover_it() {
+    let Some(mut r) = renderer() else { return };
+    let material = with_material(
+        "fn shade(px: Pixel) -> vec4<f32> { return vec4<f32>(0.0, 0.0, 1.0, 1.0); }",
+    );
+    let glow = DrawCommand::Faded {
+        opacity: 1.0,
+        scale: 1.5,
+        origin: Vec2 { x: 32.0, y: 32.0 },
+        offset: Vec2::default(),
+        commands: vec![DrawCommand::Path {
+            segments: ellipse_at_centre(6.0),
+            fill: Some([1.0, 0.0, 0.0, 1.0]),
+            stroke: None,
+        }],
+    };
+    let Some(over) = draw(&mut r, &in_one_group(vec![material, glow.clone()]), 64) else {
+        return;
+    };
+    assert_eq!(px(&over, 64, 32, 32), [255, 0, 0, 255], "the glow over the material");
+    let Some(alone) = draw(&mut r, &in_one_group(vec![glow]), 64) else {
+        return;
+    };
+    assert_eq!(px(&alone, 64, 32, 32), [255, 0, 0, 255], "control: no material keeps the glow");
+}
+
+fn path_rect(w: f32, h: f32, fill: [f32; 4]) -> DrawCommand {
+    use orbital_canvas_base::packet::PathSegment;
+    DrawCommand::Path {
+        segments: vec![
+            PathSegment::MoveTo { x: 0.0, y: 0.0 },
+            PathSegment::LineTo { x: w, y: 0.0 },
+            PathSegment::LineTo { x: w, y: h },
+            PathSegment::LineTo { x: 0.0, y: h },
+            PathSegment::Close,
+        ],
+        fill: Some(fill),
+        stroke: None,
+    }
+}
+
+fn painted_target(id: &str, fill: [f32; 4]) -> DrawCommand {
+    DrawCommand::Target {
+        id: id.into(),
+        width: 16,
+        height: 16,
+        live: false,
+        commands: vec![path_rect(16.0, 16.0, fill)].into(),
+        content: None,
+    }
+}
+
+fn target_material(rect: Rect, slot: &str, ids: &[&str]) -> DrawCommand {
+    let mut command = with_material(&format!(
+        "fn shade(px: Pixel) -> vec4<f32> {{ return vec4<f32>(textureSampleLevel({slot}, target_sampler, px.uv, 0.0).rgb, 1.0); }}"
+    ));
+    if let DrawCommand::Sdf { material: Some(m), rect: r, .. } = &mut command {
+        m.targets = ids.iter().map(|t| (*t).to_owned()).collect();
+        *r = rect;
+    }
+    command
+}
+
+#[test]
+fn material_sampling_a_target_before_a_path_in_one_group_does_not_cover_it() {
+    let Some(mut r) = renderer() else { return };
+    let green = [0.0, 1.0, 0.0, 1.0];
+    let ellipse = DrawCommand::Path {
+        segments: ellipse_at_centre(8.0),
+        fill: Some(green),
+        stroke: None,
+    };
+    let commands = vec![
+        painted_target("t", [1.0, 0.0, 0.0, 1.0]),
+        target_material(full(), "target_a", &["t"]),
+        ellipse.clone(),
+    ];
+    let Some(over) = draw(&mut r, &in_one_group(commands), 64) else {
+        return;
+    };
+    assert_eq!(px(&over, 64, 32, 32), [0, 255, 0, 255], "the ellipse over the material");
+    assert_eq!(px(&over, 64, 4, 4), [255, 0, 0, 255], "the material shows the target around it");
+    let Some(alone) = draw(&mut r, &in_one_group(vec![ellipse]), 64) else {
+        return;
+    };
+    assert_eq!(px(&alone, 64, 32, 32), [0, 255, 0, 255], "control: no targets keeps the ellipse colour");
+}
+
+#[test]
+fn two_targets_and_two_materials_before_a_path_in_one_group_do_not_cover_it() {
+    let Some(mut r) = renderer() else { return };
+    let green = [0.0, 1.0, 0.0, 1.0];
+    let left = Rect { x: 0.0, y: 0.0, w: 32.0, h: 64.0 };
+    let right = Rect { x: 32.0, y: 0.0, w: 32.0, h: 64.0 };
+    let ellipse = DrawCommand::Path {
+        segments: ellipse_at_centre(8.0),
+        fill: Some(green),
+        stroke: None,
+    };
+    let commands = vec![
+        painted_target("t1", [1.0, 0.0, 0.0, 1.0]),
+        painted_target("t2", [0.0, 0.0, 1.0, 1.0]),
+        target_material(left, "target_a", &["t1"]),
+        target_material(right, "target_a", &["t2"]),
+        ellipse,
+    ];
+    let Some(over) = draw(&mut r, &in_one_group(commands), 64) else {
+        return;
+    };
+    assert_eq!(px(&over, 64, 32, 32), [0, 255, 0, 255], "the ellipse over both materials");
+    assert_eq!(px(&over, 64, 4, 4), [255, 0, 0, 255], "the left material shows t1");
+    assert_eq!(px(&over, 64, 60, 4), [0, 0, 255, 255], "the right material shows t2");
+}

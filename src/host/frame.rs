@@ -241,6 +241,7 @@ impl SceneHost {
                         .settled_drawables
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    drawables.materials = std::sync::Arc::clone(&self.scene_text.materials);
                     if live {
                         mappers::game_canvas_2d::from_prepared_doc_cached(props, viewport, self.epoch_clock_ms, &mut drawables)
                             .map(|(packet, _)| packet)

@@ -1257,32 +1257,6 @@ fn layers_draw_each_item_as_its_atom_picked_by_its_id() {
 }
 
 #[test]
-fn an_fx_layer_expands_on_the_page_clock_and_keeps_the_host_mapping() {
-    let fx = json!({"type": "draw-fx-layer", "items": [{"id": "hit-1", "type": "hit",
-        "position": {"x": 2, "y": 3}, "ttl": 2, "maxTtl": 4, "bornAt": 1000}],
-        "presets": [{"type": "hit", "shape": "puff", "size": 0.5, "count": 3, "color": "#00ff00",
-            "vx": 0, "vy": 0, "vz": 0, "gravity": 0}]});
-    let canvas = json!({"type": "canvas", "mode": "3d", "showGrid": false, "drawables": [fx]});
-    let s =
-        scene_from_canvas_node_at_epoch(&canvas, 800.0, 600.0, &SceneTheme::default(), 0.0, 1500.0)
-            .unwrap();
-    assert!(s.animated);
-    assert_eq!(s.meshes.len(), 3, "three puffs");
-    for mesh in &s.meshes {
-        assert_eq!(mesh.material.color, [0.0, 1.0, 0.0]);
-        // fade 0.75 × the puff's 0.6
-        assert!((mesh.material.opacity - 0.45).abs() < 1e-6);
-    }
-    let empty = json!({"type": "canvas", "mode": "3d", "showGrid": false,
-        "drawables": [{"type": "draw-fx-layer", "items": []}]});
-    let rest = scene_from_canvas_node(&empty, 800.0, 600.0).unwrap();
-    assert!(
-        !rest.animated && rest.meshes.is_empty(),
-        "control: no live entry, nothing to redraw"
-    );
-}
-
-#[test]
 fn a_mesh_outline_is_a_scaled_back_face_hull_and_on_a_polyhedron_a_pushed_out_shell() {
     let s = scene(
         json!({"drawables": [{"type": "draw-mesh", "position": {"x": 0, "y": 0},

@@ -379,11 +379,6 @@ fn fx_ends(node: &Value, f: &mut dyn FnMut(f64)) {
     let kind = node.get("type").and_then(Value::as_str);
     if (kind == Some("draw-sprite") && animated_sprite(node))
         || (kind == Some("draw-sprite-layer") && items(node).iter().any(animated_sprite))
-        || (kind == Some("draw-fx-layer")
-            && node
-                .get("items")
-                .and_then(Value::as_array)
-                .is_some_and(|items| !items.is_empty()))
         || (kind == Some("draw-text")
             && node
                 .get("caret")

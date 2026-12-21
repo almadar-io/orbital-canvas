@@ -1781,3 +1781,11 @@ fn styled_shapes_are_cached_apart_from_plain_shapes_of_the_same_text() {
     assert!(plain.glyphs.iter().all(|g| !g.bold));
     assert!(bold.glyphs.iter().all(|g| g.bold));
 }
+
+#[test]
+fn a_symbol_the_bundled_faces_lack_shapes_to_notdef_and_the_diamond_does_not() {
+    let missing = shape("\u{2726}", 26.0, true, Family::Sans);
+    assert!(!missing.glyphs.is_empty() && missing.glyphs.iter().all(|g| g.gid == 0), "the four-pointed star is .notdef");
+    let diamond = shape("\u{25c6}", 26.0, true, Family::Sans);
+    assert!(!diamond.glyphs.is_empty() && diamond.glyphs.iter().all(|g| g.gid != 0), "control: the diamond is carried");
+}

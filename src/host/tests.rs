@@ -831,6 +831,71 @@ fn a_drawable_the_kernel_rebuilt_equal_is_shared_with_the_last_scene_and_replaye
     assert_eq!(packet(&kept), packet(&text), "the same frame as the whole scene's text");
 }
 
+/// The filter: `cargo test -p orbital-canvas tw_kept_scene_fx_emitters_under_an_origin_paint_as_the_scene_text`.
+#[test]
+fn tw_kept_scene_fx_emitters_under_an_origin_paint_as_the_scene_text() {
+    let _assets = hold_assets();
+    use orbital_core_base::value::Value as K;
+    let start = 1_797_810_746_322_i64;
+    let origins = serde_json::json!({
+        "page": {"x": 0, "y": 0, "scale": 1, "origin": ""},
+        "stage": {"x": 0, "y": 0, "scale": 1, "origin": "page"},
+        "board:space": {"x": 640, "y": 136.1, "scale": 111.1, "origin": "stage",
+            "clip": {"x": 0, "y": 0, "width": 1280, "height": 600}}
+    });
+    let terrain = serde_json::json!({"type": "draw-group", "id": "in:terrain", "position": {"x": 0, "y": 0, "z": 4}, "origin": "board:space",
+        "items": [{"type": "draw-shape", "id": "terrain:cell", "shape": "rect", "anchor": "top-left", "position": {"x": 0, "y": 0, "z": 4}, "width": 8, "height": 8, "fill": "#8a6a2c"}]});
+    let fx = serde_json::json!({"type": "draw-group", "id": "in:fx", "position": {"x": 0, "y": 0, "z": 7}, "origin": "board:space", "items": [
+        {"type": "draw-group", "id": "fx:7", "position": {"x": 0, "y": 0, "z": 7}, "items": [
+            {"type": "draw-emitter", "id": "fx:7:1", "position": {"x": 1.1, "y": 1.1, "z": 7}, "burst": 10, "gravity": 0, "lifetime": 0.45,
+                "rate": 0, "seed": 8, "speed": [1.2, 2.4], "spread": [0, 6.2832], "startMs": start,
+                "over": {"opacity": [1, 1, 0], "scale": [1, 0.4]}, "ease": "out", "align": true, "stretch": 0.4,
+                "template": [{"type": "draw-shape", "id": "fx:7:1:dot", "shape": "ellipse", "anchor": "center",
+                    "position": {"x": 0, "y": 0, "z": 7}, "radiusX": 0.3, "radiusY": 0.03, "fill": "#ff8a2b", "blendMode": "lighter"}]}
+        ]}
+    ]});
+    let props = |drawables: serde_json::Value| serde_json::json!({"mode": "2d", "projection": "free", "scale": 1.0, "origins": origins, "drawables": drawables});
+    let kernel_list = |props: &serde_json::Value| -> K {
+        let parsed: K = orbital_core_base::json_value::from_json_value(props).unwrap();
+        let K::Object(fields) = parsed else { unreachable!() };
+        fields.get("drawables").cloned().unwrap()
+    };
+    let frame = |props: &serde_json::Value| {
+        let mut node = mappers::scene::host_node("canvas", props.clone(), None);
+        node.as_object_mut().unwrap().remove("drawables");
+        node.to_string()
+    };
+    let whole = |props: &serde_json::Value| mappers::scene::host_node("canvas", props.clone(), None).to_string();
+    let commands = |r: &SceneHost| serde_json::to_string(&r.frame_packet().expect("a frame").draw_commands).unwrap().len();
+
+    let quiet = props(serde_json::json!([terrain.clone()]));
+    let busy = props(serde_json::json!([terrain, fx]));
+    let at = start as f64 + 100.0;
+
+    let mut text = SceneHost::new();
+    text.set_scene_text(&whole(&busy)).unwrap();
+    text.set_epoch_clock(at);
+    let mut control = SceneHost::new();
+    control.set_scene_text(&whole(&quiet)).unwrap();
+    control.set_epoch_clock(at);
+    assert!(commands(&text) > commands(&control), "control: the scene text paints the particles at startMs + 100 ms");
+
+    let mut kept = SceneHost::new();
+    kept.set_scene_kept(&frame(&busy), &kernel_list(&busy)).unwrap();
+    kept.set_epoch_clock(at);
+    assert_eq!(commands(&kept), commands(&text), "the kept scene paints the particles as its text does: {} commands kept, {} as text", commands(&kept), commands(&text));
+
+    let mut live = SceneHost::new();
+    live.set_epoch_clock(start as f64 - 5000.0);
+    live.set_scene_kept(&frame(&quiet), &kernel_list(&quiet)).unwrap();
+    assert!(!live.wants_frames(), "edge: before the attack nothing moves");
+    live.set_epoch_clock(start as f64 + 8.0);
+    live.set_scene_kept(&frame(&busy), &kernel_list(&busy)).unwrap();
+    assert!(live.wants_frames(), "the kept scene's fx keep the frame loop going");
+    live.set_epoch_clock(at);
+    assert_eq!(commands(&live), commands(&text), "edge: a kept scene that gained fx after a quiet one paints the particles at the clock: {} commands, {} as text", commands(&live), commands(&text));
+}
+
 fn held_material_scene(material: &str, x: u32) -> String {
     format!(
         r##"{{"type":"canvas","mode":"2d","projection":"free","scale":1.0,"drawables":[{{"type":"draw-group","id":"tiles","position":{{"x":0,"y":0}},"items":[{{"type":"draw-shape","id":"t{x}","shape":"rect","anchor":"top-left","position":{{"x":{x},"y":0}},"width":10,"height":10,"fill":"#00000000","material":{{"wgsl":{material},"params":[],"live":false}}}},{{"type":"draw-shape","id":"u","shape":"rect","anchor":"top-left","position":{{"x":20,"y":0}},"width":10,"height":10,"fill":"#00000000","material":{{"wgsl":{{"$held":7}},"params":[],"live":false}}}}]}},{{"type":"draw-text","id":"label","text":{{"$held":8,"value":"a label"}},"position":{{"x":5,"y":5}}}}]}}"##
@@ -2079,58 +2144,6 @@ fn a_scene_is_read_for_what_keeps_it_moving_once_when_set_not_at_every_frame() {
         "control: a new scene is read once"
     );
     assert!(!renderer.wants_frames());
-}
-
-#[test]
-fn world_fx_remaps_at_the_epoch_clock_without_changing_kernel_ttl() {
-    let _assets = hold_assets();
-    let mut renderer = Canvas::new_headless().unwrap();
-    renderer
-        .set_scene(serde_json::json!({
-            "type": "canvas", "mode": "2d", "projection": "free", "scale": 1,
-            "drawables": [{"type": "draw-fx-layer", "tickMs": 500,
-                "items": [{"id": "fx-1", "type": "hit", "position": {"x": 2, "y": 0},
-                    "ttl": 2, "maxTtl": 4, "bornAt": 1000}],
-                "presets": [{"type": "hit", "shape": "ring", "color": "#ff0000", "size": 0.5,
-                    "vx": 0, "vz": 0, "gravity": 0}]
-            }]
-        }))
-        .unwrap();
-    renderer.set_epoch_clock(1500.0);
-    assert!(renderer.wants_frames());
-    let alpha = |packet: &GameRenderPacket| {
-        packet
-            .draw_commands
-            .iter()
-            .find_map(|cmd| match cmd {
-                packet::DrawCommand::Path {
-                    stroke: Some(stroke),
-                    ..
-                } => Some(stroke.color[3]),
-                packet::DrawCommand::AdditiveGroup { commands } => {
-                    commands.iter().find_map(|inner| match inner {
-                        packet::DrawCommand::Path {
-                            stroke: Some(stroke),
-                            ..
-                        }
-                        | packet::DrawCommand::GradientPath {
-                            stroke: Some(stroke),
-                            ..
-                        } => Some(stroke.color[3]),
-                        _ => None,
-                    })
-                }
-                _ => None,
-            })
-            .expect("ring stroke")
-    };
-    assert_eq!(alpha(&renderer.frame_packet().unwrap()), 0.75);
-    renderer.set_epoch_clock(2000.0);
-    assert_eq!(alpha(&renderer.frame_packet().unwrap()), 0.5);
-    assert_eq!(
-        renderer.scene().unwrap()["drawables"][0]["items"][0]["ttl"],
-        2
-    );
 }
 
 #[test]
@@ -5213,4 +5226,95 @@ fn the_rigged_guard_plays_every_clip_a_new_pose_each_frame() {
             "{clip}: frames {still:?} repeat the pose before them"
         );
     }
+}
+
+const SHADE_FILL: &str = "fn shade(px: Pixel) -> vec4<f32> { return vec4<f32>(0.2, 0.4, 0.1, 1.0); }";
+
+fn terrain_fx_scene(material: Option<bool>, with_fx: bool, start: i64) -> String {
+    let origins = serde_json::json!({
+        "page": {"x": 0, "y": 0, "scale": 1, "origin": ""},
+        "stage": {"x": 0, "y": 0, "scale": 1, "origin": "page"},
+        "board:space": {"x": 640, "y": 136.1, "scale": 111.1, "origin": "stage", "clip": {"x": 0, "y": 0, "width": 1280, "height": 600}}
+    });
+    let mut items = vec![serde_json::json!({"type": "draw-group", "id": "terrain:cells", "position": {"x": 0, "y": 0}, "target": {"id": "terrain:cells", "width": 8, "height": 8},
+        "items": [{"type": "draw-shape", "id": "terrain:cell", "shape": "rect", "anchor": "top-left", "position": {"x": 0, "y": 0}, "width": 8, "height": 8, "fill": "#8a6a2c"}]})];
+    if let Some(live) = material {
+        items.push(serde_json::json!({"type": "draw-shape", "id": "terrain:0:0:0", "shape": "rect", "anchor": "top-left", "position": {"x": -4.4, "y": -0.275, "z": 4},
+            "width": 8.8, "height": 4.4, "fill": "#000000",
+            "material": {"live": live, "params": [], "targets": ["terrain:cells"], "wgsl": SHADE_FILL, "wrap": "repeat", "fps": 12}}));
+    }
+    let terrain = serde_json::json!({"type": "draw-group", "id": "rasm:in:terrain", "position": {"x": 0, "y": 0, "z": 4}, "origin": "board:space", "items": items});
+    let mut drawables = vec![terrain];
+    if with_fx {
+        drawables.push(serde_json::json!({"type": "draw-group", "id": "rasm:in:fx", "position": {"x": 0, "y": 0, "z": 7}, "origin": "board:space", "items": [
+            {"type": "draw-emitter", "id": "fx:7:1", "position": {"x": 1.1, "y": 1.1, "z": 7}, "burst": 10, "gravity": 0, "lifetime": 0.45,
+                "rate": 0, "seed": 8, "speed": [1.2, 2.4], "spread": [0, 6.2832], "startMs": start,
+                "over": {"opacity": [1, 1, 0], "scale": [1, 0.4]}, "ease": "out", "align": true, "stretch": 0.4,
+                "template": [{"type": "draw-shape", "id": "fx:7:1:dot", "shape": "ellipse", "anchor": "center",
+                    "position": {"x": 0, "y": 0, "z": 7}, "radiusX": 0.3, "radiusY": 0.03, "fill": "#ff8a2b", "blendMode": "lighter"}]}]}));
+    }
+    serde_json::json!({"type": "canvas", "mode": "2d", "projection": "free", "scale": 1.0, "origins": origins, "drawables": drawables}).to_string()
+}
+
+fn second_frame_len(material: Option<bool>, with_fx: bool) -> usize {
+    let _assets = hold_assets();
+    let start = 1_797_810_746_322_i64;
+    let mut r = SceneHost::new();
+    r.set_scene_text(&terrain_fx_scene(material, with_fx, start)).unwrap();
+    r.set_epoch_clock(start as f64 - 5000.0);
+    r.frame_packet().expect("frame 1");
+    r.set_epoch_clock(start as f64 + 100.0);
+    serde_json::to_string(&r.frame_packet().expect("frame 2").draw_commands).unwrap().len()
+}
+
+#[test]
+fn fx_after_a_live_material_with_a_target_in_one_origin_still_draws() {
+    for (name, material) in [("live material", Some(true)), ("control: no material", None), ("control: static material", Some(false))] {
+        let with = second_frame_len(material, true);
+        let without = second_frame_len(material, false);
+        assert!(with > without, "{name}: frame 2 holds the particles: {with} commands text with fx, {without} without");
+    }
+}
+
+#[test]
+fn fx_after_a_live_material_with_a_target_paints_on_the_kept_frame_path_too() {
+    let _assets = hold_assets();
+    let start = 1_797_810_746_322_i64;
+    let len = |fx: bool| {
+        let mut r = SceneHost::new();
+        r.set_scene_text(&terrain_fx_scene(Some(true), fx, start)).unwrap();
+        r.set_epoch_clock(start as f64 - 5000.0);
+        r.with_frame_packet(|_| ()).expect("frame 1");
+        r.set_epoch_clock(start as f64 + 100.0);
+        r.with_frame_packet(|p| serde_json::to_string(&p.draw_commands).unwrap().len()).expect("frame 2")
+    };
+    assert!(len(true) > len(false), "the kept frame path shows the particles");
+}
+
+#[test]
+fn a_held_material_scene_maps_its_emitters_at_the_frame_epoch() {
+    const SHADE: &str = "fn shade(px: Pixel) -> vec4<f32> { return px.color * 0.25; }";
+    let quoted = serde_json::to_string(SHADE).unwrap();
+    let start = 1_700_000_000_000u64;
+    let scene = |wgsl: &str, with_emitter: bool| {
+        let emitter = r##"{"type":"draw-emitter","id":"fx:1","position":{"x":1,"y":1,"z":7},"burst":10,"gravity":0,"lifetime":0.45,"over":{"opacity":[1,1,0],"scale":[1,0.4]},"rate":0,"seed":8,"speed":[1.2,2.4],"spread":[0,6.2832],"startMs":START,"template":[{"type":"draw-shape","id":"fx:1:dot","shape":"ellipse","anchor":"center","position":{"x":0,"y":0},"radiusX":0.3,"radiusY":0.03,"fill":"#ff8a2b"}]}"##.replace("START", &start.to_string());
+        let shape = format!(r##"{{"type":"draw-shape","id":"m","shape":"rect","anchor":"top-left","position":{{"x":0,"y":0}},"width":10,"height":10,"fill":"#00000000","material":{{"wgsl":{wgsl},"params":[],"live":false}}}}"##);
+        let items = if with_emitter { format!("{shape},{emitter}") } else { shape };
+        format!(r#"{{"type":"canvas","mode":"2d","projection":"free","scale":1.0,"drawables":[{items}]}}"#)
+    };
+    let commands = |r: &SceneHost| serde_json::to_string(&r.frame_packet().expect("a frame").draw_commands).unwrap().len();
+    let at = start as f64 + 100.0;
+
+    let mut inline = SceneHost::new();
+    inline.set_scene_text(&scene(&quoted, true)).unwrap();
+    inline.set_epoch_clock(at);
+    let mut bare = SceneHost::new();
+    bare.set_scene_text(&scene(&quoted, false)).unwrap();
+    bare.set_epoch_clock(at);
+    assert!(commands(&inline) > commands(&bare), "control: inline WGSL paints the particles at startMs + 100 ms");
+
+    let mut held = SceneHost::new();
+    held.set_scene_text(&scene(&format!(r#"{{"$held":7,"value":{quoted}}}"#), true)).unwrap();
+    held.set_epoch_clock(at);
+    assert_eq!(commands(&held), commands(&inline), "a held material scene paints the particles as the inline one does");
 }

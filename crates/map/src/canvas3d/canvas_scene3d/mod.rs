@@ -162,8 +162,7 @@ pub fn scene_from_canvas_node_at(
 }
 
 /// [`scene_from_canvas_node_at`] with the page's wall clock as well: `epoch_ms` is the three host's
-/// `performance.timeOrigin + performance.now()`, the clock `draw-fx-layer` entries are born on (`bornAt`) and sprite
-/// sheets play on. Without it an fx entry's age comes from its ttl, as `fx_projection` defines for a clockless paint.
+/// `performance.timeOrigin + performance.now()`, the clock sprite sheets play on.
 pub fn scene_from_canvas_node_at_epoch(
     node: &Value,
     width: f32,
@@ -205,7 +204,7 @@ impl StillMeshes {
     }
 }
 
-/// Whether a drawable plays by itself: a mesh or group `animation`, a shader material, or an fx layer.
+/// Whether a drawable plays by itself: a mesh or group `animation`, or a shader material.
 pub fn drawable_moves(value: &Value) -> bool {
     match value {
         Value::Array(items) => items.iter().any(drawable_moves),
@@ -217,7 +216,6 @@ pub fn drawable_moves(value: &Value) -> bool {
                     .is_some_and(|clip| !clip.is_empty())
                     && fields.get("clockMs").is_none())
                 || fields.get("kind").and_then(Value::as_str) == Some("shader")
-                || fields.get("type").and_then(Value::as_str) == Some("draw-fx-layer")
                 || fields.values().any(drawable_moves)
         }
         _ => false,
@@ -609,7 +607,6 @@ mod flat;
 mod geometry_cache;
 mod material;
 mod models;
-/// `DrawFxLayer.tsx`'s declared defaults, and the family the bundled face answers to.
 mod stage;
 mod walk;
 use self::fields::*;

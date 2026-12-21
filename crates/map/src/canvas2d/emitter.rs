@@ -12,6 +12,7 @@ pub(crate) struct EmitterError {
 
 const MAX_LIVE: f64 = 10_000.0;
 const BURST_BASE: u64 = 1 << 40;
+const MAX_STRETCH: f64 = 8.0;
 
 struct Spec<'a> {
     position: &'a Value,
@@ -28,6 +29,8 @@ struct Spec<'a> {
     area: Option<Area>,
     ease: Ease,
     size_jitter: Option<[f64; 2]>,
+    align: bool,
+    stretch: f64,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -177,6 +180,14 @@ fn spec(node: &Value) -> Result<Spec<'_>, EmitterError> {
     if size_jitter.is_some_and(|[lo, hi]| lo <= 0.0 || hi < lo) {
         return Err(err("sizeJitter", "is [min, max] with 0 < min <= max"));
     }
+    let align = match node.get("align").filter(|v| !v.is_null()) {
+        None => false,
+        Some(v) => v.as_bool().ok_or_else(|| err("align", "must be true or false"))?,
+    };
+    let stretch = number(node, "stretch")?.unwrap_or(0.0);
+    if stretch < 0.0 {
+        return Err(err("stretch", "must be zero or more"));
+    }
     Ok(Spec {
         position,
         template,
@@ -192,6 +203,8 @@ fn spec(node: &Value) -> Result<Spec<'_>, EmitterError> {
         area,
         ease,
         size_jitter,
+        align,
+        stretch,
     })
 }
 
@@ -235,7 +248,7 @@ fn sample_color(colors: &[[f32; 4]], age: f64) -> [f32; 4] {
 }
 
 /// Each sprite under `items` starts its animation at frame 0 at birth (`clockMs` is the particle's age); the
-/// particle's colour tints its sprites and fills its shapes.
+/// particle's colour tints its sprites and text and fills its shapes.
 fn decorate(items: &mut Value, tint: Option<&str>, clock_ms: f64) {
     match items {
         Value::Array(list) => list.iter_mut().for_each(|i| decorate(i, tint, clock_ms)),
@@ -251,8 +264,33 @@ fn decorate(items: &mut Value, tint: Option<&str>, clock_ms: f64) {
                     node.insert("fill".into(), Value::String(tint.to_owned()));
                 }
             }
+            if node.get("type").and_then(Value::as_str) == Some("draw-text") {
+                if let Some(tint) = tint {
+                    node.insert("color".into(), Value::String(tint.to_owned()));
+                }
+            }
             if let Some(children) = node.get_mut("items") {
                 decorate(children, tint, clock_ms);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Lengthens each shape's `radiusX` and `width` (the template's local x, along the velocity once aligned) by `factor`.
+fn stretch_x(items: &mut Value, factor: f64) {
+    match items {
+        Value::Array(list) => list.iter_mut().for_each(|i| stretch_x(i, factor)),
+        Value::Object(node) => {
+            if node.get("type").and_then(Value::as_str) == Some("draw-shape") {
+                for key in ["radiusX", "width"] {
+                    if let Some(v) = node.get(key).and_then(Value::as_f64) {
+                        node.insert(key.into(), (v * factor).into());
+                    }
+                }
+            }
+            if let Some(children) = node.get_mut("items") {
+                stretch_x(children, factor);
             }
         }
         _ => {}
@@ -283,6 +321,18 @@ fn particle(spec: &Spec, index: u64, age: f64) -> Value {
         ),
     };
     let travel = spec.ease.apply(age / spec.lifetime) * spec.lifetime;
+    let along = match spec.ease {
+        Ease::Linear => 1.0,
+        Ease::Out => 2.0 * (1.0 - (age / spec.lifetime).clamp(0.0, 1.0)),
+        Ease::InOut => {
+            let t = (age / spec.lifetime).clamp(0.0, 1.0);
+            6.0 * t * (1.0 - t)
+        }
+    };
+    let (vx, vy) = (
+        angle.cos() * speed * along,
+        angle.sin() * speed * along + spec.gravity * age,
+    );
     let x = spec.position["x"].as_f64().unwrap_or(0.0) + ox + angle.cos() * speed * travel;
     let y = spec.position["y"].as_f64().unwrap_or(0.0)
         + oy
@@ -306,11 +356,15 @@ fn particle(spec: &Spec, index: u64, age: f64) -> Value {
         .map_or(1.0, |[lo, hi]| lo + (hi - lo) * unit(spec.seed, index, 5));
     let mut items = spec.template.clone();
     decorate(&mut items, tint.as_deref(), age * 1000.0);
+    if spec.stretch > 0.0 {
+        stretch_x(&mut items, (1.0 + spec.stretch * vx.hypot(vy)).min(MAX_STRETCH));
+    }
+    let heading = if spec.align { vy.atan2(vx) } else { 0.0 };
     serde_json::json!({
         "type": "draw-group",
         "position": {"x": x, "y": y},
         "scale": sample(spec.over.get("scale"), track_ease(spec, "scale").apply(u), 1.0) * jitter,
-        "rotate": sample(spec.over.get("rotate"), track_ease(spec, "rotate").apply(u), 0.0),
+        "rotate": heading + sample(spec.over.get("rotate"), track_ease(spec, "rotate").apply(u), 0.0),
         "opacity": sample(spec.over.get("opacity"), track_ease(spec, "opacity").apply(u), 1.0),
         "items": items,
     })
@@ -670,5 +724,75 @@ mod tests {
         let p = born(&emitter(json!({"rate": 0, "burst": 1, "spread": [0, 0], "speed": [100, 100]})), 500.0);
         assert!((p["position"]["x"].as_f64().unwrap() - 150.0).abs() < 1e-9);
         assert_eq!(p["scale"], json!(1.0));
+    }
+
+    fn travel(extra: Value, ms: f64) -> Value {
+        let mut base = json!({"rate": 0, "burst": 1, "spread": [0, 0], "speed": [100, 100]});
+        for (k, v) in extra.as_object().unwrap() {
+            base[k] = v.clone();
+        }
+        born(&emitter(base), ms)
+    }
+
+    #[test]
+    fn align_turns_a_particle_to_its_velocity_and_control_no_align_leaves_rotate_alone() {
+        let down = travel(json!({"spread": [1.5707963267948966, 1.5707963267948966], "align": true}), 100.0);
+        assert!((down["rotate"].as_f64().unwrap() - 1.5707963267948966).abs() < 1e-9, "{down}");
+        let plain = travel(json!({"spread": [1.5707963267948966, 1.5707963267948966]}), 100.0);
+        assert_eq!(plain["rotate"], json!(0.0), "control: no align, no turn");
+        let spun = travel(json!({"align": true, "over": {"rotate": [0.5, 0.5]}}), 100.0);
+        assert!((spun["rotate"].as_f64().unwrap() - 0.5).abs() < 1e-9, "added to over.rotate");
+    }
+
+    #[test]
+    fn align_follows_gravity_into_the_current_travel_direction() {
+        let at = |g: f64, ms: f64| travel(json!({"align": true, "gravity": g}), ms)["rotate"].as_f64().unwrap();
+        assert!(at(0.0, 500.0).abs() < 1e-9, "control: no gravity keeps the launch heading");
+        let bent = at(200.0, 500.0);
+        let want = (200.0_f64 * 0.5).atan2(100.0);
+        assert!((bent - want).abs() < 1e-9, "{bent} vs {want}");
+    }
+
+    #[test]
+    fn stretch_lengthens_the_template_along_velocity_up_to_a_cap() {
+        let width = |extra: Value| {
+            let mut base = json!({"align": true});
+            for (k, v) in extra.as_object().unwrap() {
+                base[k] = v.clone();
+            }
+            travel(base, 100.0)["items"][0]["width"].as_f64().unwrap()
+        };
+        assert!((width(json!({})) - 10.0).abs() < 1e-9, "control: no stretch");
+        assert!((width(json!({"stretch": 0.01})) - 20.0).abs() < 1e-9, "1 + 0.01 * 100 = 2x");
+        assert!((width(json!({"stretch": 10.0})) - 10.0 * MAX_STRETCH).abs() < 1e-9, "capped");
+        let bad = expand(&emitter(json!({"stretch": -1})), 0.0).unwrap_err();
+        assert_eq!(bad.field, "stretch");
+        let bad = expand(&emitter(json!({"align": "yes"})), 0.0).unwrap_err();
+        assert_eq!(bad.field, "align");
+    }
+
+    #[test]
+    fn stretch_scales_an_ellipse_radius_x_too() {
+        let node = emitter(json!({"rate": 0, "burst": 1, "spread": [0, 0], "speed": [100, 100], "stretch": 0.01,
+            "template": [{"type": "draw-shape", "shape": "ellipse", "position": {"x": 0, "y": 0}, "radiusX": 4, "radiusY": 2}]}));
+        let p = born(&node, 100.0);
+        assert!((p["items"][0]["radiusX"].as_f64().unwrap() - 8.0).abs() < 1e-9);
+        assert_eq!(p["items"][0]["radiusY"], json!(2));
+    }
+
+    #[test]
+    fn over_color_tints_text_particles_and_control_no_color_keeps_the_authored_colour() {
+        let text = |extra: Value| {
+            let mut node = emitter(json!({"rate": 0, "burst": 1, "speed": [0, 0], "lifetime": 2.0,
+                "template": [{"type": "draw-text", "text": "x", "position": {"x": 0, "y": 0}, "color": "#00ff00"}]}));
+            for (k, v) in extra.as_object().unwrap() {
+                node[k] = v.clone();
+            }
+            born(&node, 0.0)
+        };
+        let tinted = text(json!({"over": {"color": ["#ff0000", "#0000ff"]}}));
+        let c = parse_css_color(tinted["items"][0]["color"].as_str().unwrap()).unwrap();
+        assert!((c[0] - 1.0).abs() < 1e-3 && c[1].abs() < 1e-3, "{c:?}");
+        assert_eq!(text(json!({}))["items"][0]["color"], "#00ff00", "control: authored colour stays");
     }
 }

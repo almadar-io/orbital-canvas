@@ -164,8 +164,7 @@ pub fn from_props(props: &Value) -> Result<GameRenderPacket, CanvasSceneError> {
     from_props_at(props, 0.0)
 }
 
-/// The same scene at one epoch paint instant; FX descriptors expand at this
-/// clock while `std-fx-particles` keeps the authoritative ttl/removal state.
+/// The same scene at one epoch paint instant; sprite sheets play at this clock.
 pub fn from_props_at(
     props: &Value,
     epoch_now_ms: f64,
@@ -1038,28 +1037,6 @@ fn walk_paint(
             for particle in &particles {
                 walk(
                     particle,
-                    projector,
-                    to_screen,
-                    zoom,
-                    epoch_now_ms,
-                    gathered,
-                    out,
-                )?;
-            }
-        }
-        Some("draw-fx-layer") => {
-            let layer = node.as_object().map_or_else(
-                || node.clone(),
-                orbital_canvas_base::fx_projection::with_host_defaults,
-            );
-            for drawable in orbital_canvas_base::fx_projection::expand_layer(
-                &layer,
-                epoch_now_ms,
-                "2d",
-                f64::from(projector.tile_width),
-            )? {
-                walk(
-                    &drawable,
                     projector,
                     to_screen,
                     zoom,

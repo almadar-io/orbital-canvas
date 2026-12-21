@@ -8,8 +8,8 @@
 pub const PORTABLE_MAX_TEXTURE_SIDE: u32 = 2048;
 
 // scene: what one frame draws
-#[path = "scene/fx_projection.rs"]
-pub mod fx_projection;
+#[path = "scene/fx_hash.rs"]
+pub mod fx_hash;
 #[path = "scene/packet.rs"]
 pub mod packet;
 #[path = "scene/path_data.rs"]
