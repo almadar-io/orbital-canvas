@@ -9,12 +9,6 @@ Every open gap this repo owns lives here. This file is the source of truth; the 
 
 Next code: `G-ORBITAL-GAME-RENDERER-043`
 
-- **G-ORBITAL-GAME-RENDERER-042** [mechanical] — The particle emitter and scene packet allocate and clone per particle on the paint path (Rust Guidelines 18): the colour list is re-parsed per particle and untouched templates are cloned, `decorate` looks the type up three times, and `Commands` gives `DerefMut` over its `Vec`. Fix: parse colours once into `Spec` as `Vec<[f32;4]>`, one match in `decorate`, an explicit `make_mut()`. Occurrences (P-097 review of erlang → main, 2026-12-21; findings R001, R002, R003): crates/base/src/scene/packet.rs:34, crates/map/src/canvas2d/emitter.rs:349, crates/map/src/canvas2d/emitter.rs:252. Prevention rung: (3) a clippy or grepwall ban on Deref/DerefMut newtypes over Vec in canvas.
-  Severity: medium.
-  Root cause: OK8.
-  Evidence: finding.
-  Validate-preventable: no.
-
 - **G-ORBITAL-GAME-RENDERER-041** [mechanical] — `orbital-canvas-map` tests that read a process-wide cache fail now and then under the parallel suite and pass alone. Occurrences: `a_paragraph_laid_out_again_comes_from_the_cache_unchanged`; `control_scene_text_read_again_unchanged_replays_every_drawable` (erlang 2026-12-20, 1 of 3 full runs, passes alone). Original entry: `a_paragraph_laid_out_again_comes_from_the_cache_unchanged` fails now and then under the parallel suite and passes alone: the paragraph layout cache it reads is process-wide, and other tests running at the same time fill and evict it. Owner: orbital-canvas-map (text layout cache tests). Reproduce: `cargo test -p orbital-canvas-map` a few times. Prevention rung: (3) the verifiers (the suite). Severity: low. Root cause: one-off. Evidence: observed. Validate-preventable: no.
 
 - **G-ORBITAL-GAME-RENDERER-040** [mechanical] — The canvas semantic node (`semantic` on a drawable, read in map/src/canvas2d/game_canvas_2d) carries `checked` and `expanded` but no `pressed` or `current`. A Rasm toggle button or the current tab of a nav bar therefore can't be announced as pressed or current. std-rasm-pressable's new `selected` state (P-083, 2026-12-12) sets `checked: true` as a stand-in, which assistive technology reads as "checked". Fix: add `pressed : boolean?` and `current : boolean?` (aria-pressed, aria-current) to the semantic node on every host, then switch std-rasm-pressable to them. Kernel/shell freeze: this belongs to the erlang branch, and the workaround stands on main. Rung: (1) the drawable's semantic type.
