@@ -1561,13 +1561,15 @@ fn upload_rgba(
     crate::texture::upload_rgba(
         device,
         queue,
-        "scene3d map",
         rgba,
         width,
         height,
-        wgpu::TextureFormat::Rgba8UnormSrgb,
-        levels,
-        wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+        crate::texture::TextureSpec {
+            label: "scene3d map",
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            mip_levels: levels,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+        },
     )
 }
 

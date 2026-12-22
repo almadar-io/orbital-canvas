@@ -399,12 +399,15 @@ pub unsafe extern "C" fn orbital_canvas_take_events(renderer: *mut Canvas) -> *m
         return ptr::null_mut();
     }
     guarded("take_events", ptr::null_mut(), || {
-        let events: Vec<serde_json::Value> = (*renderer)
+        let events: Vec<crate::QueuedEvent> = (*renderer)
             .take_scene_events()
             .into_iter()
-            .map(|e| serde_json::json!({ "event": e.event, "payload": e.delivered() }))
+            .map(crate::QueuedEvent::from)
             .collect();
-        match CString::new(serde_json::Value::Array(events).to_string()) {
+        let Ok(text) = serde_json::to_string(&events) else {
+            return ptr::null_mut();
+        };
+        match CString::new(text) {
             Ok(s) => s.into_raw(),
             Err(_) => ptr::null_mut(),
         }

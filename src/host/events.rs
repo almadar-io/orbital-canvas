@@ -2,6 +2,39 @@
 
 use super::*;
 
+/// One queued scene event as a host receives it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct QueuedEvent {
+    pub event: String,
+    pub payload: serde_json::Value,
+}
+
+impl From<mappers::scene::Emit> for QueuedEvent {
+    fn from(emit: mappers::scene::Emit) -> Self {
+        let payload = emit.delivered();
+        QueuedEvent { event: emit.event, payload }
+    }
+}
+
+#[cfg(test)]
+mod queued_event_tests {
+    use super::*;
+
+    #[test]
+    fn a_queued_event_keeps_its_wire_bytes() {
+        let emit = |arg: &str| mappers::scene::Emit {
+            event: "TAP".into(),
+            arg: arg.into(),
+            payload: serde_json::json!({ "id": "n" }),
+        };
+        let events: Vec<QueuedEvent> = [emit(""), emit("shape")].into_iter().map(QueuedEvent::from).collect();
+        assert_eq!(
+            serde_json::to_string(&events).unwrap(),
+            r#"[{"event":"TAP","payload":{"id":"n"}},{"event":"TAP","payload":{"shape":{"id":"n"}}}]"#
+        );
+    }
+}
+
 impl SceneHost {
     /// The prop `name` of the current canvas node, when it declares it.
     pub(super) fn canvas_event(&self, name: &str) -> Option<String> {

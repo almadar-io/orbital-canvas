@@ -4453,9 +4453,11 @@ fn shrink_prefers_a_smaller_size_over_breaking_and_breaks_only_at_the_floor() {
     let frame = broken_words_box(width, true, false);
     let (size, shrunk) = fit_paragraph(
         "Temperature",
-        24.0,
-        false,
-        TextFamily::Sans,
+        crate::text_reveal::Face {
+            size: 24.0,
+            bold: false,
+            family: TextFamily::Sans,
+        },
         frame,
         1.3,
         fit(4.0),
@@ -4467,9 +4469,11 @@ fn shrink_prefers_a_smaller_size_over_breaking_and_breaks_only_at_the_floor() {
 
     let (size, floor) = fit_paragraph(
         "Temperature",
-        24.0,
-        false,
-        TextFamily::Sans,
+        crate::text_reveal::Face {
+            size: 24.0,
+            bold: false,
+            family: TextFamily::Sans,
+        },
         frame,
         1.3,
         fit(20.0),

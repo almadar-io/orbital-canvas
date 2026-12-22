@@ -243,8 +243,10 @@ pub fn scene_from_canvas_node_live(
         width,
         height,
         theme,
-        epoch_ms,
-        epoch_ms,
+        Clocks {
+            elapsed_ms: epoch_ms,
+            epoch_ms,
+        },
         None,
         Some(still),
     )
@@ -285,22 +287,27 @@ fn compose_with(
     epoch_ms: Option<f64>,
     preview: Option<&DragPreview>,
 ) -> Result<Scene3D, CanvasSceneError> {
-    compose_kept(
-        node, width, height, theme, elapsed_ms, epoch_ms, preview, None,
-    )
+    let clocks = Clocks { elapsed_ms, epoch_ms };
+    compose_kept(node, width, height, theme, clocks, preview, None)
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The clocks a scene is composed at: the canvas's own and the page's wall clock.
+#[derive(Clone, Copy)]
+struct Clocks {
+    elapsed_ms: Option<f64>,
+    epoch_ms: Option<f64>,
+}
+
 fn compose_kept(
     node: &Value,
     width: f32,
     height: f32,
     theme: &SceneTheme,
-    elapsed_ms: Option<f64>,
-    epoch_ms: Option<f64>,
+    clocks: Clocks,
     preview: Option<&DragPreview>,
     mut still: Option<&mut StillMeshes>,
 ) -> Result<Scene3D, CanvasSceneError> {
+    let Clocks { elapsed_ms, epoch_ms } = clocks;
     let object = node.as_object().ok_or(CanvasSceneError::NotAnObject)?;
     let fields = object
         .get("props")

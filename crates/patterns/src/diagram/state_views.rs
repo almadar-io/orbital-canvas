@@ -2,7 +2,7 @@
 //! `TraitLevelData`), `jazari-state-machine` (an orbital schema or one trait, gear nodes) and
 //! `state-graph` (a player-built machine from state names and transitions).
 
-use super::draw::{frame, Ink, Pen};
+use super::draw::{frame, Ink, Pen, TextStyle};
 use super::state_machine::{
     prepare, prepare_orbital, Diagram, Mounted, NodeShape, Opts, OrbitalOpts, StateInfo, TraitData,
     TransitionInfo,
@@ -11,7 +11,7 @@ use super::{props_f32, props_str};
 use crate::learning::canvas::theme_for;
 use crate::learning::theme::DiagramTheme;
 use crate::scene::MappedScene;
-use orbital_canvas_base::packet::TextAlign;
+use orbital_canvas_base::packet::{Rect, TextAlign};
 use orbital_canvas_base::transform::Xf;
 use orbital_canvas_map::error::CanvasSceneError;
 use serde_json::Value;
@@ -36,10 +36,7 @@ fn message_scene(
         MESSAGE_W / 2.0,
         MESSAGE_H / 2.0,
         text,
-        14.0,
-        color,
-        TextAlign::Center,
-        400,
+        TextStyle::new(14.0, color, TextAlign::Center, 400),
     );
     pen.finish(pattern, pw, ph)
 }
@@ -259,10 +256,12 @@ pub fn state_graph(
     pen.clear(theme.ground);
     let (ground, border) = (pen.ground(), pen.tone("grid"));
     pen.rrect(
-        0.5,
-        0.5,
-        w - 1.0,
-        h - 1.0,
+        Rect {
+            x: 0.5,
+            y: 0.5,
+            w: w - 1.0,
+            h: h - 1.0,
+        },
         theme.corner,
         Some(ground),
         Some(&Ink::new(border, 1.0)),

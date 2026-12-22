@@ -5,13 +5,12 @@ use super::*;
 pub(super) fn paint_group<C: std::borrow::Borrow<Value>>(
     node: &Value,
     children: &[C],
-    projector: &Projector,
-    to_screen: &dyn Fn(f32, f32) -> (f32, f32),
-    zoom: f32,
+    view: View,
     epoch_now_ms: f64,
     gathered: &mut Gathered,
     out: &mut Vec<DrawCommand>,
 ) -> Result<(), CanvasSceneError> {
+    let View { projector, to_screen, zoom } = view;
     let Some(position) = node.get("position").and_then(parse_scene_pos) else {
         gap_once("group-position", "draw-group without position");
         return Ok(());
@@ -127,11 +126,13 @@ pub(super) fn paint_group<C: std::borrow::Borrow<Value>>(
         gathered,
         out,
         walked,
-        origin,
-        translation,
-        scale,
-        radians,
-        opacity,
+        GroupTransform {
+            origin,
+            translation,
+            scale,
+            radians,
+            opacity,
+        },
     );
     if rect_clip {
         if let Some(DrawCommand::ClipGroup { clip, .. }) = out.get(start) {
@@ -166,19 +167,38 @@ pub(super) struct Walked {
     pub semantic: usize,
 }
 
+impl Walked {
+    /// Where a walk appending to `gathered` and `commands` commands begins.
+    pub(super) fn at(gathered: &Gathered, commands: usize) -> Self {
+        Walked {
+            commands,
+            regions: gathered.regions.len(),
+            measured: gathered.measured.len(),
+            hits: gathered.text_hits.len(),
+            semantic: gathered.semantic.len(),
+        }
+    }
+}
+
+/// A `draw-group`'s move of what it walked.
+#[derive(Clone, Copy)]
+pub(super) struct GroupTransform {
+    pub origin: Vec2,
+    pub translation: Vec2,
+    pub scale: f32,
+    pub radians: f32,
+    pub opacity: f32,
+}
+
 /// Move everything walked since `from` by a group's transform: its commands, hit regions, semantic boxes, text hits
 /// and measured sizes.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn transform_walked(
     gathered: &mut Gathered,
     out: &mut [DrawCommand],
     from: Walked,
-    origin: Vec2,
-    translation: Vec2,
-    scale: f32,
-    radians: f32,
-    opacity: f32,
+    transform: GroupTransform,
 ) {
+    let GroupTransform { origin, translation, scale, radians, opacity } = transform;
     let (start, region_start, measured_start, hits_start, semantic_start) =
         (from.commands, from.regions, from.measured, from.hits, from.semantic);
     orbital_canvas_base::animate::transform_group_commands(

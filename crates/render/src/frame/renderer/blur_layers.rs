@@ -6,7 +6,6 @@ use super::*;
 impl SharedDeviceRenderer {
     /// The blurred layer of one `Blurred` or `Shadow` command over its `lw` x `lh` box; `None` when a texture
     /// cannot be made or `command` is not a blur.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn blurred_layer(
         &mut self,
         command: &DrawCommand,

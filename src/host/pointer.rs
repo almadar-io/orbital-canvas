@@ -182,12 +182,12 @@ impl SceneHost {
         key: Option<&str>,
         pointer_id: i64,
     ) -> bool {
-        self.input_pointer_of(event_type, x, y, button, key, pointer_id, PointerKind::Mouse)
+        let pointer = PointerSource { id: pointer_id, kind: PointerKind::Mouse };
+        self.input_pointer_of(event_type, x, y, button, key, pointer)
     }
 
     /// [`Self::input_pointer`] from a pointer of a stated device: every pointer-region payload it causes carries
     /// `pointerKind` (`mouse` or `touch`), so a program can tell a finger's enter from a mouse's hover.
-    #[allow(clippy::too_many_arguments)]
     pub fn input_pointer_of(
         &mut self,
         event_type: &str,
@@ -195,9 +195,9 @@ impl SceneHost {
         y: f32,
         button: i32,
         key: Option<&str>,
-        pointer_id: i64,
-        kind: PointerKind,
+        pointer: PointerSource,
     ) -> bool {
+        let PointerSource { id: pointer_id, kind } = pointer;
         self.pointer_kind = kind;
         if self.view3d.is_some() {
             return self.input_3d(event_type, x, y, button);

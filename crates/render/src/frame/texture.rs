@@ -30,20 +30,25 @@ pub(crate) fn next_mip(rgba: &[u8], width: u32, height: u32) -> (Vec<u8>, u32, u
     (out, next_w, next_h)
 }
 
+/// How the texture an upload makes is declared.
+pub(crate) struct TextureSpec<'a> {
+    pub(crate) label: &'a str,
+    pub(crate) format: wgpu::TextureFormat,
+    pub(crate) mip_levels: u32,
+    pub(crate) usage: wgpu::TextureUsages,
+}
+
 /// A new 2D texture of `width` x `height` holding `rgba` (tightly packed RGBA8, top row first) in its first mip level
 /// and, when `mip_levels` is more than 1, the box-filtered chain below it; `usage` is added to `COPY_DST`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn upload_rgba(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    label: &str,
     rgba: &[u8],
     width: u32,
     height: u32,
-    format: wgpu::TextureFormat,
-    mip_levels: u32,
-    usage: wgpu::TextureUsages,
+    spec: TextureSpec,
 ) -> wgpu::Texture {
+    let TextureSpec { label, format, mip_levels, usage } = spec;
     let size = wgpu::Extent3d {
         width,
         height,
@@ -234,7 +239,7 @@ pub async fn copy_texture_to_rgba_async(
 
 #[cfg(test)]
 mod tests {
-    use super::{copy_texture_to_rgba, full_mip_levels, next_mip, upload_rgba};
+    use super::{copy_texture_to_rgba, full_mip_levels, next_mip, upload_rgba, TextureSpec};
 
     fn variance(rgba: &[u8]) -> f64 {
         let reds: Vec<f64> = rgba.chunks(4).map(|t| f64::from(t[0])).collect();
@@ -284,13 +289,15 @@ mod tests {
         let texture = upload_rgba(
             &shared.device,
             &shared.queue,
-            "upload test",
             &rgba,
             3,
             2,
-            wgpu::TextureFormat::Rgba8Unorm,
-            1,
-            wgpu::TextureUsages::COPY_SRC,
+            TextureSpec {
+                label: "upload test",
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                mip_levels: 1,
+                usage: wgpu::TextureUsages::COPY_SRC,
+            },
         );
         let encoder = shared
             .device

@@ -2,9 +2,9 @@
 //! glyph, else its category's, else the dashed unknown mark, drawn in the category color over
 //! the category tint (`AvlEffectChip` with `showBackground`).
 
-use super::draw::{mix, tint, with_alpha, Ink, Pen};
+use super::draw::{mix, tint, with_alpha, Ink, Pen, TextStyle};
 use crate::learning::theme::Rgba;
-use orbital_canvas_base::packet::TextAlign;
+use orbital_canvas_base::packet::{Rect, TextAlign};
 
 pub(crate) fn effect_category(head: &str) -> Option<&'static str> {
     Some(match head {
@@ -109,7 +109,7 @@ fn own_glyph(pen: &mut Pen, op: &str, x: f32, y: f32, s: f32, c: Rgba) -> bool {
     let w1 = Ink::new(c, 1.0);
     match op {
         "render-ui" => {
-            pen.rrect(x - s, y - s, s * 2.0, s * 2.0, 1.0, None, Some(&w15));
+            pen.rrect(Rect { x: x - s, y: y - s, w: s * 2.0, h: s * 2.0 }, 1.0, None, Some(&w15));
             pen.line((x, y - s), (x, y + s), &w1);
             pen.line((x - s, y), (x + s, y), &w1);
         }
@@ -172,7 +172,7 @@ fn own_glyph(pen: &mut Pen, op: &str, x: f32, y: f32, s: f32, c: Rgba) -> bool {
             None,
             Some(&w15),
         ),
-        "log" => pen.text_middle(x, y, "\u{b6}", s * 2.2, c, TextAlign::Center, 400),
+        "log" => pen.text_middle(x, y, "\u{b6}", TextStyle::new(s * 2.2, c, TextAlign::Center, 400)),
         _ => return false,
     }
     true
@@ -211,7 +211,7 @@ fn gear(pen: &mut Pen, x: f32, y: f32, s: f32, c: Rgba) {
 
 fn unknown(pen: &mut Pen, x: f32, y: f32, s: f32, c: Rgba) {
     pen.circle(x, y, s, None, Some(&Ink::new(c, 1.2).dashed(&[2.0, 2.0])));
-    pen.text_middle(x, y, "?", s * 1.4, c, TextAlign::Center, 400);
+    pen.text_middle(x, y, "?", TextStyle::new(s * 1.4, c, TextAlign::Center, 400));
 }
 
 #[cfg(test)]

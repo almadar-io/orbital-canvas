@@ -91,13 +91,24 @@ fn svg_data_url(svg: &str) -> String {
     url
 }
 
-fn tile_group(
-    variant: &Variant,
+/// One tile of a variant: the geometry unit it is drawn in, its side and its pen.
+#[derive(Clone, Copy)]
+struct Tile<'a> {
+    variant: &'a Variant,
     unit: f32,
     size: f32,
     stroke_width: f32,
     color: [f32; 4],
-) -> String {
+}
+
+fn tile_group(tile: Tile) -> String {
+    let Tile {
+        variant,
+        unit,
+        size,
+        stroke_width,
+        color,
+    } = tile;
     let unit_stroke = stroke_width * unit / size;
     let hex = format!(
         "#{:02x}{:02x}{:02x}",
@@ -139,19 +150,24 @@ fn tile_group(
     svg
 }
 
-fn svg_markup(
-    variant: &Variant,
-    unit: f32,
-    size: f32,
-    stroke_width: f32,
-    color: [f32; 4],
-) -> String {
+fn svg_markup(tile: Tile) -> String {
+    let Tile {
+        variant,
+        unit,
+        size,
+        stroke_width,
+        ..
+    } = tile;
     let height = size * variant.height / unit;
     let unit_stroke = stroke_width * unit / size;
     format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{size}\" height=\"{height}\" viewBox=\"0 0 {unit} {}\">{}</svg>",
         variant.height,
-        tile_group(variant, unit, unit, unit_stroke, color)
+        tile_group(Tile {
+            size: unit,
+            stroke_width: unit_stroke,
+            ..tile
+        })
     )
 }
 
@@ -174,7 +190,13 @@ pub fn map(props: &Value, viewport: Option<(f32, f32)>) -> Result<MappedScene, C
     let (xf, _, _) = frame(size, size * variant.height / geometry.unit, viewport);
     let pen = Pen::new(&theme, xf);
     let color = pen.paint(props_str(props, "color"), "primary");
-    let svg = svg_markup(variant, geometry.unit, size, stroke_width, color);
+    let svg = svg_markup(Tile {
+        variant,
+        unit: geometry.unit,
+        size,
+        stroke_width,
+        color,
+    });
     let width = size;
     let height = size * variant.height / geometry.unit;
     let image = json!({
@@ -188,19 +210,10 @@ pub fn map(props: &Value, viewport: Option<(f32, f32)>) -> Result<MappedScene, C
     atlas_sprites::image(&image, viewport)
 }
 
-fn geometric_svg(
-    variant: &Variant,
-    unit: f32,
-    size: f32,
-    stroke_width: f32,
-    color: [f32; 4],
-    width: f32,
-    height: f32,
-    opacity: f32,
-    mode: &str,
-) -> String {
-    let tile_height = size * variant.height / unit;
-    let tile = tile_group(variant, unit, size, stroke_width, color);
+fn geometric_svg(tile: Tile, width: f32, height: f32, opacity: f32, mode: &str) -> String {
+    let size = tile.size;
+    let tile_height = size * tile.variant.height / tile.unit;
+    let tile = tile_group(tile);
     let mask = match mode {
         "left" => "<linearGradient id=\"fade\" x1=\"0%\" y1=\"0%\" x2=\"60%\" y2=\"0%\"><stop offset=\"0%\" stop-color=\"white\" stop-opacity=\"1\"/><stop offset=\"100%\" stop-color=\"white\" stop-opacity=\"0\"/></linearGradient>",
         "right" => "<linearGradient id=\"fade\" x1=\"100%\" y1=\"0%\" x2=\"40%\" y2=\"0%\"><stop offset=\"0%\" stop-color=\"white\" stop-opacity=\"1\"/><stop offset=\"100%\" stop-color=\"white\" stop-opacity=\"0\"/></linearGradient>",
@@ -253,11 +266,13 @@ pub fn map_geometric(
     let stroke_width = props_f32(props, "strokeWidth", 0.5);
     let opacity = props_f32(props, "opacity", 0.06).clamp(0.0, 1.0);
     let svg = geometric_svg(
-        variant,
-        geometry.unit,
-        size,
-        stroke_width,
-        color,
+        Tile {
+            variant,
+            unit: geometry.unit,
+            size,
+            stroke_width,
+            color,
+        },
         width,
         height,
         opacity,
@@ -296,7 +311,13 @@ mod tests {
                 },
             ],
         };
-        let svg = svg_markup(&variant, 100.0, 50.0, 2.0, [1.0, 0.0, 0.0, 0.75]);
+        let svg = svg_markup(Tile {
+            variant: &variant,
+            unit: 100.0,
+            size: 50.0,
+            stroke_width: 2.0,
+            color: [1.0, 0.0, 0.0, 0.75],
+        });
         assert!(svg.contains("height=\"75\" viewBox=\"0 0 100 150\""));
         assert!(svg.contains("stroke-width=\"4\""));
         assert!(svg.find("<path").unwrap() < svg.find("<circle").unwrap());
@@ -322,11 +343,13 @@ mod tests {
         };
         let raster = |mode: &str| {
             let svg = geometric_svg(
-                &variant,
-                100.0,
-                10.0,
-                0.5,
-                [1.0, 0.0, 0.0, 1.0],
+                Tile {
+                    variant: &variant,
+                    unit: 100.0,
+                    size: 10.0,
+                    stroke_width: 0.5,
+                    color: [1.0, 0.0, 0.0, 1.0],
+                },
                 100.0,
                 100.0,
                 1.0,

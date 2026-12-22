@@ -3,7 +3,7 @@
 //! zoom-to-fit view box. A tap runs the same pair of callbacks the web's touch path runs:
 //! `onNodeHover(node)` then `onNodeClick(node)`.
 
-use super::draw::{frame, with_alpha, Ink, Pen};
+use super::draw::{frame, with_alpha, Ink, Pen, TextStyle};
 use super::graph_layout::{force_layout, static_layout, LayoutMode, Point};
 use super::{props_f32, props_str};
 use crate::learning::canvas::theme_for;
@@ -76,10 +76,7 @@ pub fn map(props: &Value, viewport: Option<(f32, f32)>) -> Result<MappedScene, C
             w / 2.0,
             h / 2.0 + 5.0,
             "No graph data",
-            14.0,
-            ink,
-            TextAlign::Center,
-            400,
+            TextStyle::new(14.0, ink, TextAlign::Center, 400),
         );
         return Ok(pen.finish("graph-view", pw, ph));
     }
@@ -240,10 +237,7 @@ pub fn map(props: &Value, viewport: Option<(f32, f32)>) -> Result<MappedScene, C
                 (a.at.x + b.at.x) / 2.0,
                 (a.at.y + b.at.y) / 2.0 - 6.0,
                 label,
-                9.0,
-                with_alpha(label_ink, 0.9),
-                TextAlign::Center,
-                400,
+                TextStyle::new(9.0, with_alpha(label_ink, 0.9), TextAlign::Center, 400),
             );
         }
     }
@@ -268,10 +262,7 @@ pub fn map(props: &Value, viewport: Option<(f32, f32)>) -> Result<MappedScene, C
                 n.at.x,
                 n.at.y + n.size + 12.0,
                 n.label.as_deref().unwrap_or(&n.id),
-                11.0,
-                with_alpha(ink, 0.9),
-                TextAlign::Center,
-                400,
+                TextStyle::new(11.0, with_alpha(ink, 0.9), TextAlign::Center, 400),
             );
         }
         let payload = node_payload(n);

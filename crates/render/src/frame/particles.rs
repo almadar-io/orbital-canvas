@@ -62,6 +62,16 @@ pub(crate) struct ParticlePass {
     format: wgpu::TextureFormat,
 }
 
+/// A `Particles` command's fields.
+pub(crate) struct ParticleRun<'a> {
+    pub source: &'a ParticleSource,
+    pub stride: u32,
+    pub radius: f32,
+    pub palette: &'a [[f32; 4]],
+    pub scale: f32,
+    pub origin: Vec2,
+}
+
 /// One particle draw, ready for the pass.
 pub(crate) struct ParticleDraw {
     pub stride: u32,
@@ -162,19 +172,14 @@ impl ParticlePass {
     }
 
     /// Resolve one `Particles` command: its words' buffer and its parameters, for a `viewport` in packet units.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare(
         &mut self,
         device: &wgpu::Device,
-        source: &ParticleSource,
-        stride: u32,
-        radius: f32,
-        palette: &[[f32; 4]],
-        scale: f32,
-        origin: Vec2,
+        run: ParticleRun,
         viewport: (f32, f32),
     ) -> Result<ParticleDraw, ParticleError> {
         use wgpu::util::DeviceExt;
+        let ParticleRun { source, stride, radius, palette, scale, origin } = run;
         if stride < 4 || !stride.is_multiple_of(4) || stride > 2048 {
             return Err(ParticleError::Stride(stride));
         }

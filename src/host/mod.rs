@@ -33,6 +33,13 @@ impl PointerKind {
     }
 }
 
+/// One of several pointers: the host's id for it and the device it came from.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct PointerSource {
+    pub id: i64,
+    pub kind: PointerKind,
+}
+
 /// A scene host: the mapped canvas scene, its tappable/draggable regions, layout memory, clock and
 /// pointer state. [`Canvas`] wraps one for the mobile surfaces; the desktop clients use it directly
 /// and paint [`SceneHost::frame_packet`] on their own device.
@@ -577,6 +584,7 @@ mod scroll;
 pub use self::access::*;
 pub use self::audit::*;
 pub use self::canvas::*;
+pub use self::events::QueuedEvent;
 pub use self::pointer::*;
 pub(crate) use self::scroll::*;
 

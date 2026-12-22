@@ -208,6 +208,21 @@ pub(crate) struct BlurPass {
     sampler: wgpu::Sampler,
 }
 
+/// What a blur pass records into; `kept` holds its buffers until the frame is submitted.
+struct BlurRecorder<'a> {
+    device: &'a wgpu::Device,
+    encoder: &'a mut wgpu::CommandEncoder,
+    kept: &'a mut Vec<wgpu::Buffer>,
+}
+
+struct BlurStep<'a> {
+    src: &'a wgpu::Texture,
+    dst: &'a wgpu::Texture,
+    direction: (f32, f32),
+    last: bool,
+    scissor: [u32; 4],
+}
+
 /// The one pass that writes a frame painted in the renderer's working (non-sRGB) format into the host's target:
 /// a plain copy into a non-sRGB target, a decode into an sRGB one, so either holds the authored colours.
 pub(crate) struct PresentPass {
@@ -306,19 +321,9 @@ impl BlurPass {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn blur_pass(
-        &self,
-        device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        src: &wgpu::Texture,
-        dst: &wgpu::Texture,
-        direction: (f32, f32),
-        job: &BackdropJob,
-        last: bool,
-        scissor: [u32; 4],
-        kept: &mut Vec<wgpu::Buffer>,
-    ) {
+    fn blur_pass(&self, recorder: &mut BlurRecorder, job: &BackdropJob, step: BlurStep) {
+        let BlurRecorder { device, encoder, kept } = recorder;
+        let BlurStep { src, dst, direction, last, scissor } = step;
         let (taps, stride) = kernel(job.sigma, job.reach);
         let tint = job.tint.unwrap_or([0.0; 4]);
         let params: [f32; 12] = [
@@ -400,27 +405,28 @@ impl BlurPass {
         let [x, y, w, h] = job.region;
         let top = y.saturating_sub(reach);
         let bottom = (y + h + reach).min(job.frame.height());
+        let mut recorder = BlurRecorder { device, encoder, kept };
         self.blur_pass(
-            device,
-            encoder,
-            &job.frame,
-            &job.a,
-            (1.0, 0.0),
+            &mut recorder,
             job,
-            false,
-            [x, top, w, bottom - top],
-            kept,
+            BlurStep {
+                src: &job.frame,
+                dst: &job.a,
+                direction: (1.0, 0.0),
+                last: false,
+                scissor: [x, top, w, bottom - top],
+            },
         );
         self.blur_pass(
-            device,
-            encoder,
-            &job.a,
-            &job.b,
-            (0.0, 1.0),
+            &mut recorder,
             job,
-            true,
-            job.region,
-            kept,
+            BlurStep {
+                src: &job.a,
+                dst: &job.b,
+                direction: (0.0, 1.0),
+                last: true,
+                scissor: job.region,
+            },
         );
     }
 }

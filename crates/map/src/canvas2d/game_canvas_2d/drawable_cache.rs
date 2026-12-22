@@ -293,6 +293,28 @@ fn shift_animation(animation: &mut orbital_canvas_base::packet::Animation, by: i
     }
 }
 
+/// A top-level drawable and where it is painted.
+pub(super) struct Slot<'a, D> {
+    pub node: &'a D,
+    pub index: usize,
+    pub placement: Option<&'a super::origin::Placement>,
+}
+
+impl<D> Clone for Slot<'_, D> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<D> Copy for Slot<'_, D> {}
+
+/// The paint clock of a mapping; `settled` when no drawable moves with it.
+#[derive(Clone, Copy)]
+pub(super) struct Clock {
+    pub epoch_now_ms: f64,
+    pub settled: bool,
+}
+
 impl DrawableCache {
     /// Start a mapping in `context`: a new context makes every kept output stale.
     pub(super) fn begin(&mut self, context: WalkContext) {
@@ -304,59 +326,48 @@ impl DrawableCache {
         self.reused_children = 0;
     }
 
-    /// Append the kept output of `node` at `index` when it is reusable here, placed in its origin, saying whether it was.
-    #[allow(clippy::too_many_arguments)]
+    /// Append the kept output of the slot's node when it is reusable here, placed in its origin, saying whether it was.
     pub(super) fn replay<D: SharedDrawable>(
         &mut self,
-        node: &D,
-        index: usize,
-        placement: Option<&super::origin::Placement>,
-        projector: &Projector,
-        to_screen: &dyn Fn(f32, f32) -> (f32, f32),
-        zoom: f32,
+        slot: Slot<D>,
+        view: View,
         gathered: &mut Gathered,
         out: &mut Vec<DrawCommand>,
     ) -> Result<bool, CanvasSceneError> {
+        let Slot { node, index, placement } = slot;
         let Some(segment) = self.segments.get_mut(&key(node.value(), index)) else {
             return Ok(false);
         };
-        let (out_start, semantic_start) = (out.len(), gathered.semantic.len());
-        let (region_start, measured_start, hit_start) = (gathered.regions.len(), gathered.measured.len(), gathered.text_hits.len());
+        let from = Walked::at(gathered, out.len());
         if !same_node(segment, node, self.changed_unless_shared) {
             return Ok(false);
         }
         append(segment, gathered, out);
         if let Some(placement) = placement {
-            super::origin::place(placement, projector, to_screen, zoom, gathered, out, out_start, (region_start, measured_start, hit_start, semantic_start))?;
+            super::origin::place(placement, view, gathered, out, from)?;
         }
         self.reused += 1;
         Ok(true)
     }
 
-    /// Walk `node` at `index` and keep what it produced for the next mapping.
-    #[allow(clippy::too_many_arguments)]
+    /// Walk the slot's node and keep what it produced for the next mapping.
     pub(super) fn walk<D: SharedDrawable>(
         &mut self,
-        node: &D,
-        index: usize,
-        placement: Option<&super::origin::Placement>,
-        projector: &Projector,
-        to_screen: &dyn Fn(f32, f32) -> (f32, f32),
-        zoom: f32,
-        epoch_now_ms: f64,
-        settled: bool,
+        slot: Slot<D>,
+        view: View,
+        clock: Clock,
         gathered: &mut Gathered,
         out: &mut Vec<DrawCommand>,
     ) -> Result<(), CanvasSceneError> {
+        let Slot { node, index, placement } = slot;
+        let Clock { epoch_now_ms, settled } = clock;
         let walked_at = if settled { f64::INFINITY } else { epoch_now_ms };
-        let out_start = out.len();
-        let (region_start, measured_start) = (gathered.regions.len(), gathered.measured.len());
-        let (hit_start, semantic_start) = (gathered.text_hits.len(), gathered.semantic.len());
+        let from = Walked::at(gathered, out.len());
         let key = key(node.value(), index);
         let children = self.segments.remove(&key).map(|segment| segment.children).unwrap_or_default();
         let outer = std::mem::replace(&mut gathered.children, ChildCaches { frames: Vec::new(), walked_at, reused: 0 });
         let segment = walk_kept(node.value(), node.to_shared(), walked_at, children, gathered, out, &mut |gathered, out| {
-            super::walk(node.value(), projector, to_screen, zoom, epoch_now_ms, gathered, out)
+            super::walk(node.value(), view.projector, view.to_screen, view.zoom, epoch_now_ms, gathered, out)
         });
         let caches = std::mem::replace(&mut gathered.children, outer);
         self.reused_children += caches.reused;
@@ -364,7 +375,7 @@ impl DrawableCache {
             self.segments.insert(key, segment);
         }
         let place = |gathered: &mut Gathered, out: &mut Vec<DrawCommand>| match placement {
-            Some(placement) => super::origin::place(placement, projector, to_screen, zoom, gathered, out, out_start, (region_start, measured_start, hit_start, semantic_start)),
+            Some(placement) => super::origin::place(placement, view, gathered, out, from),
             None => Ok(()),
         };
         place(gathered, out)

@@ -315,6 +315,13 @@ pub(super) fn frame_rect(f: &Fields, path: &str) -> Result<[f64; 4], CanvasScene
     Ok(out)
 }
 
+/// A sprite's `asset` record and the `url` it names.
+#[derive(Clone, Copy)]
+pub(super) struct SpriteAsset<'a> {
+    pub(super) fields: &'a Fields,
+    pub(super) url: &'a str,
+}
+
 /// Where a flat sprite's pixels come from, in the 2D painter's order.
 pub(super) enum Source {
     Rect([f64; 4]),
@@ -366,7 +373,6 @@ impl Walk<'_> {
     /// `width` (or the image's aspect) wide. Nearest-sampled, cut out under alpha 0.1, grey while loading and red when
     /// the image fails. Beyond three: the 2D painter's frame/atlas/sheet source, `rotation` about the center,
     /// `flipX`, and the enclosing group's opacity on the billboard too.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn flat_sprite(
         &mut self,
         f: &Fields,
@@ -374,9 +380,9 @@ impl Walk<'_> {
         parent: DMat4,
         place: Placement,
         group_opacity: f64,
-        asset: &Fields,
-        url: &str,
+        asset: SpriteAsset,
     ) -> Result<(), CanvasSceneError> {
+        let SpriteAsset { fields: asset, url } = asset;
         let asset_path = join(path, "asset");
         if present(f, "shadow").is_some() {
             return Err(undrawn(&join(path, "shadow"), STEP_PARITY));
@@ -951,7 +957,6 @@ impl Walk<'_> {
     }
 
     /// `draw-sprite-layer` / `draw-shape-layer` / `draw-text-layer`: each item drawn as its atom, picked by its own id.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn layer(
         &mut self,
         f: &Fields,

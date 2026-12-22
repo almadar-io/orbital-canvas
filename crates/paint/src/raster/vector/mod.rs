@@ -183,9 +183,10 @@ fn draw_command(pixmap: &mut Pixmap, command: &DrawCommand, ts: Transform) {
             }
             if runs.is_empty() {
                 fill_text(pixmap, &paths, *c, *size, ts);
-            } else if let Some(groups) =
-                text_paths_by_color(text, *pos, *size, *align, bold, *family, *c, runs)
+            } else if let Some(layout) =
+                text_layout(text, *pos, *size, *align, bold, *family, runs)
             {
+                let groups = text_paths_by_color(layout, text, *size, *c, runs);
                 for (color, group) in &groups {
                     fill_text(pixmap, group, *color, *size, ts);
                 }

@@ -319,15 +319,22 @@ pub fn image_failed(url: &str) -> bool {
         .is_some_and(Option::is_none)
 }
 
-/// Every asset whose fetch completed in failure, as `(url, reason)` sorted by url: what a render probe reports as
-/// an image that could not paint.
-pub fn failed_assets() -> Vec<(String, String)> {
-    let mut failed: Vec<(String, String)> = cache()
+/// An asset whose fetch completed in failure.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+pub struct FailedAsset {
+    pub url: String,
+    pub reason: String,
+}
+
+/// Every asset whose fetch completed in failure, sorted by url: what a render probe reports as an image that could
+/// not paint.
+pub fn failed_assets() -> Vec<FailedAsset> {
+    let mut failed: Vec<FailedAsset> = cache()
         .read()
         .expect("asset cache poisoned")
         .iter()
         .filter_map(|(url, state)| match state {
-            State::Failed(reason) => Some((url.clone(), reason.clone())),
+            State::Failed(reason) => Some(FailedAsset { url: url.clone(), reason: reason.clone() }),
             _ => None,
         })
         .collect();
@@ -677,7 +684,16 @@ mod tests {
         complete_fetch(failed_url.into(), Err("HTTP 404".into()));
         assert!(generation() > after_ready);
         assert!(fetch_failed(failed_url));
-        assert!(failed_assets().contains(&(failed_url.to_string(), "HTTP 404".to_string())));
-        assert!(failed_assets().iter().all(|(url, _)| url != svg_url));
+        assert!(failed_assets().contains(&FailedAsset { url: failed_url.into(), reason: "HTTP 404".into() }));
+        assert!(failed_assets().iter().all(|asset| asset.url != svg_url));
+    }
+
+    #[test]
+    fn a_failed_asset_keeps_its_wire_bytes() {
+        let failed = vec![FailedAsset { url: "u".into(), reason: "HTTP 404".into() }];
+        assert_eq!(
+            serde_json::to_string(&failed).unwrap(),
+            r#"[{"url":"u","reason":"HTTP 404"}]"#
+        );
     }
 }

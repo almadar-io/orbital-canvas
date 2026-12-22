@@ -140,10 +140,7 @@ impl SharedDeviceRenderer {
             &src,
             &dst,
             (tw, th),
-            0.0,
-            1.0,
-            (false, false),
-            None,
+            SpriteLook { rotation: 0.0, opacity: 1.0, flip: (false, false), tint: None },
             (width, height),
         );
         let whole_pixels = |v: f32| v.fract() == 0.0;

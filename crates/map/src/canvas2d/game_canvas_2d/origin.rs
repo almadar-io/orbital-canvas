@@ -86,24 +86,21 @@ pub(super) fn placement_of<'a>(node: &Value, origins: &'a HashMap<String, Placem
     }
 }
 
-/// Place what one top-level drawable walked or replayed (from `out_start` and `starts`) in its origin: move it to the
+/// Place what one top-level drawable walked or replayed (since `from`) in its origin: move it to the
 /// origin's offset at its scale, then cut it to the origin's clip.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn place(
     placement: &Placement,
-    projector: &Projector,
-    to_screen: &dyn Fn(f32, f32) -> (f32, f32),
-    zoom: f32,
+    view: View,
     gathered: &mut Gathered,
     out: &mut Vec<DrawCommand>,
-    out_start: usize,
-    starts: (usize, usize, usize, usize),
+    from: group::Walked,
 ) -> Result<(), CanvasSceneError> {
-    move_to_origin(placement.offset, placement.scale, projector, to_screen, gathered, out, out_start, starts);
+    move_to_origin(placement.offset, placement.scale, view, gathered, out, from);
     let Some(spec) = &placement.clip else {
         return Ok(());
     };
-    let clip = group::rect_clip_segments(spec, projector, to_screen, zoom)?;
+    let clip = group::rect_clip_segments(spec, view.projector, view.to_screen, view.zoom)?;
+    let out_start = from.commands;
     let bounds = path_bounds(&clip);
     let end = out.len();
     for range in gathered.pinned.iter_mut().filter(|(from, to)| *from >= out_start && to > from) {
@@ -138,46 +135,37 @@ pub(super) fn place(
         }
     }
     if let Some(bounds) = bounds {
-        group::cut_regions_to(&mut gathered.regions, starts.0, bounds);
+        group::cut_regions_to(&mut gathered.regions, from.regions, bounds);
     }
     Ok(())
 }
 
-/// Move what one top-level drawable walked (from `out_start` and `starts`: regions, measured, text hits, semantic) to
-/// its origin's `offset` at its `scale`, as a `draw-group` at that position and scale moves its items, and mark its
-/// regions with the offset and scale.
-#[allow(clippy::too_many_arguments)]
+/// Move what one top-level drawable walked (since `from`) to its origin's `offset` at its `scale`, as a `draw-group`
+/// at that position and scale moves its items, and mark its regions with the offset and scale.
 pub(super) fn move_to_origin(
     offset: (f32, f32),
     scale: f32,
-    projector: &Projector,
-    to_screen: &dyn Fn(f32, f32) -> (f32, f32),
+    view: View,
     gathered: &mut Gathered,
     out: &mut [DrawCommand],
-    out_start: usize,
-    starts: (usize, usize, usize, usize),
+    from: group::Walked,
 ) {
-    let (region_start, measured_start, hits_start, semantic_start) = starts;
-    let (gx, gy) = projector.project(ScenePos { x: offset.0, y: offset.1 });
-    let (zero_x, zero_y) = to_screen(0.0, 0.0);
-    let (x, y) = to_screen(gx, gy);
+    let (gx, gy) = view.projector.project(ScenePos { x: offset.0, y: offset.1 });
+    let (zero_x, zero_y) = (view.to_screen)(0.0, 0.0);
+    let (x, y) = (view.to_screen)(gx, gy);
     group::transform_walked(
         gathered,
         out,
-        group::Walked {
-            commands: out_start,
-            regions: region_start,
-            measured: measured_start,
-            hits: hits_start,
-            semantic: semantic_start,
+        from,
+        group::GroupTransform {
+            origin: Vec2 { x: zero_x, y: zero_y },
+            translation: Vec2 { x: x - zero_x, y: y - zero_y },
+            scale,
+            radians: 0.0,
+            opacity: 1.0,
         },
-        Vec2 { x: zero_x, y: zero_y },
-        Vec2 { x: x - zero_x, y: y - zero_y },
-        scale,
-        0.0,
-        1.0,
     );
-    for region in &mut gathered.regions[region_start..] {
+    for region in &mut gathered.regions[from.regions..] {
         region.origin.get_or_insert((offset.0, offset.1, scale));
     }
 }

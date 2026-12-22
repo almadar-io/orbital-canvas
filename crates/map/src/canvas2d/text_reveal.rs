@@ -117,6 +117,14 @@ pub(crate) struct Line<'a> {
     pub y: f32,
 }
 
+/// The face a line is shaped in.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Face {
+    pub size: f32,
+    pub bold: bool,
+    pub family: TextFamily,
+}
+
 /// How a line of text is aligned against the box it is painted in: the left edge from the shaped width.
 pub(crate) fn left_edge(align: TextAlign, anchor_x: f32, box_width: f32, width: f32) -> f32 {
     match align {
@@ -139,11 +147,10 @@ struct Unit {
 fn units(
     line: &str,
     shaped: &orbital_canvas_paint::vector::Shaped,
-    bold: bool,
-    size: f32,
-    family: TextFamily,
+    face: Face,
     base: usize,
 ) -> Vec<Unit> {
+    let Face { size, bold, family } = face;
     let mut order: Vec<usize> = (0..shaped.clusters.len()).collect();
     order.sort_by_key(|k| shaped.clusters[*k].bytes.start);
     let mut rank = vec![0; order.len()];
@@ -182,17 +189,15 @@ fn units(
 
 /// The commands that paint `lines` revealed at `now_ms`, glyph indices running on across lines in reading order; `None`
 /// when no clock is running or every glyph is done, where the text paints as it does without `reveal`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn paint(
     reveal: &Reveal,
     now_ms: f64,
     lines: &[Line],
-    size: f32,
-    bold: bool,
-    family: TextFamily,
+    face: Face,
     color: [f32; 4],
     weight: u16,
 ) -> Option<Vec<DrawCommand>> {
+    let Face { size, bold, family } = face;
     if now_ms <= 0.0 {
         return None;
     }
@@ -207,7 +212,7 @@ pub(crate) fn paint(
     let mut out = Vec::new();
     let mut base = 0;
     for (line, shaped) in lines.iter().zip(&shaped) {
-        for unit in units(line.text, shaped, bold, size, family, base) {
+        for unit in units(line.text, shaped, face, base) {
             let text = &line.text[unit.bytes];
             let (factor, lift) = reveal.progress(unit.first, now_ms);
             if factor <= 0.0 || text.trim().is_empty() {

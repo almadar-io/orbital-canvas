@@ -1,6 +1,7 @@
 //! `draw-text`: a text's font, colour runs, reveal and paint.
 
 use super::*;
+use crate::text_reveal::Face;
 
 /// The text with its keyframe `animation` resolved at the paint clock: `opacity`, `offsetX` and `offsetY`.
 pub(super) fn animated_text(node: &Value, epoch_now_ms: f64) -> Option<Value> {
@@ -304,7 +305,7 @@ pub(super) fn paint_text(
             truncate,
         };
         let (size, paragraph) = match fit {
-            Some(fit) => fit_paragraph(text, size, bold, family, frame, line_height, fit, &runs),
+            Some(fit) => fit_paragraph(text, Face { size, bold, family }, frame, line_height, fit, &runs),
             None => (size, layout_paragraph_styled(text, size, bold, family, frame, &runs)),
         };
         let line_px = size * line_height;
@@ -345,9 +346,7 @@ pub(super) fn paint_text(
                 reveal,
                 epoch_now_ms,
                 &lines,
-                size,
-                bold,
-                family,
+                Face { size, bold, family },
                 color,
                 weight,
             )
@@ -427,7 +426,7 @@ pub(super) fn paint_text(
                 height: line_px,
             })
             .collect();
-        push_run_hits(text, &run_hits, &laid_lines, size, bold, family, &runs, gathered);
+        push_run_hits(text, &run_hits, &laid_lines, Face { size, bold, family }, &runs, gathered);
         let lines = paragraph.lines.len();
         let height = lines as f32 * line_px;
         if let Some(id) = id {
@@ -536,7 +535,7 @@ pub(super) fn paint_text(
             top: sy - h / 2.0,
             height: h,
         };
-        push_run_hits(text, &run_hits, &[line], size, bold, family, &runs, gathered);
+        push_run_hits(text, &run_hits, &[line], Face { size, bold, family }, &runs, gathered);
     }
     if let Some(id) = id {
         let tracked = hit_id(node).is_some();
@@ -607,9 +606,7 @@ pub(super) fn paint_text(
             reveal,
             epoch_now_ms,
             &[line],
-            size,
-            bold,
-            family,
+            Face { size, bold, family },
             color,
             weight,
         )
@@ -662,17 +659,15 @@ pub(super) struct HitLine<'a> {
 
 /// Each hit run's pointer regions, one per stretch of glyphs it covers on each line (a run that wraps, or one that bidi
 /// reorders apart, has several), and a link node for a run with an `href`, named by its characters.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn push_run_hits(
     text: &str,
     hits: &[RunHit],
     lines: &[HitLine],
-    size: f32,
-    bold: bool,
-    family: orbital_canvas_base::packet::TextFamily,
+    face: Face,
     runs: &[TextRun],
     gathered: &mut Gathered,
 ) {
+    let Face { size, bold, family } = face;
     for hit in hits {
         let mut rects: Vec<Rect> = Vec::new();
         for line in lines {
@@ -803,17 +798,15 @@ pub(super) fn read_fit(node: &Value, zoom: f32) -> Result<Option<Fit>, CanvasSce
 /// The paragraph at the largest font size, between `fit.min_size` and `size`, whose lines fit `frame.width` and
 /// stack within `fit.height`; at `fit.min_size` it is the paragraph as it falls, overflowing. The size is found by
 /// bisection on the same layout the paint uses.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn fit_paragraph(
     text: &str,
-    size: f32,
-    bold: bool,
-    family: orbital_canvas_base::packet::TextFamily,
+    face: Face,
     frame: ParagraphBox,
     line_height: f32,
     fit: Fit,
     runs: &[TextRun],
 ) -> (f32, Paragraph) {
+    let Face { size, bold, family } = face;
     let laid = |s: f32| layout_paragraph_styled(text, s, bold, family, frame, runs);
     let fits = |s: f32, p: &Paragraph| {
         p.lines.len() as f32 * s * line_height <= fit.height

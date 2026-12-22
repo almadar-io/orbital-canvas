@@ -3,8 +3,6 @@
 //! `svg-*` atoms, the orbital visualization, the positioned floor-plan canvas, the atlas
 //! sprites and the scaled container that composes them.
 
-#![allow(clippy::too_many_arguments)] // pen primitives mirror the SVG attribute lists they draw
-
 pub mod atlas_sprites;
 pub mod draw;
 pub mod effect_glyph;

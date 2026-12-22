@@ -3,12 +3,12 @@
 //! out left to right, themed by tone, with the execution position (active state, fired
 //! transition, visited path). Layout is [`super::layered`] (the web uses ELK).
 
-use super::draw::{mix, tint, with_alpha, Ink, Motion, Pen};
+use super::draw::{mix, tint, with_alpha, Ink, Motion, Pen, TextStyle};
 use super::effect_glyph;
 use super::layered::{self, EdgeIn, Layout, Metrics, NodeIn};
 use crate::learning::theme::Rgba;
 use crate::scene::Emit;
-use orbital_canvas_base::packet::{Easing, Keyframe, TextAlign};
+use orbital_canvas_base::packet::{Easing, Keyframe, Rect, TextAlign};
 use orbital_canvas_paint::vector::{mono_text_width, text_width};
 use orbital_core_base::schema::{format_sexpr, SExpression};
 use serde_json::{json, Value};
@@ -635,10 +635,12 @@ impl Diagram<'_> {
             self.paint_header(pen);
             let y = self.header.height;
             pen.rrect(
-                0.0,
-                y,
-                self.width,
-                64.0,
+                Rect {
+                    x: 0.0,
+                    y,
+                    w: self.width,
+                    h: 64.0,
+                },
                 6.0,
                 None,
                 Some(&Ink::new(line, 1.0).dashed(&[4.0, 3.0])),
@@ -647,10 +649,7 @@ impl Diagram<'_> {
                 self.width / 2.0,
                 y + 36.0,
                 "No state machine",
-                12.0,
-                quiet,
-                TextAlign::Center,
-                400,
+                TextStyle::new(12.0, quiet, TextAlign::Center, 400),
             );
             return;
         }
@@ -741,10 +740,12 @@ impl Diagram<'_> {
             };
             pen.animated((0.0, 0.0), breathe, |pen| {
                 pen.rrect(
-                    p.0 - 5.0,
-                    p.1 - 5.0,
-                    n.w + 10.0,
-                    n.h + 10.0,
+                    Rect {
+                        x: p.0 - 5.0,
+                        y: p.1 - 5.0,
+                        w: n.w + 10.0,
+                        h: n.h + 10.0,
+                    },
                     12.0,
                     None,
                     Some(&Ink::new(with_alpha(focus, ACTIVE_RING_OPACITY), 4.0)),
@@ -779,7 +780,7 @@ impl Diagram<'_> {
             if next {
                 b = b.dashed(&[3.0, 2.0]);
             }
-            pen.rrect(px, py, pw, PILL_H, 6.0, Some(surface), Some(&b));
+            pen.rrect(Rect { x: px, y: py, w: pw, h: PILL_H }, 6.0, Some(surface), Some(&b));
             let text_color = if fired { focus } else { ink };
             let mut tx = px + 8.0;
             if tr.guard.is_some() {
@@ -802,10 +803,7 @@ impl Diagram<'_> {
                 tx,
                 py + PILL_H / 2.0,
                 &tr.event,
-                12.0,
-                text_color,
-                TextAlign::Left,
-                if fired { 600 } else { 400 },
+                TextStyle::new(12.0, text_color, TextAlign::Left, if fired { 600 } else { 400 }),
             );
             let mut cx = tx + mono_text_width(&tr.event, LABEL_PX) + EFFECT_GAP;
             for fx in &tr.effects {
@@ -826,10 +824,7 @@ impl Diagram<'_> {
                     px + pw / 2.0,
                     py + PILL_H + GUARD_H / 2.0,
                     g,
-                    12.0,
-                    color,
-                    TextAlign::Center,
-                    400,
+                    TextStyle::new(12.0, color, TextAlign::Center, 400),
                 );
             }
             if click_enabled {
@@ -868,10 +863,12 @@ impl Diagram<'_> {
                 NodeShape::Pill => {
                     if s.is_terminal {
                         pen.rrect(
-                            x - 4.0,
-                            y - 4.0,
-                            n.w + 8.0,
-                            n.h + 8.0,
+                            Rect {
+                                x: x - 4.0,
+                                y: y - 4.0,
+                                w: n.w + 8.0,
+                                h: n.h + 8.0,
+                            },
                             12.0,
                             None,
                             Some(&Ink::new(line, 1.0)),
@@ -879,10 +876,12 @@ impl Diagram<'_> {
                     }
                     if selected {
                         pen.rrect(
-                            x - 2.0,
-                            y - 2.0,
-                            n.w + 4.0,
-                            n.h + 4.0,
+                            Rect {
+                                x: x - 2.0,
+                                y: y - 2.0,
+                                w: n.w + 4.0,
+                                h: n.h + 4.0,
+                            },
                             10.0,
                             None,
                             Some(&Ink::new(tint(focus, 18.0), 4.0)),
@@ -892,7 +891,7 @@ impl Diagram<'_> {
                     if pending {
                         b = b.dashed(&[4.0, 3.0]);
                     }
-                    pen.rrect(x, y, n.w, n.h, 8.0, Some(surface), Some(&b));
+                    pen.rrect(Rect { x, y, w: n.w, h: n.h }, 8.0, Some(surface), Some(&b));
                 }
                 NodeShape::Gear => {
                     let (cx, cy) = (x + n.w / 2.0, y + n.h / 2.0);
@@ -910,27 +909,21 @@ impl Diagram<'_> {
                 x + n.w / 2.0,
                 y + n.h / 2.0,
                 &s.name,
-                13.0,
-                name_color,
-                TextAlign::Center,
-                if active { 600 } else { 500 },
+                TextStyle::new(13.0, name_color, TextAlign::Center, if active { 600 } else { 500 }),
             );
             if let (Some(v), false) = (visit, active) {
                 pen.circle(x, y, 9.0, Some(wash), Some(&Ink::new(line, 1.0)));
-                pen.text_middle(x, y, &v.to_string(), 11.0, quiet, TextAlign::Center, 600);
+                pen.text_middle(x, y, &v.to_string(), TextStyle::new(11.0, quiet, TextAlign::Center, 600));
             }
             if active {
                 let w = text_width("now", 11.0) + 12.0;
                 let (bx, by) = (x + n.w - 8.0 - w, y - 10.0);
-                pen.rrect(bx, by, w, 18.0, 9.0, Some(focus), None);
+                pen.rrect(Rect { x: bx, y: by, w, h: 18.0 }, 9.0, Some(focus), None);
                 pen.text_middle(
                     bx + w / 2.0,
                     by + 9.0,
                     "now",
-                    11.0,
-                    surface,
-                    TextAlign::Center,
-                    600,
+                    TextStyle::new(11.0, surface, TextAlign::Center, 600),
                 );
             }
             if o.state_click.is_some() {
@@ -962,19 +955,13 @@ impl Diagram<'_> {
             0.0,
             HEADER_ROW / 2.0,
             &t.name,
-            16.0,
-            ink,
-            TextAlign::Left,
-            600,
+            TextStyle::new(16.0, ink, TextAlign::Left, 600),
         );
         pen.text_middle(
             title_w + 12.0,
             HEADER_ROW / 2.0,
             &caption(t),
-            12.0,
-            quiet,
-            TextAlign::Left,
-            400,
+            TextStyle::new(12.0, quiet, TextAlign::Left, 400),
         );
         let mut items: Vec<HeaderItem> = Vec::new();
         if let Some(f) = &self.header.fields {
@@ -1000,27 +987,26 @@ impl Diagram<'_> {
             }
             match item {
                 HeaderItem::Fields(text, _) => {
-                    pen.mono_text_middle(x, y, &text, 12.0, quiet, TextAlign::Left, 400)
+                    pen.mono_text_middle(x, y, &text, TextStyle::new(12.0, quiet, TextAlign::Left, 400))
                 }
                 HeaderItem::Rail(kind, event, _) => {
                     pen.rrect(
-                        x,
-                        y - RAIL_H / 2.0,
-                        w,
-                        RAIL_H,
+                        Rect {
+                            x,
+                            y: y - RAIL_H / 2.0,
+                            w,
+                            h: RAIL_H,
+                        },
                         RAIL_H / 2.0,
                         Some(wash),
                         Some(&Ink::new(line, 1.0)),
                     );
-                    pen.mono_text_middle(x + 8.0, y, &kind, 12.0, quiet, TextAlign::Left, 400);
+                    pen.mono_text_middle(x + 8.0, y, &kind, TextStyle::new(12.0, quiet, TextAlign::Left, 400));
                     pen.mono_text_middle(
                         x + 8.0 + mono_text_width(&kind, LABEL_PX) + 4.0,
                         y,
                         &event,
-                        12.0,
-                        ink,
-                        TextAlign::Left,
-                        600,
+                        TextStyle::new(12.0, ink, TextAlign::Left, 600),
                     );
                 }
             }
@@ -1871,10 +1857,7 @@ impl OrbitalDiagram<'_> {
                 ox,
                 oy + top + LANE_HEAD / 2.0,
                 BACKGROUND_CAPTION,
-                12.0,
-                quiet,
-                TextAlign::Left,
-                400,
+                TextStyle::new(12.0, quiet, TextAlign::Left, 400),
             );
         }
         if let Some(top) = self.group_top {
@@ -1882,19 +1865,18 @@ impl OrbitalDiagram<'_> {
                 ox,
                 oy + top + LANE_HEAD / 2.0,
                 LINKED_CAPTION,
-                12.0,
-                quiet,
-                TextAlign::Left,
-                400,
+                TextStyle::new(12.0, quiet, TextAlign::Left, 400),
             );
         }
         for g in &self.groups {
             let r = g.rect;
             pen.rrect(
-                ox + r.x,
-                oy + r.y,
-                r.w,
-                r.h,
+                Rect {
+                    x: ox + r.x,
+                    y: oy + r.y,
+                    w: r.w,
+                    h: r.h,
+                },
                 12.0,
                 Some(ground),
                 Some(&Ink::new(line, 1.0).dashed(&[4.0, 3.0])),
@@ -1903,10 +1885,7 @@ impl OrbitalDiagram<'_> {
                 ox + r.x + 12.0,
                 oy + r.y + BOX_HEAD_CONTAINER / 2.0,
                 &g.orbital,
-                13.0,
-                quiet,
-                TextAlign::Left,
-                600,
+                TextStyle::new(13.0, quiet, TextAlign::Left, 600),
             );
         }
 
@@ -1932,10 +1911,12 @@ impl OrbitalDiagram<'_> {
             };
             if fired {
                 pen.rrect(
-                    x - 2.0,
-                    y - 2.0,
-                    r.w + 4.0,
-                    r.h + 4.0,
+                    Rect {
+                        x: x - 2.0,
+                        y: y - 2.0,
+                        w: r.w + 4.0,
+                        h: r.h + 4.0,
+                    },
                     14.0,
                     None,
                     Some(&Ink::new(tint(focus, 28.0), 4.0)),
@@ -1948,10 +1929,7 @@ impl OrbitalDiagram<'_> {
             };
             let border = if fired || chosen { focus } else { line };
             pen.rrect(
-                x,
-                y,
-                r.w,
-                r.h,
+                Rect { x, y, w: r.w, h: r.h },
                 12.0,
                 Some(fill),
                 Some(&Ink::new(border, if chosen { 2.0 } else { 1.0 })),
@@ -1989,23 +1967,20 @@ impl OrbitalDiagram<'_> {
                 .as_deref()
                 .filter(|_| b.kind != BoxKind::Chip);
             let name_y = if entity.is_some() { cy - 7.0 } else { cy };
-            pen.text_middle(tx, name_y, &t.name, 13.0, ink, TextAlign::Left, 600);
+            pen.text_middle(tx, name_y, &t.name, TextStyle::new(13.0, ink, TextAlign::Left, 600));
             if let Some(e) = entity {
-                pen.text_middle(tx, cy + 8.0, e, 11.0, quiet, TextAlign::Left, 400);
+                pen.text_middle(tx, cy + 8.0, e, TextStyle::new(11.0, quiet, TextAlign::Left, 400));
             }
             if b.kind == BoxKind::Collapsed && !active.is_empty() {
                 let label = active.join(", ");
                 let w = text_width(&label, 11.0) + 12.0;
                 let bx = tx + text_width(&t.name, 13.0) + 8.0;
-                pen.rrect(bx, name_y - 9.0, w, 18.0, 9.0, Some(focus), None);
+                pen.rrect(Rect { x: bx, y: name_y - 9.0, w, h: 18.0 }, 9.0, Some(focus), None);
                 pen.text_middle(
                     bx + w / 2.0,
                     name_y,
                     &label,
-                    11.0,
-                    surface,
-                    TextAlign::Center,
-                    600,
+                    TextStyle::new(11.0, surface, TextAlign::Center, 600),
                 );
             }
             if let Some(ev) = &o.select_event {
@@ -2134,10 +2109,7 @@ impl OrbitalDiagram<'_> {
             let (x, y) = (ox + l.x, oy + l.y);
             let border = if emphasis || next { focus } else { line };
             pen.rrect(
-                x,
-                y,
-                l.w,
-                l.h,
+                Rect { x, y, w: l.w, h: l.h },
                 6.0,
                 Some(surface),
                 Some(&Ink::new(border, 1.0)),
@@ -2153,14 +2125,11 @@ impl OrbitalDiagram<'_> {
                 x + l.w / 2.0,
                 y + l.h / 2.0,
                 &e.event,
-                12.0,
-                color,
-                TextAlign::Center,
-                if emphasis { 600 } else { 400 },
+                TextStyle::new(12.0, color, TextAlign::Center, if emphasis { 600 } else { 400 }),
             );
             if let Some(n) = step {
                 pen.circle(x, y, 9.0, Some(focus), None);
-                pen.text_middle(x, y, &n.to_string(), 10.0, surface, TextAlign::Center, 700);
+                pen.text_middle(x, y, &n.to_string(), TextStyle::new(10.0, surface, TextAlign::Center, 700));
             }
             if next && e.guarded {
                 let (gx, gy) = (x + l.w + 10.0, y - 10.0 + 10.0);
@@ -2181,10 +2150,7 @@ impl OrbitalDiagram<'_> {
             let l = w.label;
             let (x, y) = (ox + l.x, oy + l.y);
             pen.rrect(
-                x,
-                y,
-                l.w,
-                l.h,
+                Rect { x, y, w: l.w, h: l.h },
                 6.0,
                 Some(ground),
                 Some(&Ink::new(line, 1.0).dashed(&[3.0, 2.0])),
@@ -2193,10 +2159,7 @@ impl OrbitalDiagram<'_> {
                 x + 8.0 + GLYPH_ROOM - 4.0,
                 y + l.h / 2.0,
                 &w.events.join(", "),
-                11.0,
-                quiet,
-                TextAlign::Left,
-                400,
+                TextStyle::new(11.0, quiet, TextAlign::Left, 400),
             );
         }
 
@@ -2214,10 +2177,12 @@ impl OrbitalDiagram<'_> {
             let extra = if looped.is_some() { LOOP_LINE } else { 0.0 };
             if s.is_terminal {
                 pen.rrect(
-                    x - 4.0,
-                    y - 4.0,
-                    r.w + 8.0,
-                    r.h + 8.0,
+                    Rect {
+                        x: x - 4.0,
+                        y: y - 4.0,
+                        w: r.w + 8.0,
+                        h: r.h + 8.0,
+                    },
                     12.0,
                     None,
                     Some(&Ink::new(line, 1.0)),
@@ -2230,10 +2195,7 @@ impl OrbitalDiagram<'_> {
             };
             let border = if active { focus } else { line };
             pen.rrect(
-                x,
-                y,
-                r.w,
-                r.h,
+                Rect { x, y, w: r.w, h: r.h },
                 8.0,
                 Some(fill),
                 Some(&Ink::new(border, if active { 2.0 } else { 1.0 })),
@@ -2242,10 +2204,12 @@ impl OrbitalDiagram<'_> {
                 x + r.w / 2.0,
                 y + (r.h - extra) / 2.0,
                 &s.name,
-                13.0,
-                if active { ink } else { quiet },
-                TextAlign::Center,
-                if active { 600 } else { 500 },
+                TextStyle::new(
+                    13.0,
+                    if active { ink } else { quiet },
+                    TextAlign::Center,
+                    if active { 600 } else { 500 },
+                ),
             );
             if let Some(l) = looped {
                 let fired = l
@@ -2256,10 +2220,12 @@ impl OrbitalDiagram<'_> {
                 let w = text_width(&label, 11.0) + 16.0;
                 let (cx, cy) = (x + r.w / 2.0, y + r.h - LOOP_LINE / 2.0 - 2.0);
                 pen.rrect(
-                    cx - w / 2.0,
-                    cy - 8.0,
-                    w,
-                    16.0,
+                    Rect {
+                        x: cx - w / 2.0,
+                        y: cy - 8.0,
+                        w,
+                        h: 16.0,
+                    },
                     8.0,
                     Some(if fired { focus } else { wash }),
                     None,
@@ -2268,10 +2234,7 @@ impl OrbitalDiagram<'_> {
                     cx,
                     cy,
                     &label,
-                    11.0,
-                    if fired { surface } else { quiet },
-                    TextAlign::Center,
-                    600,
+                    TextStyle::new(11.0, if fired { surface } else { quiet }, TextAlign::Center, 600),
                 );
             }
         }

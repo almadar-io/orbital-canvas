@@ -2,21 +2,26 @@
 
 use super::*;
 
+/// How one sprite draw looks, apart from where it comes from and where it goes.
+pub(super) struct SpriteLook {
+    pub(super) rotation: f32,
+    pub(super) opacity: f32,
+    pub(super) flip: (bool, bool),
+    pub(super) tint: Option<[f32; 4]>,
+}
+
 /// Build the 6 vertices (two triangles) for one sprite command: `src` in
 /// pixels → UVs over the sheet; `dst` in pixels → NDC, rotated about its
 /// center; `opacity` rides the vertex alpha; a `tint` is the vertex colour the tinted pipeline paints in the
 /// sheet's place; flips swap the UV extents.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn sprite_vertices(
     src: &Rect,
     dst: &Rect,
     (sheet_w, sheet_h): (u32, u32),
-    rotation: f32,
-    opacity: f32,
-    (flip_x, flip_y): (bool, bool),
-    tint: Option<[f32; 4]>,
+    look: SpriteLook,
     (target_w, target_h): (u32, u32),
 ) -> [SpriteVertex; 6] {
+    let SpriteLook { rotation, opacity, flip: (flip_x, flip_y), tint } = look;
     let tw = sheet_w.max(1) as f32;
     let th = sheet_h.max(1) as f32;
     let (mut u0, mut v0) = (src.x / tw, src.y / th);

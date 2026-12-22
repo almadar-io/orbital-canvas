@@ -198,10 +198,12 @@ impl Walk<'_> {
         let (Some(asset), Some(url)) = (asset, url) else {
             return self.sprite_fallback(f, path, parent, place);
         };
-        match opt_str(asset, "dimension", &asset_path)? {
-            Some("3d") => self.model_sprite(f, path, parent, place, group_opacity, asset, url),
+        let dimension = opt_str(asset, "dimension", &asset_path)?;
+        let asset = SpriteAsset { fields: asset, url };
+        match dimension {
+            Some("3d") => self.model_sprite(f, path, parent, place, group_opacity, asset),
             None | Some("2d") => {
-                self.flat_sprite(f, path, parent, place, group_opacity, asset, url)
+                self.flat_sprite(f, path, parent, place, group_opacity, asset)
             }
             Some(_) => Err(bad(&join(&asset_path, "dimension"), "must be 2d or 3d")),
         }
@@ -209,7 +211,6 @@ impl Walk<'_> {
 
     /// `Sprite3D` with `asset.dimension: "3d"`: `ModelLoader` at the sprite's position, turned by `rotation` (which
     /// it reads in degrees), scaled to the sprite's size over the model's rest-pose extent, playing `animation`.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn model_sprite(
         &mut self,
         f: &Fields,
@@ -217,9 +218,9 @@ impl Walk<'_> {
         parent: DMat4,
         place: Placement,
         group_opacity: f64,
-        asset: &Fields,
-        url: &str,
+        asset: SpriteAsset,
     ) -> Result<(), CanvasSceneError> {
+        let SpriteAsset { fields: asset, url } = asset;
         let asset_path = join(path, "asset");
         for key in ["atlas", "sprite"] {
             if present(asset, key).is_some() {

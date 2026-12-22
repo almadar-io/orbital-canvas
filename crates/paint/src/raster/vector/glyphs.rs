@@ -411,22 +411,18 @@ pub fn glyph_colors(
 }
 
 /// [`text_path`] split by glyph colour: one entry per distinct colour, in first-use order.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn text_paths_by_color(
+    layout: TextLayout,
     text: &str,
-    pos: Vec2,
     size: f32,
-    align: TextAlign,
-    bold: bool,
-    family: Family,
     base: [f32; 4],
     runs: &[TextRun],
-) -> Option<Vec<([f32; 4], TextPaths)>> {
+) -> Vec<([f32; 4], TextPaths)> {
     let TextLayout {
         shaped,
         x0,
         baseline,
-    } = text_layout(text, pos, size, align, bold, family, runs)?;
+    } = layout;
     let colors = glyph_colors(text, &shaped, base, runs);
     let mut groups: Vec<([f32; 4], PathBuilder, PathBuilder, Vec<ColorGlyph>)> = Vec::new();
     for (g, color) in shaped.glyphs.iter().zip(colors) {
@@ -463,25 +459,23 @@ pub(super) fn text_paths_by_color(
             );
         }
     }
-    Some(
-        groups
-            .into_iter()
-            .filter_map(|(color, all, faux, glyphs)| {
-                let all = all.finish();
-                if all.is_none() && glyphs.is_empty() {
-                    return None;
-                }
-                Some((
-                    color,
-                    TextPaths {
-                        all,
-                        faux_bold: faux.finish(),
-                        color: glyphs,
-                    },
-                ))
-            })
-            .collect(),
-    )
+    groups
+        .into_iter()
+        .filter_map(|(color, all, faux, glyphs)| {
+            let all = all.finish();
+            if all.is_none() && glyphs.is_empty() {
+                return None;
+            }
+            Some((
+                color,
+                TextPaths {
+                    all,
+                    faux_bold: faux.finish(),
+                    color: glyphs,
+                },
+            ))
+        })
+        .collect()
 }
 
 /// One glyph's anti-aliased coverage, `left`/`top` being the bitmap's offset from the glyph origin in pixels.

@@ -108,6 +108,14 @@ pub struct Gathered {
     children: drawable_cache::ChildCaches,
 }
 
+/// How scene positions reach the screen.
+#[derive(Clone, Copy)]
+pub(super) struct View<'a> {
+    pub projector: &'a Projector,
+    pub to_screen: &'a dyn Fn(f32, f32) -> (f32, f32),
+    pub zoom: f32,
+}
+
 const SEMANTIC_KEYS: [&str; 17] = [
     "role",
     "name",
@@ -232,7 +240,6 @@ pub(crate) fn from_props_cached_at(
 }
 
 /// The walk of `props` (read for everything but its drawables) over `drawables`.
-#[allow(clippy::too_many_arguments)]
 fn map_drawables<D: SharedDrawable>(
     props: &Value,
     drawables: &[D],
@@ -333,6 +340,8 @@ fn map_drawables<D: SharedDrawable>(
         )
     };
 
+    let view = View { projector: &projector, to_screen: &to_screen, zoom };
+    let clock = drawable_cache::Clock { epoch_now_ms, settled };
     let mut draw_commands = Vec::new();
 
     // Background — drawn pre-camera (Canvas2D 359-383).
@@ -362,21 +371,11 @@ fn map_drawables<D: SharedDrawable>(
     for index in z_order(drawables.iter().map(|d| d.value())) {
         let node = &drawables[index];
         let placement = origin::placement_of(node.value(), &origins)?;
-        if cache.replay(node, index, placement, &projector, &to_screen, zoom, &mut gathered, &mut draw_commands)? {
+        let slot = drawable_cache::Slot { node, index, placement };
+        if cache.replay(slot, view, &mut gathered, &mut draw_commands)? {
             continue;
         }
-        cache.walk(
-            node,
-            index,
-            placement,
-            &projector,
-            &to_screen,
-            zoom,
-            epoch_now_ms,
-            settled,
-            &mut gathered,
-            &mut draw_commands,
-        )?;
+        cache.walk(slot, view, clock, &mut gathered, &mut draw_commands)?;
     }
     for (index, target) in std::mem::take(&mut gathered.labelled) {
         let Some(text) = gathered.texts.get(&target) else {
@@ -1020,9 +1019,7 @@ fn walk_paint(
             paint_group(
                 node,
                 items(node),
-                projector,
-                to_screen,
-                zoom,
+                View { projector, to_screen, zoom },
                 epoch_now_ms,
                 gathered,
                 out,
@@ -1039,9 +1036,7 @@ fn walk_paint(
                 paint_group(
                     &particle.group,
                     &particle.items,
-                    projector,
-                    to_screen,
-                    zoom,
+                    View { projector, to_screen, zoom },
                     epoch_now_ms,
                     gathered,
                     out,

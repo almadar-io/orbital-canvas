@@ -199,8 +199,9 @@ impl WebSceneCanvas {
         } else {
             crate::host::PointerKind::Mouse
         };
+        let pointer = crate::host::PointerSource { id: i64::from(pointer_id), kind: device };
         self.host
-            .input_pointer_of(kind, x, y, button, None, i64::from(pointer_id), device);
+            .input_pointer_of(kind, x, y, button, None, pointer);
     }
 
     /// The modifier keys held now (shift, alt, ctrl, meta); every later pointer event carries them.
@@ -289,14 +290,12 @@ impl WebSceneCanvas {
     }
 
     /// The scene events taps and drags queued, each `{ event, payload }`.
-    pub fn take_events(&mut self) -> serde_json::Value {
-        serde_json::Value::Array(
-            self.host
-                .take_scene_events()
-                .into_iter()
-                .map(|emit| serde_json::json!({ "event": emit.event, "payload": emit.delivered() }))
-                .collect(),
-        )
+    pub fn take_events(&mut self) -> Vec<crate::QueuedEvent> {
+        self.host
+            .take_scene_events()
+            .into_iter()
+            .map(crate::QueuedEvent::from)
+            .collect()
     }
 }
 

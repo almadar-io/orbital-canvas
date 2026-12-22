@@ -4,13 +4,13 @@
 //! (`lib/mermaidTheme.ts`). Every other mermaid kind is refused with a declared error, so the host
 //! keeps showing the fence as code.
 
-use super::draw::{frame, Ink, Pen};
+use super::draw::{frame, Ink, Pen, TextStyle};
 use super::layered::{self, EdgeIn, Metrics, NodeIn};
 use super::state_machine::arrow_head;
 use crate::learning::canvas::theme_for;
 use crate::scene::MappedScene;
 use orbital_canvas_base::diagnostics::gap_once;
-use orbital_canvas_base::packet::TextAlign;
+use orbital_canvas_base::packet::{Rect, TextAlign};
 use orbital_canvas_map::error::CanvasSceneError;
 use orbital_canvas_map::game_canvas_2d::get_string;
 use orbital_canvas_paint::vector::text_width;
@@ -466,15 +466,17 @@ pub fn map(props: &Value, viewport: Option<(f32, f32)>) -> Result<MappedScene, C
             let (cx, cy) = place(r.x + r.w / 2.0, r.y + r.h / 2.0);
             let tw = text_width(text, FONT_PX) + 8.0;
             pen.rrect(
-                cx - tw / 2.0,
-                cy - FONT_PX * 0.7,
-                tw,
-                FONT_PX * 1.4,
+                Rect {
+                    x: cx - tw / 2.0,
+                    y: cy - FONT_PX * 0.7,
+                    w: tw,
+                    h: FONT_PX * 1.4,
+                },
                 2.0,
                 Some(ground),
                 None,
             );
-            pen.text_middle(cx, cy, text, FONT_PX, label, TextAlign::Center, 400);
+            pen.text_middle(cx, cy, text, TextStyle::new(FONT_PX, label, TextAlign::Center, 400));
         }
     }
 
@@ -483,9 +485,9 @@ pub fn map(props: &Value, viewport: Option<(f32, f32)>) -> Result<MappedScene, C
         let (x, y) = (cx - w / 2.0, cy - h / 2.0);
         let border = Ink::new(ink, 1.0);
         match n.shape {
-            Shape::Rect => pen.rrect(x, y, w, h, 0.0, Some(fill), Some(&border)),
-            Shape::Round => pen.rrect(x, y, w, h, 5.0, Some(fill), Some(&border)),
-            Shape::Stadium => pen.rrect(x, y, w, h, h / 2.0, Some(fill), Some(&border)),
+            Shape::Rect => pen.rrect(Rect { x, y, w, h }, 0.0, Some(fill), Some(&border)),
+            Shape::Round => pen.rrect(Rect { x, y, w, h }, 5.0, Some(fill), Some(&border)),
+            Shape::Stadium => pen.rrect(Rect { x, y, w, h }, h / 2.0, Some(fill), Some(&border)),
             Shape::Circle => pen.circle(cx, cy, w / 2.0, Some(fill), Some(&border)),
             Shape::Diamond => pen.polyline(
                 &[(cx, y), (x + w, cy), (cx, y + h), (x, cy)],
@@ -516,7 +518,7 @@ pub fn map(props: &Value, viewport: Option<(f32, f32)>) -> Result<MappedScene, C
             }
         }
         if !matches!(n.shape, Shape::Start | Shape::End) {
-            pen.text_middle(cx, cy, &n.label, FONT_PX, label, TextAlign::Center, 400);
+            pen.text_middle(cx, cy, &n.label, TextStyle::new(FONT_PX, label, TextAlign::Center, 400));
         }
     }
     Ok(pen.finish("mermaid", pw, ph))

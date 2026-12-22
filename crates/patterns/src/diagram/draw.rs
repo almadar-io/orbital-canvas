@@ -49,6 +49,34 @@ impl Ink {
     }
 }
 
+/// An ellipse in scene units: its centre, its radii and its rotation in degrees.
+#[derive(Debug, Clone, Copy)]
+pub struct Oval {
+    pub center: (f32, f32),
+    pub radii: (f32, f32),
+    pub rotation: f32,
+}
+
+/// How a label is set: its size in scene units, color, anchor and weight.
+#[derive(Debug, Clone, Copy)]
+pub struct TextStyle {
+    pub size: f32,
+    pub color: Rgba,
+    pub align: TextAlign,
+    pub weight: u16,
+}
+
+impl TextStyle {
+    pub fn new(size: f32, color: Rgba, align: TextAlign, weight: u16) -> Self {
+        Self {
+            size,
+            color,
+            align,
+            weight,
+        }
+    }
+}
+
 pub fn with_alpha(mut c: Rgba, a: f32) -> Rgba {
     c[3] *= a;
     c
@@ -241,17 +269,13 @@ impl<'a> Pen<'a> {
         );
     }
 
-    /// An ellipse rotated by `rotation` degrees about (`cx`, `cy`) — flattened, since arcs carry no rotation.
-    pub fn ellipse(
-        &mut self,
-        cx: f32,
-        cy: f32,
-        rx: f32,
-        ry: f32,
-        rotation: f32,
-        fill: Option<Rgba>,
-        ink: Option<&Ink>,
-    ) {
+    /// An ellipse rotated about its centre — flattened, since arcs carry no rotation.
+    pub fn ellipse(&mut self, oval: Oval, fill: Option<Rgba>, ink: Option<&Ink>) {
+        let Oval {
+            center: (cx, cy),
+            radii: (rx, ry),
+            rotation,
+        } = oval;
         let (sin, cos) = rotation.to_radians().sin_cos();
         let pts: Vec<(f32, f32)> = (0..64)
             .map(|i| {
@@ -263,16 +287,8 @@ impl<'a> Pen<'a> {
         self.polyline(&pts, true, fill, ink);
     }
 
-    pub fn rrect(
-        &mut self,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        r: f32,
-        fill: Option<Rgba>,
-        ink: Option<&Ink>,
-    ) {
+    pub fn rrect(&mut self, rect: Rect, r: f32, fill: Option<Rgba>, ink: Option<&Ink>) {
+        let Rect { x, y, w, h } = rect;
         let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
         if r <= 0.0 {
             self.polyline(
@@ -350,69 +366,28 @@ impl<'a> Pen<'a> {
     }
 
     /// Text at an SVG baseline: `x` per `align`, `baseline_y` the glyph baseline.
-    pub fn text(
-        &mut self,
-        x: f32,
-        baseline_y: f32,
-        text: &str,
-        size: f32,
-        color: Rgba,
-        align: TextAlign,
-        weight: u16,
-    ) {
-        self.text_middle(
-            x,
-            baseline_y - size * BASELINE_TO_MIDDLE,
-            text,
-            size,
-            color,
-            align,
-            weight,
-        );
+    pub fn text(&mut self, x: f32, baseline_y: f32, text: &str, style: TextStyle) {
+        self.text_middle(x, baseline_y - style.size * BASELINE_TO_MIDDLE, text, style);
     }
 
     /// Text centered vertically on `middle_y`.
-    pub fn text_middle(
-        &mut self,
-        x: f32,
-        middle_y: f32,
-        text: &str,
-        size: f32,
-        color: Rgba,
-        align: TextAlign,
-        weight: u16,
-    ) {
+    pub fn text_middle(&mut self, x: f32, middle_y: f32, text: &str, style: TextStyle) {
         self.text_face(
             x,
             middle_y,
             text,
-            size,
-            color,
-            align,
-            weight,
+            style,
             orbital_canvas_base::packet::TextFamily::Sans,
         );
     }
 
     /// [`Self::text_middle`] in the monospace face (`font-family: mono` on the web).
-    pub fn mono_text_middle(
-        &mut self,
-        x: f32,
-        middle_y: f32,
-        text: &str,
-        size: f32,
-        color: Rgba,
-        align: TextAlign,
-        weight: u16,
-    ) {
+    pub fn mono_text_middle(&mut self, x: f32, middle_y: f32, text: &str, style: TextStyle) {
         self.text_face(
             x,
             middle_y,
             text,
-            size,
-            color,
-            align,
-            weight,
+            style,
             orbital_canvas_base::packet::TextFamily::Mono,
         );
     }
@@ -422,12 +397,15 @@ impl<'a> Pen<'a> {
         x: f32,
         middle_y: f32,
         text: &str,
-        size: f32,
-        color: Rgba,
-        align: TextAlign,
-        weight: u16,
+        style: TextStyle,
         family: orbital_canvas_base::packet::TextFamily,
     ) {
+        let TextStyle {
+            size,
+            color,
+            align,
+            weight,
+        } = style;
         if text.is_empty() {
             return;
         }
@@ -567,16 +545,17 @@ impl Pen<'_> {
     /// inner discs toward a focal point, as a fraction of the radii (CSS `circle at 30% 30%`).
     pub fn radial_fade(
         &mut self,
-        cx: f32,
-        cy: f32,
-        rx: f32,
-        ry: f32,
-        rotation: f32,
+        oval: Oval,
         color: Rgba,
         stops: &[(f32, f32)],
         focus: (f32, f32),
     ) {
         const STEPS: usize = 14;
+        let Oval {
+            center: (cx, cy),
+            radii: (rx, ry),
+            rotation,
+        } = oval;
         let target = |t: f32| -> f32 {
             let mut prev = stops[0];
             if t <= prev.0 {
@@ -604,11 +583,11 @@ impl Pen<'_> {
             let (fx, fy) = (focus.0 * rx * (1.0 - t), focus.1 * ry * (1.0 - t));
             let (ox, oy) = (fx * cos - fy * sin, fx * sin + fy * cos);
             self.ellipse(
-                cx + ox,
-                cy + oy,
-                rx * t,
-                ry * t,
-                rotation,
+                Oval {
+                    center: (cx + ox, cy + oy),
+                    radii: (rx * t, ry * t),
+                    rotation,
+                },
                 Some(with_alpha(color, a * color[3])),
                 None,
             );

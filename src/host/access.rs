@@ -31,6 +31,128 @@ impl AccessAction {
     }
 }
 
+/// One semantic node as a host receives it. Positions are `f64`: the wire has always carried the `f32` widened.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SemanticEntry<'a> {
+    id: &'a str,
+    role: &'a str,
+    name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    checked: Option<bool>,
+    disabled: bool,
+    focused: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    caret: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selection_start: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selection_end: Option<usize>,
+    multiline: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    level: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    href: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expanded: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owner: Option<&'a str>,
+    order: f64,
+    rect: SemanticRect,
+}
+
+#[derive(serde::Serialize)]
+struct SemanticRect {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+impl<'a> From<&'a mappers::scene::SemanticNode> for SemanticEntry<'a> {
+    fn from(n: &'a mappers::scene::SemanticNode) -> Self {
+        SemanticEntry {
+            id: &n.id,
+            role: &n.role,
+            name: &n.name,
+            value: n.value.as_deref(),
+            checked: n.checked,
+            disabled: n.disabled,
+            focused: n.focused,
+            caret: n.caret,
+            selection_start: n.selection_start,
+            selection_end: n.selection_end,
+            multiline: n.multiline,
+            level: n.level,
+            href: n.href.as_deref(),
+            expanded: n.expanded,
+            owner: n.owner.as_deref(),
+            order: f64::from(n.reading_position()),
+            rect: SemanticRect {
+                x: f64::from(n.rect.x),
+                y: f64::from(n.rect.y),
+                w: f64::from(n.rect.w),
+                h: f64::from(n.rect.h),
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod semantic_entry_tests {
+    use super::*;
+
+    #[test]
+    fn a_semantic_entry_keeps_its_wire_bytes() {
+        let bare = mappers::scene::SemanticNode {
+            id: "a".into(),
+            role: "button".into(),
+            name: "Go".into(),
+            value: None,
+            checked: None,
+            disabled: false,
+            focused: true,
+            caret: None,
+            selection_start: None,
+            selection_end: None,
+            multiline: false,
+            level: None,
+            href: None,
+            expanded: None,
+            owner: None,
+            order: None,
+            rect: crate::packet::Rect { x: 1.0, y: 2.0, w: 3.0, h: 0.1 },
+            fixed: false,
+        };
+        let full = mappers::scene::SemanticNode {
+            value: Some("v".into()),
+            checked: Some(true),
+            caret: Some(1),
+            selection_start: Some(0),
+            selection_end: Some(1),
+            level: Some(2),
+            href: Some("/x".into()),
+            expanded: Some(false),
+            owner: Some("o".into()),
+            order: Some(5.0),
+            ..bare.clone()
+        };
+        let entries: Vec<SemanticEntry> = [&bare, &full].into_iter().map(SemanticEntry::from).collect();
+        assert_eq!(
+            serde_json::to_string(&entries).unwrap(),
+            concat!(
+                r#"[{"id":"a","role":"button","name":"Go","disabled":false,"focused":true,"multiline":false,"#,
+                r#""order":2.0,"rect":{"x":1.0,"y":2.0,"w":3.0,"h":0.10000000149011612}},"#,
+                r#"{"id":"a","role":"button","name":"Go","value":"v","checked":true,"disabled":false,"focused":true,"#,
+                r#""caret":1,"selectionStart":0,"selectionEnd":1,"multiline":false,"level":2,"href":"/x","#,
+                r#""expanded":false,"owner":"o","order":5.0,"rect":{"x":1.0,"y":2.0,"w":3.0,"h":0.10000000149011612}}]"#
+            )
+        );
+    }
+}
+
 impl SceneHost {
     /// A number that moves whenever [`Self::semantic_tree`] would answer differently (the nodes were replaced, or the
     /// page scrolled) and stays while it would not: a host reads the tree again only when this moves.
@@ -59,55 +181,9 @@ impl SceneHost {
         #[cfg(test)]
         self.semantic_json_builds
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let nodes: Vec<serde_json::Value> = self
-            .semantic_tree()
-            .iter()
-            .map(|n| {
-                let mut o = serde_json::Map::new();
-                o.insert("id".into(), n.id.clone().into());
-                o.insert("role".into(), n.role.clone().into());
-                o.insert("name".into(), n.name.clone().into());
-                if let Some(v) = &n.value {
-                    o.insert("value".into(), v.clone().into());
-                }
-                if let Some(c) = n.checked {
-                    o.insert("checked".into(), c.into());
-                }
-                o.insert("disabled".into(), n.disabled.into());
-                o.insert("focused".into(), n.focused.into());
-                if let Some(c) = n.caret {
-                    o.insert("caret".into(), c.into());
-                }
-                if let Some(c) = n.selection_start {
-                    o.insert("selectionStart".into(), c.into());
-                }
-                if let Some(c) = n.selection_end {
-                    o.insert("selectionEnd".into(), c.into());
-                }
-                o.insert("multiline".into(), n.multiline.into());
-                if let Some(l) = n.level {
-                    o.insert("level".into(), l.into());
-                }
-                if let Some(h) = &n.href {
-                    o.insert("href".into(), h.clone().into());
-                }
-                if let Some(e) = n.expanded {
-                    o.insert("expanded".into(), e.into());
-                }
-                if let Some(w) = &n.owner {
-                    o.insert("owner".into(), w.clone().into());
-                }
-                o.insert("order".into(), serde_json::json!(n.reading_position()));
-                o.insert(
-                    "rect".into(),
-                    serde_json::json!({
-                        "x": n.rect.x, "y": n.rect.y, "w": n.rect.w, "h": n.rect.h
-                    }),
-                );
-                serde_json::Value::Object(o)
-            })
-            .collect();
-        let json = serde_json::Value::Array(nodes).to_string();
+        let tree = self.semantic_tree();
+        let nodes: Vec<SemanticEntry> = tree.iter().map(SemanticEntry::from).collect();
+        let json = serde_json::to_string(&nodes).expect("strings, numbers and booleans serialize");
         *kept = Some((revision, json.clone()));
         json
     }

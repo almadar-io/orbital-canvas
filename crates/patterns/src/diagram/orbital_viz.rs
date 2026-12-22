@@ -4,7 +4,7 @@
 //! stacked translucent discs. The CSS pulse (sphere) and rotate (dumbbell, cloverleaf) animations
 //! are declared on the packet and played by the host clock.
 
-use super::draw::{frame, tint, Motion, Pen};
+use super::draw::{frame, tint, Motion, Oval, Pen, TextStyle};
 use super::props_str;
 use crate::learning::canvas::theme_for;
 use crate::scene::{Emit, MappedScene};
@@ -154,11 +154,11 @@ pub fn map(props: &Value, viewport: Option<(f32, f32)>) -> Result<MappedScene, C
     let (cx, cy) = (size / 2.0, size / 2.0);
 
     pen.radial_fade(
-        cx,
-        cy,
-        size * 0.4,
-        size * 0.4,
-        0.0,
+        Oval {
+            center: (cx, cy),
+            radii: (size * 0.4, size * 0.4),
+            rotation: 0.0,
+        },
         tint(color, 100.0),
         &[(0.0, 0.09), (0.7, 0.0)],
         (0.0, 0.0),
@@ -208,19 +208,13 @@ pub fn map(props: &Value, viewport: Option<(f32, f32)>) -> Result<MappedScene, C
             w / 2.0,
             size + 16.0 + 14.0,
             o.name,
-            18.0,
-            ink,
-            TextAlign::Center,
-            600,
+            TextStyle::new(18.0, ink, TextAlign::Center, 600),
         );
         pen.text_middle(
             w / 2.0,
             size + 16.0 + 28.0 + 10.0,
             &format!("Complexity: {} units", format_units(score)),
-            14.0,
-            quiet,
-            TextAlign::Center,
-            400,
+            TextStyle::new(14.0, quiet, TextAlign::Center, 400),
         );
     }
     if let Some(event) = props_str(props, "onClick").filter(|e| !e.is_empty()) {
@@ -291,21 +285,21 @@ fn sphere(pen: &mut Pen, o: &Orbital, size: f32, color: [f32; 4]) {
     let d = size * o.scale * 0.4;
     let (cx, cy, r) = (size / 2.0, size / 2.0, d / 2.0);
     pen.radial_fade(
-        cx,
-        cy,
-        r + size * 0.3,
-        r + size * 0.3,
-        0.0,
+        Oval {
+            center: (cx, cy),
+            radii: (r + size * 0.3, r + size * 0.3),
+            rotation: 0.0,
+        },
         color,
         &[(0.0, 0.0), (r / (r + size * 0.3), 0.3), (1.0, 0.0)],
         (0.0, 0.0),
     );
     pen.radial_fade(
-        cx,
-        cy,
-        r,
-        r,
-        0.0,
+        Oval {
+            center: (cx, cy),
+            radii: (r, r),
+            rotation: 0.0,
+        },
         color,
         &[(0.0, 0.87), (0.5, 0.53), (1.0, 0.27)],
         (-0.4, -0.4),
@@ -322,21 +316,21 @@ fn dumbbell(pen: &mut Pen, o: &Orbital, container: f32, size: f32, rotation: f32
         let (dx, dy) = (0.0, dir * (offset + lh / 2.0));
         let (lx, ly) = (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos);
         pen.radial_fade(
-            lx,
-            ly,
-            lw / 2.0 + size * 0.05,
-            lh / 2.0 + size * 0.05,
-            rotation,
+            Oval {
+                center: (lx, ly),
+                radii: (lw / 2.0 + size * 0.05, lh / 2.0 + size * 0.05),
+                rotation,
+            },
             color,
             &[(0.0, 0.0), (0.8, 0.25), (1.0, 0.0)],
             (0.0, 0.0),
         );
         pen.radial_fade(
-            lx,
-            ly,
-            lw / 2.0,
-            lh / 2.0,
-            rotation,
+            Oval {
+                center: (lx, ly),
+                radii: (lw / 2.0, lh / 2.0),
+                rotation,
+            },
             color,
             &[(0.0, 0.87), (0.7, 0.4), (1.0, 0.0)],
             (0.0, -dir * 0.4),
@@ -359,21 +353,21 @@ fn cloverleaf(pen: &mut Pen, o: &Orbital, size: f32, color: [f32; 4]) {
         let (lx, ly) = (cx + a.cos() * dist, cy + a.sin() * dist);
         let rot = i as f32 * step + 90.0;
         pen.radial_fade(
-            lx,
-            ly,
-            lw / 2.0 + size * 0.04,
-            lh / 2.0 + size * 0.04,
-            rot,
+            Oval {
+                center: (lx, ly),
+                radii: (lw / 2.0 + size * 0.04, lh / 2.0 + size * 0.04),
+                rotation: rot,
+            },
             color,
             &[(0.0, 0.0), (0.8, 0.25), (1.0, 0.0)],
             (0.0, 0.0),
         );
         pen.radial_fade(
-            lx,
-            ly,
-            lw / 2.0,
-            lh / 2.0,
-            rot,
+            Oval {
+                center: (lx, ly),
+                radii: (lw / 2.0, lh / 2.0),
+                rotation: rot,
+            },
             color,
             &[(0.0, 0.87), (0.8, 0.33), (1.0, 0.0)],
             (0.0, -0.2),

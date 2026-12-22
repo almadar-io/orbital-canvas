@@ -670,16 +670,15 @@ impl SharedDeviceRenderer {
                     let pass = self.particles.get_or_insert_with(|| {
                         crate::particles::ParticlePass::new(&device, format)
                     });
-                    match pass.prepare(
-                        &device,
+                    let run = crate::particles::ParticleRun {
                         source,
-                        *stride,
-                        *radius,
+                        stride: *stride,
+                        radius: *radius,
                         palette,
-                        *scale,
-                        *origin,
-                        (width as f32, height as f32),
-                    ) {
+                        scale: *scale,
+                        origin: *origin,
+                    };
+                    match pass.prepare(&device, run, (width as f32, height as f32)) {
                         Ok(prepared) => {
                             for buffer in &prepared.transient {
                                 self.keep(buffer);
@@ -893,10 +892,12 @@ impl SharedDeviceRenderer {
                             &from,
                             dst,
                             (read.width, read.height),
-                            *rotation,
-                            *opacity,
-                            (*flip_x, *flip_y),
-                            None,
+                            SpriteLook {
+                                rotation: *rotation,
+                                opacity: *opacity,
+                                flip: (*flip_x, *flip_y),
+                                tint: None,
+                            },
                             (width, height),
                         );
                         let bind_group =
@@ -932,10 +933,12 @@ impl SharedDeviceRenderer {
                         src,
                         dst,
                         (sprite.width, sprite.height),
-                        *rotation,
-                        *opacity,
-                        (*flip_x, *flip_y),
-                        *tint,
+                        SpriteLook {
+                            rotation: *rotation,
+                            opacity: *opacity,
+                            flip: (*flip_x, *flip_y),
+                            tint: *tint,
+                        },
                         (width, height),
                     );
                     draws.push(Draw::Sprite {

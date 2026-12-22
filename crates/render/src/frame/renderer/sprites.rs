@@ -73,13 +73,15 @@ impl SharedDeviceRenderer {
         let texture = crate::texture::upload_rgba(
             &self.device,
             &self.queue,
-            "game sprite sheet",
             &rgba,
             width,
             height,
-            wgpu::TextureFormat::Rgba8Unorm,
-            mip_levels,
-            wgpu::TextureUsages::TEXTURE_BINDING,
+            crate::texture::TextureSpec {
+                label: "game sprite sheet",
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                mip_levels,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            },
         );
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -122,13 +124,15 @@ impl SharedDeviceRenderer {
         crate::texture::upload_rgba(
             &self.device,
             &self.queue,
-            "game vector layer",
             rgba,
             width,
             height,
-            wgpu::TextureFormat::Rgba8Unorm,
-            1,
-            wgpu::TextureUsages::TEXTURE_BINDING,
+            crate::texture::TextureSpec {
+                label: "game vector layer",
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                mip_levels: 1,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            },
         )
     }
 

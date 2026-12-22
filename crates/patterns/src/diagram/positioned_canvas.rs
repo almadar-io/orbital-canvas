@@ -3,7 +3,7 @@
 //! selection and a drag moves the item (reported through `moveEvent` / `onMove`); a tap on the
 //! plan itself clears the selection.
 
-use super::draw::{frame, tint, Ink, Pen};
+use super::draw::{frame, tint, Ink, Pen, TextStyle};
 use super::{props_f32, props_str};
 use crate::learning::canvas::theme_for;
 use crate::scene::{Drag, Emit, Hit, MappedScene};
@@ -191,10 +191,12 @@ pub fn map(props: &Value, viewport: Option<(f32, f32)>) -> Result<MappedScene, C
         pen.tone("label"),
     );
     pen.rrect(
-        0.5,
-        0.5,
-        w - 1.0,
-        h - 1.0,
+        Rect {
+            x: 0.5,
+            y: 0.5,
+            w: w - 1.0,
+            h: h - 1.0,
+        },
         theme.corner,
         Some(ground),
         Some(&Ink::new(grid, 1.0)),
@@ -268,10 +270,12 @@ pub fn map(props: &Value, viewport: Option<(f32, f32)>) -> Result<MappedScene, C
                     Some(&Ink::new(primary, 2.0)),
                 ),
                 _ => pen.rrect(
-                    item_x - 3.0,
-                    item_y - 3.0,
-                    iw + 6.0,
-                    ih + 6.0,
+                    Rect {
+                        x: item_x - 3.0,
+                        y: item_y - 3.0,
+                        w: iw + 6.0,
+                        h: ih + 6.0,
+                    },
                     corner + 3.0,
                     None,
                     Some(&Ink::new(primary, 2.0)),
@@ -288,10 +292,12 @@ pub fn map(props: &Value, viewport: Option<(f32, f32)>) -> Result<MappedScene, C
                 Some(&ink_border),
             ),
             _ => pen.rrect(
-                item_x + HEAVY / 2.0,
-                item_y + HEAVY / 2.0,
-                iw - HEAVY,
-                ih - HEAVY,
+                Rect {
+                    x: item_x + HEAVY / 2.0,
+                    y: item_y + HEAVY / 2.0,
+                    w: iw - HEAVY,
+                    h: ih - HEAVY,
+                },
                 corner,
                 Some(fill),
                 Some(&ink_border),
@@ -328,29 +334,20 @@ pub fn map(props: &Value, viewport: Option<(f32, f32)>) -> Result<MappedScene, C
             lx,
             top + 10.0,
             &it.label,
-            14.0,
-            text_color,
-            TextAlign::Left,
-            600,
+            TextStyle::new(14.0, text_color, TextAlign::Left, 600),
         );
         pen.text_middle(
             item_x + iw / 2.0,
             top + 20.0 + 4.0 + 8.0,
             &caption,
-            12.0,
-            quiet,
-            TextAlign::Center,
-            400,
+            TextStyle::new(12.0, quiet, TextAlign::Center, 400),
         );
         if let Some(name) = server {
             pen.text_middle(
                 item_x + iw / 2.0,
                 top + 20.0 + 4.0 + 16.0 + 4.0 + 8.0,
                 &name,
-                12.0,
-                quiet,
-                TextAlign::Center,
-                400,
+                TextStyle::new(12.0, quiet, TextAlign::Center, 400),
             );
         }
         if is_selected {
@@ -405,12 +402,10 @@ fn badge(pen: &mut Pen, status: Status, right: f32, top: f32) {
     } else {
         tint(tone, 10.0)
     };
-    pen.rrect(x, top, bw, bh, bh / 2.0, Some(ground), None);
+    let badge = Rect { x, y: top, w: bw, h: bh };
+    pen.rrect(badge, bh / 2.0, Some(ground), None);
     pen.rrect(
-        x,
-        top,
-        bw,
-        bh,
+        badge,
         bh / 2.0,
         Some(base),
         Some(&Ink::new(tone, 1.0)),
@@ -419,10 +414,7 @@ fn badge(pen: &mut Pen, status: Status, right: f32, top: f32) {
         x + bw / 2.0,
         top + bh / 2.0,
         text,
-        12.0,
-        ink,
-        TextAlign::Center,
-        500,
+        TextStyle::new(12.0, ink, TextAlign::Center, 500),
     );
 }
 

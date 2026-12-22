@@ -4,11 +4,11 @@
 //! animations the host clock plays; each rest frame is the atom's static look, which is what the
 //! web draws with motion off.
 
-use super::draw::{frame, with_alpha, Ink, Motion, Pen};
+use super::draw::{frame, with_alpha, Ink, Motion, Oval, Pen, TextStyle};
 use super::{props_f32, props_str};
 use crate::learning::canvas::theme_for;
 use crate::scene::MappedScene;
-use orbital_canvas_base::packet::{Easing, Keyframe, TextAlign};
+use orbital_canvas_base::packet::{Easing, Keyframe, Rect, TextAlign};
 use orbital_canvas_map::error::CanvasSceneError;
 use serde_json::Value;
 use std::f32::consts::{FRAC_PI_2, TAU};
@@ -263,7 +263,15 @@ fn lobe(pen: &mut Pen, p: &Value, c: [f32; 4]) {
         let ink = Ink::new(col, 1.5);
         for dir in [-1.0f32, 1.0] {
             let (ex, ey) = rot(cx, cy + dir * sry);
-            pen.ellipse(ex, ey, srx, sry, rotation, None, Some(&ink));
+            pen.ellipse(
+                Oval {
+                    center: (ex, ey),
+                    radii: (srx, sry),
+                    rotation,
+                },
+                None,
+                Some(&ink),
+            );
         }
     }
 }
@@ -338,7 +346,7 @@ fn node(pen: &mut Pen, p: &Value, c: [f32; 4]) {
         pen.circle(x, y, r, Some(c), None);
     }
     if let Some(label) = props_str(p, "label").filter(|l| !l.is_empty()) {
-        pen.text(x, y + r + 14.0, label, LABEL_PX, c, TextAlign::Center, 400);
+        pen.text(x, y + r + 14.0, label, TextStyle::new(LABEL_PX, c, TextAlign::Center, 400));
     }
 }
 
@@ -409,7 +417,7 @@ fn ring(pen: &mut Pen, p: &Value, c: [f32; 4]) {
     }
     pen.circle(cx, cy, r, None, Some(&ink));
     if let Some(label) = props_str(p, "label").filter(|l| !l.is_empty()) {
-        pen.text(cx, cy - r - 6.0, label, LABEL_PX, c, TextAlign::Center, 400);
+        pen.text(cx, cy - r - 6.0, label, TextStyle::new(LABEL_PX, c, TextAlign::Center, 400));
     }
 }
 
@@ -478,10 +486,7 @@ fn stack(pen: &mut Pen, p: &Value, c: [f32; 4]) {
         let ly = y - li as f32 * 8.0;
         let lo = 0.3 + (li as f32 / (layers - 1) as f32) * 0.7;
         pen.rrect(
-            lx,
-            ly,
-            w,
-            h,
+            Rect { x: lx, y: ly, w, h },
             6.0,
             Some(with_alpha(c, lo)),
             Some(&Ink::new(with_alpha(c, lo * lo * 0.6), 1.0)),
@@ -491,10 +496,7 @@ fn stack(pen: &mut Pen, p: &Value, c: [f32; 4]) {
                 lx + w / 2.0,
                 ly + h / 2.0 + 4.0,
                 label,
-                10.0,
-                with_alpha(ground, lo),
-                TextAlign::Center,
-                400,
+                TextStyle::new(10.0, with_alpha(ground, lo), TextAlign::Center, 400),
             );
         }
     }
@@ -521,10 +523,12 @@ fn arrow(pen: &mut Pen, x1: f32, y: f32, x2: f32, scale: f32, c: [f32; 4]) {
 fn text_lines(pen: &mut Pen, x: f32, y: f32, s: f32, c: [f32; 4]) {
     for (i, w) in [28.0f32, 22.0, 26.0].into_iter().enumerate() {
         pen.rrect(
-            x,
-            y + i as f32 * 8.0 * s,
-            w * s,
-            3.0 * s,
+            Rect {
+                x,
+                y: y + i as f32 * 8.0 * s,
+                w: w * s,
+                h: 3.0 * s,
+            },
             1.5 * s,
             Some(with_alpha(c, 0.7 - i as f32 * 0.1)),
             None,
@@ -555,21 +559,25 @@ fn code_brackets(pen: &mut Pen, x: f32, y: f32, s: f32, c: [f32; 4]) {
 
 fn app_rect(pen: &mut Pen, x: f32, y: f32, s: f32, c: [f32; 4]) {
     let (w, h) = (22.0 * s, 20.0 * s);
-    pen.rrect(x, y, w, h, 4.0 * s, None, Some(&Ink::new(c, 2.0 * s)));
+    pen.rrect(Rect { x, y, w, h }, 4.0 * s, None, Some(&Ink::new(c, 2.0 * s)));
     pen.rrect(
-        x + 4.0 * s,
-        y + 4.0 * s,
-        w - 8.0 * s,
-        3.0 * s,
+        Rect {
+            x: x + 4.0 * s,
+            y: y + 4.0 * s,
+            w: w - 8.0 * s,
+            h: 3.0 * s,
+        },
         1.0 * s,
         Some(with_alpha(c, 0.5)),
         None,
     );
     pen.rrect(
-        x + 4.0 * s,
-        y + 10.0 * s,
-        (w - 8.0 * s) * 0.6,
-        3.0 * s,
+        Rect {
+            x: x + 4.0 * s,
+            y: y + 10.0 * s,
+            w: (w - 8.0 * s) * 0.6,
+            h: 3.0 * s,
+        },
         1.0 * s,
         Some(with_alpha(c, 0.3)),
         None,
@@ -603,10 +611,12 @@ fn morph(pen: &mut Pen, p: &Value, c: [f32; 4]) {
             pen.circle(x + r, mid_y, r, None, Some(&Ink::new(c, 2.0 * s)));
             arrow(pen, x + r + r + 2.0 * s, mid_y, square_start, s, c);
             pen.rrect(
-                square_start,
-                mid_y - r,
-                r * 2.0,
-                r * 2.0,
+                Rect {
+                    x: square_start,
+                    y: mid_y - r,
+                    w: r * 2.0,
+                    h: r * 2.0,
+                },
                 3.0 * s,
                 None,
                 Some(&Ink::new(c, 2.0 * s)),

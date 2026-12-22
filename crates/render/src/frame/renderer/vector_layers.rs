@@ -202,10 +202,7 @@ impl SharedDeviceRenderer {
                 h: lh as f32 / sy,
             },
             (lw, lh),
-            0.0,
-            opacity,
-            (false, false),
-            None,
+            SpriteLook { rotation: 0.0, opacity, flip: (false, false), tint: None },
             (width as u32, height as u32),
         );
         draws.push(Draw::Sprite {
@@ -384,10 +381,7 @@ impl SharedDeviceRenderer {
                 h: lh as f32 / ry_scale * scale,
             },
             (lw, lh),
-            0.0,
-            opacity,
-            (false, false),
-            None,
+            SpriteLook { rotation: 0.0, opacity, flip: (false, false), tint: None },
             (width as u32, height as u32),
         );
         draws.push(Draw::Sprite {

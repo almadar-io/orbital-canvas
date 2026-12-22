@@ -3,7 +3,7 @@
 //! page without WebGPU gets a WebGL2 device of the canvas's own: scenes draw, GPU drawables are refused there.
 
 use crate::mappers::canvas_scene3d::{scene_from_canvas_node_with_preview, SceneTheme};
-use crate::scene3d::{Button, Pick, Scene3D, Scene3DView};
+use crate::scene3d::{Button, Pick, Released, Scene3D, Scene3DView};
 use std::sync::Arc;
 
 pub(crate) struct Opened {
@@ -137,19 +137,6 @@ pub struct WebCanvas3D {
     epoch_ms: Option<f64>,
     reduced_motion: bool,
     hover: Option<(f32, f32)>,
-}
-
-/// What a pointer release did, for the host to emit.
-pub enum Released {
-    Pick(Pick),
-    Select(Option<String>),
-    Move {
-        id: String,
-        x: i64,
-        y: i64,
-    },
-    /// A click on a learning canvas's mesh: the pattern's `{ id, index }` payload.
-    Shape(serde_json::Value),
 }
 
 impl WebCanvas3D {
@@ -426,8 +413,8 @@ impl WebCanvas3D {
                         .map_err(|e| e.to_string())?,
                 ))
             }
-            Some(crate::scene3d::view::Release::Pick(pick)) => Some(Released::Pick(pick)),
-            Some(crate::scene3d::view::Release::Select { id }) => Some(Released::Select(id)),
+            Some(crate::scene3d::view::Release::Pick(pick)) => Some(pick.into()),
+            Some(crate::scene3d::view::Release::Select { id }) => Some(Released::Select { id }),
             Some(crate::scene3d::view::Release::Move { id, x, y }) => {
                 Some(Released::Move { id, x, y })
             }

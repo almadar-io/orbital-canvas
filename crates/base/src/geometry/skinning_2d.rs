@@ -197,6 +197,22 @@ pub fn triangle_affine(src: [[f64; 2]; 3], dst: [[f64; 2]; 3]) -> Option<Affine2
     Some([x[0], y[0], x[1], y[1], x[2], y[2]])
 }
 
+/// [`vertex_bounds`] as a host receives it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VertexBounds {
+    pub min_x: f64,
+    pub min_y: f64,
+    pub max_x: f64,
+    pub max_y: f64,
+}
+
+impl From<[f64; 4]> for VertexBounds {
+    fn from([min_x, min_y, max_x, max_y]: [f64; 4]) -> Self {
+        VertexBounds { min_x, min_y, max_x, max_y }
+    }
+}
+
 pub fn vertex_bounds(points: &[[f64; 2]]) -> Option<[f64; 4]> {
     let first = *points.first()?;
     Some(
@@ -242,6 +258,19 @@ mod tests {
             pivot: [0.0, 0.0],
             tip: [1.0, 0.0],
         }
+    }
+
+    #[test]
+    fn vertex_bounds_keep_their_wire_bytes() {
+        let bounds = vertex_bounds(&[[1.0, 2.0], [-3.0, 4.0], [0.0, -1.0]]).map(VertexBounds::from);
+        assert_eq!(
+            serde_json::to_string(&bounds).unwrap(),
+            r#"{"minX":-3.0,"minY":-1.0,"maxX":1.0,"maxY":4.0}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&vertex_bounds(&[]).map(VertexBounds::from)).unwrap(),
+            "null"
+        );
     }
 
     #[test]

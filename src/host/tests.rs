@@ -3004,11 +3004,12 @@ fn pairs(touches: &[(i64, f32, f32)]) -> serde_json::Value {
 #[test]
 fn a_touch_reports_pointer_kind_touch_and_a_mouse_reports_mouse() {
     let mut r = pointer_host(vec![region("a", 0.0, 0.0, 100.0, 100.0, 0.0)]);
-    r.input_pointer_of("touch-down", 10.0, 10.0, 0, None, 1, PointerKind::Touch);
+    let finger_pointer = PointerSource { id: 1, kind: PointerKind::Touch };
+    r.input_pointer_of("touch-down", 10.0, 10.0, 0, None, finger_pointer);
     let finger = r.take_scene_events();
     assert!(!finger.is_empty());
     assert!(finger.iter().all(|e| e.payload["pointerKind"] == "touch"));
-    r.input_pointer_of("touch-up", 10.0, 10.0, 0, None, 1, PointerKind::Touch);
+    r.input_pointer_of("touch-up", 10.0, 10.0, 0, None, finger_pointer);
     r.take_scene_events();
     let mouse = touch(&mut r, "touch-down", 20.0, 20.0, 1);
     assert!(mouse.iter().all(|e| e.payload["pointerKind"] == "mouse"));
