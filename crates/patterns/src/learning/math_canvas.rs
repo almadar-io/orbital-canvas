@@ -606,7 +606,7 @@ pub fn map(props: &Value, viewport: Option<(f32, f32)>) -> Result<MappedScene, C
         });
         let (xf, _, _) = canvas::fit(spec.width, spec.height, viewport);
         let resolve = |c: &str| css_of(theme.mark_color(Some(c), "ink"));
-        scene.packet.draw_commands.extend(paint_drawables(
+        scene.packet.draw_commands.make_mut().extend(paint_drawables(
             drawables,
             &projector,
             &resolve,

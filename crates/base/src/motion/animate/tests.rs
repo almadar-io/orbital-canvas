@@ -1275,7 +1275,7 @@ fn moving_a_scaled_layer_keeps_it_whole_and_rotating_it_bakes_it() {
     assert_eq!(json(commands), json(&[circle(10.0)]));
     let mut turned = frame.draw_commands.clone();
     transform_group_commands(
-        &mut turned,
+        turned.make_mut(),
         Vec2 { x: 70.0, y: 70.0 },
         Vec2::default(),
         1.0,
@@ -1383,7 +1383,7 @@ fn a_kept_frame_resolved_in_place_is_the_fresh_resolution_at_every_time() {
         if let Some(progress) = a.progress_at(1500.0, 0.0, 0.0) {
             let x = Xform::new(a, a.sample_progress(progress));
             play_range(
-                &mut unrestored.draw_commands,
+                unrestored.draw_commands.make_mut(),
                 &a.path,
                 a.first,
                 a.end,

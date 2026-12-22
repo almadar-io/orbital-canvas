@@ -79,7 +79,7 @@ pub fn stamp_since(commands: &mut [DrawCommand], epoch_ms: f64) {
             | DrawCommand::Faded { commands, .. }
             | DrawCommand::ClipGroup { commands, .. } => stamp_since(commands, epoch_ms),
             DrawCommand::Target { commands, .. } if stale_since(commands, epoch_ms) => {
-                stamp_since(commands, epoch_ms)
+                stamp_since(commands.make_mut(), epoch_ms)
             }
             _ => {}
         }
@@ -627,7 +627,7 @@ mod tests {
     }
 
     #[test]
-    fn target_commands_shared_by_a_cloned_target() {
+    fn mutating_a_shared_commands_list_requires_make_mut_and_unshares() {
         let original = target("t", vec![sprite("a.png"), sprite("b.png")]);
         let mut copy = original.clone();
         let (DrawCommand::Target { commands: kept, .. }, DrawCommand::Target { commands, .. }) =
@@ -636,7 +636,7 @@ mod tests {
             panic!("targets");
         };
         assert!(kept.shares_with(commands), "a clone holds the one list");
-        commands.push(sprite("c.png"));
+        commands.make_mut().push(sprite("c.png"));
         assert!(
             !kept.shares_with(commands),
             "control: a write copies the list first"

@@ -3,6 +3,7 @@
 
 use orbital_canvas_base::color::parse_css_color;
 use serde_json::Value;
+use std::borrow::Cow;
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct EmitterError {
@@ -16,7 +17,8 @@ const MAX_STRETCH: f64 = 8.0;
 
 struct Spec<'a> {
     position: &'a Value,
-    template: &'a Value,
+    template: &'a [Value],
+    colors: Option<Vec<[f32; 4]>>,
     rate: f64,
     burst: u64,
     lifetime: f64,
@@ -108,7 +110,7 @@ fn spec(node: &Value) -> Result<Spec<'_>, EmitterError> {
         .ok_or_else(|| err("position", "a draw-emitter needs position {x, y}"))?;
     let template = node
         .get("template")
-        .filter(|t| t.is_array())
+        .and_then(Value::as_array)
         .ok_or_else(|| err("template", "a draw-emitter needs a template list"))?;
     let lifetime = number(node, "lifetime")?
         .filter(|l| *l > 0.0)
@@ -141,15 +143,19 @@ fn spec(node: &Value) -> Result<Spec<'_>, EmitterError> {
             }
         }
     }
-    if let Some(colors) = over.get("color").filter(|v| !v.is_null()) {
-        let parsed = colors.as_array().filter(|a| !a.is_empty()).is_some_and(|a| {
-            a.iter()
-                .all(|c| c.as_str().and_then(parse_css_color).is_some())
-        });
-        if !parsed {
-            return Err(err("over", "`color` is a non-empty list of css colours"));
-        }
-    }
+    let colors = match over.get("color").filter(|v| !v.is_null()) {
+        None => None,
+        Some(list) => Some(
+            list.as_array()
+                .filter(|a| !a.is_empty())
+                .and_then(|a| {
+                    a.iter()
+                        .map(|c| c.as_str().and_then(parse_css_color))
+                        .collect::<Option<Vec<_>>>()
+                })
+                .ok_or_else(|| err("over", "`color` is a non-empty list of css colours"))?,
+        ),
+    };
     let area = match node.get("area").filter(|v| !v.is_null()) {
         None => None,
         Some(a) => {
@@ -191,6 +197,7 @@ fn spec(node: &Value) -> Result<Spec<'_>, EmitterError> {
     Ok(Spec {
         position,
         template,
+        colors,
         rate,
         burst: burst as u64,
         lifetime,
@@ -247,54 +254,71 @@ fn sample_color(colors: &[[f32; 4]], age: f64) -> [f32; 4] {
     std::array::from_fn(|c| colors[i][c] + (colors[i + 1][c] - colors[i][c]) * f)
 }
 
-/// Each sprite under `items` starts its animation at frame 0 at birth (`clockMs` is the particle's age); the
-/// particle's colour tints its sprites and text and fills its shapes.
-fn decorate(items: &mut Value, tint: Option<&str>, clock_ms: f64) {
-    match items {
-        Value::Array(list) => list.iter_mut().for_each(|i| decorate(i, tint, clock_ms)),
-        Value::Object(node) => {
-            if node.get("type").and_then(Value::as_str) == Some("draw-sprite") {
-                if let Some(tint) = tint {
-                    node.insert("tint".into(), Value::String(tint.to_owned()));
-                }
-                node.entry("clockMs").or_insert_with(|| clock_ms.into());
-            }
-            if node.get("type").and_then(Value::as_str) == Some("draw-shape") {
-                if let Some(tint) = tint {
-                    node.insert("fill".into(), Value::String(tint.to_owned()));
-                }
-            }
-            if node.get("type").and_then(Value::as_str) == Some("draw-text") {
-                if let Some(tint) = tint {
-                    node.insert("color".into(), Value::String(tint.to_owned()));
-                }
-            }
-            if let Some(children) = node.get_mut("items") {
-                decorate(children, tint, clock_ms);
+/// Each sprite under `node` starts its animation at frame 0 at birth (`clockMs` is the particle's age); the
+/// particle's colour tints its sprites and text and fills its shapes; `stretch` lengthens each shape's `radiusX`
+/// and `width` (the template's local x, along the velocity once aligned). A subtree nothing changes stays borrowed.
+fn decorate<'a>(
+    node: &'a Value,
+    tint: Option<&str>,
+    clock_ms: f64,
+    stretch: Option<f64>,
+) -> Cow<'a, Value> {
+    match node {
+        Value::Array(list) => {
+            let list: Vec<Cow<Value>> = list
+                .iter()
+                .map(|i| decorate(i, tint, clock_ms, stretch))
+                .collect();
+            if list.iter().all(|i| matches!(i, Cow::Borrowed(_))) {
+                Cow::Borrowed(node)
+            } else {
+                Cow::Owned(Value::Array(list.into_iter().map(Cow::into_owned).collect()))
             }
         }
-        _ => {}
+        Value::Object(map) => {
+            let mut set: Vec<(&str, Value)> = Vec::new();
+            match map.get("type").and_then(Value::as_str) {
+                Some("draw-sprite") => {
+                    set.extend(tint.map(|t| ("tint", t.into())));
+                    if !map.contains_key("clockMs") {
+                        set.push(("clockMs", clock_ms.into()));
+                    }
+                }
+                Some("draw-shape") => {
+                    set.extend(tint.map(|t| ("fill", t.into())));
+                    if let Some(factor) = stretch {
+                        for key in ["radiusX", "width"] {
+                            if let Some(v) = map.get(key).and_then(Value::as_f64) {
+                                set.push((key, (v * factor).into()));
+                            }
+                        }
+                    }
+                }
+                Some("draw-text") => set.extend(tint.map(|t| ("color", t.into()))),
+                _ => {}
+            }
+            if let Some(Cow::Owned(children)) = map
+                .get("items")
+                .map(|c| decorate(c, tint, clock_ms, stretch))
+            {
+                set.push(("items", children));
+            }
+            if set.is_empty() {
+                return Cow::Borrowed(node);
+            }
+            let mut owned = map.clone();
+            owned.extend(set.into_iter().map(|(k, v)| (k.to_owned(), v)));
+            Cow::Owned(Value::Object(owned))
+        }
+        _ => Cow::Borrowed(node),
     }
 }
 
-/// Lengthens each shape's `radiusX` and `width` (the template's local x, along the velocity once aligned) by `factor`.
-fn stretch_x(items: &mut Value, factor: f64) {
-    match items {
-        Value::Array(list) => list.iter_mut().for_each(|i| stretch_x(i, factor)),
-        Value::Object(node) => {
-            if node.get("type").and_then(Value::as_str) == Some("draw-shape") {
-                for key in ["radiusX", "width"] {
-                    if let Some(v) = node.get(key).and_then(Value::as_f64) {
-                        node.insert(key.into(), (v * factor).into());
-                    }
-                }
-            }
-            if let Some(children) = node.get_mut("items") {
-                stretch_x(children, factor);
-            }
-        }
-        _ => {}
-    }
+/// One live particle: a `draw-group` without its `items`, and the template nodes it paints.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Particle<'a> {
+    pub group: Value,
+    pub items: Vec<Cow<'a, Value>>,
 }
 
 fn track_ease(spec: &Spec, key: &str) -> Ease {
@@ -305,7 +329,7 @@ fn track_ease(spec: &Spec, key: &str) -> Ease {
         .unwrap_or(Ease::Linear)
 }
 
-fn particle(spec: &Spec, index: u64, age: f64) -> Value {
+fn particle<'a>(spec: &Spec<'a>, index: u64, age: f64) -> Particle<'a> {
     let angle = spec.spread[0] + (spec.spread[1] - spec.spread[0]) * unit(spec.seed, index, 1);
     let speed = spec.speed[0] + (spec.speed[1] - spec.speed[0]) * unit(spec.seed, index, 2);
     let (ox, oy) = match spec.area {
@@ -339,38 +363,32 @@ fn particle(spec: &Spec, index: u64, age: f64) -> Value {
         + angle.sin() * speed * travel
         + 0.5 * spec.gravity * age * age;
     let u = age / spec.lifetime;
-    let tint = spec
-        .over
-        .get("color")
-        .and_then(Value::as_array)
-        .map(|list| {
-            let colors: Vec<[f32; 4]> = list
-                .iter()
-                .filter_map(|c| c.as_str().and_then(parse_css_color))
-                .collect();
-            let [r, g, b, a] = sample_color(&colors, track_ease(spec, "color").apply(u));
-            format!("rgba({},{},{},{})", r * 255.0, g * 255.0, b * 255.0, a)
-        });
+    let tint = spec.colors.as_deref().map(|colors| {
+        let [r, g, b, a] = sample_color(colors, track_ease(spec, "color").apply(u));
+        format!("rgba({},{},{},{})", r * 255.0, g * 255.0, b * 255.0, a)
+    });
     let jitter = spec
         .size_jitter
         .map_or(1.0, |[lo, hi]| lo + (hi - lo) * unit(spec.seed, index, 5));
-    let mut items = spec.template.clone();
-    decorate(&mut items, tint.as_deref(), age * 1000.0);
-    if spec.stretch > 0.0 {
-        stretch_x(&mut items, (1.0 + spec.stretch * vx.hypot(vy)).min(MAX_STRETCH));
-    }
+    let stretch = (spec.stretch > 0.0)
+        .then(|| (1.0 + spec.stretch * vx.hypot(vy)).min(MAX_STRETCH));
+    let items = spec
+        .template
+        .iter()
+        .map(|item| decorate(item, tint.as_deref(), age * 1000.0, stretch))
+        .collect();
     let heading = if spec.align { vy.atan2(vx) } else { 0.0 };
-    serde_json::json!({
+    let group = serde_json::json!({
         "type": "draw-group",
         "position": {"x": x, "y": y},
         "scale": sample(spec.over.get("scale"), track_ease(spec, "scale").apply(u), 1.0) * jitter,
         "rotate": heading + sample(spec.over.get("rotate"), track_ease(spec, "rotate").apply(u), 0.0),
         "opacity": sample(spec.over.get("opacity"), track_ease(spec, "opacity").apply(u), 1.0),
-        "items": items,
-    })
+    });
+    Particle { group, items }
 }
 
-pub(crate) fn expand(node: &Value, epoch_now_ms: f64) -> Result<Vec<Value>, EmitterError> {
+pub(crate) fn expand(node: &Value, epoch_now_ms: f64) -> Result<Vec<Particle<'_>>, EmitterError> {
     let spec = spec(node)?;
     let t = local_seconds(&spec, epoch_now_ms);
     let mut out = Vec::new();
@@ -595,7 +613,29 @@ mod tests {
     }
 
     fn born(node: &Value, at_ms: f64) -> Value {
-        expand(node, at_ms).unwrap().remove(0)
+        let particle = expand(node, at_ms).unwrap().remove(0);
+        let mut group = particle.group;
+        group["items"] = particle.items.into_iter().map(Cow::into_owned).collect();
+        group
+    }
+
+    #[test]
+    fn particles_share_one_parsed_colour_list() {
+        let node = emitter(json!({"rate": 0, "burst": 2, "over": {"color": ["#ff0000", "#0000ff"]}}));
+        let parsed = spec(&node).unwrap();
+        assert_eq!(
+            parsed.colors.as_deref(),
+            Some(&[[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]][..])
+        );
+        assert!(spec(&emitter(json!({}))).unwrap().colors.is_none(), "control: no color, no list");
+    }
+
+    #[test]
+    fn an_untouched_template_node_is_borrowed_and_control_a_tinted_one_is_copied() {
+        let plain = emitter(json!({"rate": 0, "burst": 1}));
+        assert!(matches!(expand(&plain, 0.0).unwrap()[0].items[0], Cow::Borrowed(_)));
+        let tinted = emitter(json!({"rate": 0, "burst": 1, "over": {"color": ["#ff0000"]}}));
+        assert!(matches!(expand(&tinted, 0.0).unwrap()[0].items[0], Cow::Owned(_)));
     }
 
     #[test]
@@ -642,8 +682,8 @@ mod tests {
                 .iter()
                 .map(|p| {
                     (
-                        p["position"]["x"].as_f64().unwrap(),
-                        p["position"]["y"].as_f64().unwrap(),
+                        p.group["position"]["x"].as_f64().unwrap(),
+                        p.group["position"]["y"].as_f64().unwrap(),
                     )
                 })
                 .collect::<Vec<_>>()
@@ -707,7 +747,7 @@ mod tests {
     fn size_jitter_is_deterministic_and_in_range() {
         let sizes = || {
             let n = emitter(json!({"rate": 0, "burst": 40, "sizeJitter": [0.5, 2.0]}));
-            expand(&n, 0.0).unwrap().iter().map(|p| p["scale"].as_f64().unwrap()).collect::<Vec<_>>()
+            expand(&n, 0.0).unwrap().iter().map(|p| p.group["scale"].as_f64().unwrap()).collect::<Vec<_>>()
         };
         let a = sizes();
         assert_eq!(a, sizes());

@@ -168,7 +168,7 @@ impl SceneHost {
         frame.scroll = 0.0;
         frame.time_ms = self.scene_time();
         if self.epoch_clock_ms > 0.0 {
-            crate::targets::stamp_since(&mut frame.draw_commands, self.epoch_clock_ms);
+            crate::targets::stamp_since(frame.draw_commands.make_mut(), self.epoch_clock_ms);
         }
         frame.pointer = self.pointer.map(|(x, y)| packet::Vec2 { x, y });
         Some(draw(frame))
@@ -186,7 +186,7 @@ impl SceneHost {
                 let Ok(scene) = live.scene_at(self.epoch_clock_ms) else {
                     continue;
                 };
-                replace_target_scene(&mut packet.draw_commands, &live.id, scene);
+                replace_target_scene(packet.draw_commands.make_mut(), &live.id, scene);
             }
         }
         Some(packet)
@@ -265,7 +265,7 @@ impl SceneHost {
                 .iter()
                 .any(|c| matches!(c, DrawCommand::Scene3D { .. }))
             {
-                for command in &mut packet.draw_commands {
+                for command in packet.draw_commands.make_mut() {
                     if let DrawCommand::Scene3D { scene } = command {
                         scene.camera = camera;
                     }
@@ -293,7 +293,7 @@ impl SceneHost {
         if self.epoch_clock_ms > 0.0
             && crate::targets::stale_since(&packet.draw_commands, self.epoch_clock_ms)
         {
-            crate::targets::stamp_since(&mut packet.draw_commands, self.epoch_clock_ms);
+            crate::targets::stamp_since(packet.draw_commands.make_mut(), self.epoch_clock_ms);
         }
         packet.pointer = self.pointer.map(|(x, y)| packet::Vec2 { x, y });
         packet.scrolled(offset)
@@ -530,7 +530,7 @@ fn replace_in(
             DrawCommand::Target {
                 commands, content, ..
             } if holds_target(commands, id) => {
-                if replace_in(commands, id, scene) {
+                if replace_in(commands.make_mut(), id, scene) {
                     *content = None;
                     return true;
                 }

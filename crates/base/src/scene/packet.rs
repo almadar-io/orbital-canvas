@@ -13,7 +13,7 @@ pub enum ParticleSource {
 }
 
 /// A packet's ordered draw commands, shared between packets: a clone is a reference count, a read
-/// is a slice read, and a write copies the list first only when another packet still holds it.
+/// is a slice read, and [`Commands::make_mut`] copies the list first only when another packet still holds it.
 #[derive(Debug, Clone, Default)]
 pub struct Commands(std::sync::Arc<Vec<DrawCommand>>);
 
@@ -22,18 +22,17 @@ impl Commands {
     pub fn shares_with(&self, other: &Commands) -> bool {
         std::sync::Arc::ptr_eq(&self.0, &other.0)
     }
+
+    /// The list for writing, copied first when it is shared.
+    pub fn make_mut(&mut self) -> &mut Vec<DrawCommand> {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
 }
 
 impl std::ops::Deref for Commands {
     type Target = Vec<DrawCommand>;
     fn deref(&self) -> &Vec<DrawCommand> {
         &self.0
-    }
-}
-
-impl std::ops::DerefMut for Commands {
-    fn deref_mut(&mut self) -> &mut Vec<DrawCommand> {
-        std::sync::Arc::make_mut(&mut self.0)
     }
 }
 
@@ -68,14 +67,6 @@ impl<'a> IntoIterator for &'a Commands {
     type IntoIter = std::slice::Iter<'a, DrawCommand>;
     fn into_iter(self) -> Self::IntoIter {
         self.0.iter()
-    }
-}
-
-impl<'a> IntoIterator for &'a mut Commands {
-    type Item = &'a mut DrawCommand;
-    type IntoIter = std::slice::IterMut<'a, DrawCommand>;
-    fn into_iter(self) -> Self::IntoIter {
-        std::sync::Arc::make_mut(&mut self.0).iter_mut()
     }
 }
 

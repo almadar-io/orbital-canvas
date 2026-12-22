@@ -1103,7 +1103,7 @@ fn play_range(
             commands, content, ..
         }) => {
             *content = None;
-            play_range(commands, rest, first, end, f)
+            play_range(commands.make_mut(), rest, first, end, f)
         }
         Some(DrawCommand::SdfBlend {
             first: a,
@@ -1148,7 +1148,7 @@ impl GameRenderPacket {
             0.0,
             1.0,
         );
-        for (i, command) in self.draw_commands.iter_mut().enumerate() {
+        for (i, command) in self.draw_commands.make_mut().iter_mut().enumerate() {
             if !self
                 .pinned
                 .iter()
@@ -1190,7 +1190,7 @@ impl GameRenderPacket {
     ) {
         for a in &self.animations {
             restore_range(
-                &mut kept.draw_commands,
+                kept.draw_commands.make_mut(),
                 &self.draw_commands,
                 &a.path,
                 a.first,
@@ -1215,7 +1215,7 @@ impl GameRenderPacket {
             let x = Xform::new(a, a.sample_progress(progress));
             let outline = a.morph_at(progress).map(|c| crate::morph::segments(&c));
             play_range(
-                &mut kept.draw_commands,
+                kept.draw_commands.make_mut(),
                 &a.path,
                 a.first,
                 a.end,
@@ -1253,7 +1253,7 @@ impl GameRenderPacket {
             let x = Xform::new(a, a.sample_progress(progress));
             let outline = a.morph_at(progress).map(|c| crate::morph::segments(&c));
             play_range(
-                &mut out.draw_commands,
+                out.draw_commands.make_mut(),
                 &a.path,
                 a.first,
                 a.end,

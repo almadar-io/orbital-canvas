@@ -1019,6 +1019,7 @@ fn walk_paint(
             let start = out.len();
             paint_group(
                 node,
+                items(node),
                 projector,
                 to_screen,
                 zoom,
@@ -1035,8 +1036,9 @@ fn walk_paint(
             let particles = crate::emitter::expand(node, epoch_now_ms)
                 .map_err(|e| invalid(e.field, e.detail))?;
             for particle in &particles {
-                walk(
-                    particle,
+                paint_group(
+                    &particle.group,
+                    &particle.items,
                     projector,
                     to_screen,
                     zoom,

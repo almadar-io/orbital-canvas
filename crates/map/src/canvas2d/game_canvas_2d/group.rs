@@ -2,8 +2,9 @@
 
 use super::*;
 
-pub(super) fn paint_group(
+pub(super) fn paint_group<C: std::borrow::Borrow<Value>>(
     node: &Value,
+    children: &[C],
     projector: &Projector,
     to_screen: &dyn Fn(f32, f32) -> (f32, f32),
     zoom: f32,
@@ -56,9 +57,8 @@ pub(super) fn paint_group(
         hits: hits_start,
         semantic: semantic_start,
     };
-    let children = items(node);
-    for index in z_order(children.iter()) {
-        let child = &children[index];
+    for index in z_order(children.iter().map(<C as std::borrow::Borrow<Value>>::borrow)) {
+        let child: &Value = children[index].borrow();
         super::drawable_cache::paint_child(child, index, gathered, out, &mut |gathered, out| {
             walk(child, projector, to_screen, zoom, epoch_now_ms, gathered, out)
         })?;

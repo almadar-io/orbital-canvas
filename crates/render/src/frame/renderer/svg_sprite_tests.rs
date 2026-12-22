@@ -326,7 +326,7 @@ const HALF_ALPHA_BLACK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width
 
 fn tinted_packet(url: &str, tint: Option<[f32; 4]>) -> GameRenderPacket {
     let mut packet = sprite_packet(url, 8.0);
-    if let Some(DrawCommand::Sprite { tint: slot, .. }) = packet.draw_commands.first_mut() {
+    if let Some(DrawCommand::Sprite { tint: slot, .. }) = packet.draw_commands.make_mut().first_mut() {
         *slot = tint;
     }
     packet
