@@ -9,7 +9,6 @@
 
 use orbital_canvas_base::packet::DrawCommand;
 use orbital_canvas_paint::vector::{self, FontId};
-use wgpu::util::DeviceExt;
 
 const SHADER: &str = include_str!("glyph_atlas.wgsl");
 const PAGE_SIZE: u32 = 1024;

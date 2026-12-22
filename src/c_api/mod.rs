@@ -402,7 +402,7 @@ pub unsafe extern "C" fn orbital_canvas_take_events(renderer: *mut Canvas) -> *m
         let events: Vec<crate::QueuedEvent> = (*renderer)
             .take_scene_events()
             .into_iter()
-            .map(crate::QueuedEvent::from)
+            .map(crate::queued_event)
             .collect();
         let Ok(text) = serde_json::to_string(&events) else {
             return ptr::null_mut();

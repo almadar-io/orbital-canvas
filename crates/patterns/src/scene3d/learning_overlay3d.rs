@@ -6,7 +6,8 @@
 use crate::learning;
 use orbital_canvas_base::packet::DrawCommand;
 use orbital_canvas_map::error::CanvasSceneError;
-use serde_json::{json, Map, Value};
+use orbital_core_base::canvas_wire::ShapeClick;
+use serde_json::{Map, Value};
 
 type Fields = Map<String, Value>;
 
@@ -68,7 +69,7 @@ pub fn learning_overlay_2d(
 /// `get3DClickPayload`: `{ id, index }` where `index` is the item's place in its vocabulary list (`-1` when no
 /// item carries the id). Physics maps `vectors3d` then `bodies`, biology `helix3d.rungs` then `nodes` (a body or
 /// node wins an id it shares), chemistry `atoms`.
-pub fn learning_click_payload(node: &Value, id: &str) -> Result<Value, CanvasSceneError> {
+pub fn learning_click_payload(node: &Value, id: &str) -> Result<ShapeClick, CanvasSceneError> {
     let (pattern, f) = fields(node)?;
     let lists: Vec<(String, &Value)> = match pattern {
         "physics-canvas" => vec![
@@ -103,7 +104,7 @@ pub fn learning_click_payload(node: &Value, id: &str) -> Result<Value, CanvasSce
             }
         }
     }
-    Ok(json!({ "id": id, "index": index }))
+    Ok(ShapeClick { id: id.to_string(), index })
 }
 
 fn bad(field: &str, detail: impl std::fmt::Display) -> CanvasSceneError {
@@ -116,6 +117,11 @@ fn bad(field: &str, detail: impl std::fmt::Display) -> CanvasSceneError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    fn click(id: &str, index: i64) -> ShapeClick {
+        ShapeClick { id: id.into(), index }
+    }
 
     #[test]
     fn readouts_and_meters_paint_over_the_scene_without_the_ground_and_control_none_paints_nothing()
@@ -163,15 +169,15 @@ mod tests {
             "bodies": [{"id": "a"}, {"id": "b"}, {"id": "shared"}]});
         assert_eq!(
             learning_click_payload(&node, "shared").unwrap(),
-            json!({"id": "shared", "index": 2})
+            click("shared", 2)
         );
         assert_eq!(
             learning_click_payload(&node, "x").unwrap(),
-            json!({"id": "x", "index": 0})
+            click("x", 0)
         );
         assert_eq!(
             learning_click_payload(&node, "hx-a-3").unwrap(),
-            json!({"id": "hx-a-3", "index": -1})
+            click("hx-a-3", -1)
         );
     }
 
@@ -179,10 +185,10 @@ mod tests {
     fn biology_maps_rungs_then_nodes_and_chemistry_atoms_and_control_a_bad_list_names_its_field() {
         let bio = json!({"type": "biology-canvas", "helix3d": {"rungs": [{"id": "r0"}, {"id": "n"}]},
             "nodes": [{"id": "n"}]});
-        assert_eq!(learning_click_payload(&bio, "r0").unwrap()["index"], 0);
-        assert_eq!(learning_click_payload(&bio, "n").unwrap()["index"], 0);
+        assert_eq!(learning_click_payload(&bio, "r0").unwrap().index, 0);
+        assert_eq!(learning_click_payload(&bio, "n").unwrap().index, 0);
         let chem = json!({"type": "chemistry-canvas", "atoms": [{"id": "o"}, {"id": "h1"}]});
-        assert_eq!(learning_click_payload(&chem, "h1").unwrap()["index"], 1);
+        assert_eq!(learning_click_payload(&chem, "h1").unwrap().index, 1);
         let broken = json!({"type": "chemistry-canvas", "atoms": {"id": "o"}});
         assert!(matches!(
             learning_click_payload(&broken, "o"),

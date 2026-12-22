@@ -3,17 +3,9 @@
 use super::*;
 
 /// One queued scene event as a host receives it.
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub struct QueuedEvent {
-    pub event: String,
-    pub payload: serde_json::Value,
-}
-
-impl From<mappers::scene::Emit> for QueuedEvent {
-    fn from(emit: mappers::scene::Emit) -> Self {
-        let payload = emit.delivered();
-        QueuedEvent { event: emit.event, payload }
-    }
+pub(crate) fn queued_event(emit: mappers::scene::Emit) -> QueuedEvent {
+    let payload = emit.delivered();
+    QueuedEvent { event: emit.event, payload }
 }
 
 #[cfg(test)]
@@ -27,7 +19,7 @@ mod queued_event_tests {
             arg: arg.into(),
             payload: serde_json::json!({ "id": "n" }),
         };
-        let events: Vec<QueuedEvent> = [emit(""), emit("shape")].into_iter().map(QueuedEvent::from).collect();
+        let events: Vec<QueuedEvent> = [emit(""), emit("shape")].into_iter().map(queued_event).collect();
         assert_eq!(
             serde_json::to_string(&events).unwrap(),
             r#"[{"event":"TAP","payload":{"id":"n"}},{"event":"TAP","payload":{"shape":{"id":"n"}}}]"#

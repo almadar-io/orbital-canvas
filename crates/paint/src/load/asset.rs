@@ -319,12 +319,7 @@ pub fn image_failed(url: &str) -> bool {
         .is_some_and(Option::is_none)
 }
 
-/// An asset whose fetch completed in failure.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
-pub struct FailedAsset {
-    pub url: String,
-    pub reason: String,
-}
+pub use orbital_core_base::canvas_wire::FailedAsset;
 
 /// Every asset whose fetch completed in failure, sorted by url: what a render probe reports as an image that could
 /// not paint.

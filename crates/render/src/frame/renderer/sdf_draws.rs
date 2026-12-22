@@ -10,25 +10,31 @@ pub(super) struct PendingSdf {
     pub(super) reads: SdfReads,
 }
 
-/// The render targets a material samples (`target_a..target_d`) and whether its sampler repeats.
+type TargetSlots = [Option<crate::render_target::TargetTexture>; 4];
+
+/// The render targets a material samples (`target_a..target_d`, `None` when it names none) and whether its sampler
+/// repeats.
 #[derive(Clone, Default)]
 pub(super) struct SdfReads {
-    pub(super) targets: [Option<crate::render_target::TargetTexture>; 4],
+    pub(super) targets: Option<Box<TargetSlots>>,
     pub(super) repeat: bool,
 }
 
 impl SdfReads {
     fn same(&self, other: &Self) -> bool {
-        self.repeat == other.repeat
-            && self
-                .targets
-                .iter()
-                .zip(&other.targets)
-                .all(|(a, b)| a.as_ref().map(|t| t.serial) == b.as_ref().map(|t| t.serial))
+        self.repeat == other.repeat && self.serials() == other.serials()
+    }
+
+    fn target(&self, slot: usize) -> Option<&crate::render_target::TargetTexture> {
+        self.targets.as_ref()?[slot].as_ref()
+    }
+
+    fn serials(&self) -> [Option<u64>; 4] {
+        std::array::from_fn(|i| self.target(i).map(|t| t.serial))
     }
 
     pub(super) fn views(&self) -> [Option<&wgpu::TextureView>; 4] {
-        std::array::from_fn(|i| self.targets[i].as_ref().map(|t| &t.view))
+        std::array::from_fn(|i| self.target(i).map(|t| &t.view))
     }
 }
 
@@ -137,8 +143,12 @@ impl SharedDeviceRenderer {
     ) -> SdfReads {
         let mut reads = SdfReads::default();
         if let Some(m) = material {
-            for (slot, id) in reads.targets.iter_mut().zip(&m.targets) {
-                *slot = self.targets.read(id);
+            if !m.targets.is_empty() {
+                let mut slots = Box::new(TargetSlots::default());
+                for (slot, id) in slots.iter_mut().zip(&m.targets) {
+                    *slot = self.targets.read(id);
+                }
+                reads.targets = Some(slots);
             }
             reads.repeat = m.wrap == orbital_canvas_base::packet::SdfWrap::Repeat;
         }

@@ -584,7 +584,8 @@ mod scroll;
 pub use self::access::*;
 pub use self::audit::*;
 pub use self::canvas::*;
-pub use self::events::QueuedEvent;
+pub(crate) use self::events::queued_event;
+pub use orbital_core_base::canvas_wire::QueuedEvent;
 pub use self::pointer::*;
 pub(crate) use self::scroll::*;
 

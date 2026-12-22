@@ -1,6 +1,7 @@
 //! What assistive technology and text input reach: the semantic tree, typed text, editing keys and access actions.
 
 use super::*;
+use orbital_core_base::canvas_wire::{SemanticEntry, SemanticRect, SemanticTree};
 
 /// Modifier keys held with a key press.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -31,72 +32,30 @@ impl AccessAction {
     }
 }
 
-/// One semantic node as a host receives it. Positions are `f64`: the wire has always carried the `f32` widened.
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SemanticEntry<'a> {
-    id: &'a str,
-    role: &'a str,
-    name: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    value: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    checked: Option<bool>,
-    disabled: bool,
-    focused: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    caret: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    selection_start: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    selection_end: Option<usize>,
-    multiline: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    level: Option<u8>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    href: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    expanded: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    owner: Option<&'a str>,
-    order: f64,
-    rect: SemanticRect,
-}
-
-#[derive(serde::Serialize)]
-struct SemanticRect {
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
-}
-
-impl<'a> From<&'a mappers::scene::SemanticNode> for SemanticEntry<'a> {
-    fn from(n: &'a mappers::scene::SemanticNode) -> Self {
-        SemanticEntry {
-            id: &n.id,
-            role: &n.role,
-            name: &n.name,
-            value: n.value.as_deref(),
-            checked: n.checked,
-            disabled: n.disabled,
-            focused: n.focused,
-            caret: n.caret,
-            selection_start: n.selection_start,
-            selection_end: n.selection_end,
-            multiline: n.multiline,
-            level: n.level,
-            href: n.href.as_deref(),
-            expanded: n.expanded,
-            owner: n.owner.as_deref(),
-            order: f64::from(n.reading_position()),
-            rect: SemanticRect {
-                x: f64::from(n.rect.x),
-                y: f64::from(n.rect.y),
-                w: f64::from(n.rect.w),
-                h: f64::from(n.rect.h),
-            },
-        }
+fn semantic_entry(n: &mappers::scene::SemanticNode) -> SemanticEntry<'_> {
+    SemanticEntry {
+        id: &n.id,
+        role: &n.role,
+        name: &n.name,
+        value: n.value.as_deref(),
+        checked: n.checked,
+        disabled: n.disabled,
+        focused: n.focused,
+        caret: n.caret,
+        selection_start: n.selection_start,
+        selection_end: n.selection_end,
+        multiline: n.multiline,
+        level: n.level,
+        href: n.href.as_deref(),
+        expanded: n.expanded,
+        owner: n.owner.as_deref(),
+        order: f64::from(n.reading_position()),
+        rect: SemanticRect {
+            x: f64::from(n.rect.x),
+            y: f64::from(n.rect.y),
+            w: f64::from(n.rect.w),
+            h: f64::from(n.rect.h),
+        },
     }
 }
 
@@ -139,7 +98,7 @@ mod semantic_entry_tests {
             order: Some(5.0),
             ..bare.clone()
         };
-        let entries: Vec<SemanticEntry> = [&bare, &full].into_iter().map(SemanticEntry::from).collect();
+        let entries = SemanticTree([&bare, &full].into_iter().map(semantic_entry).collect());
         assert_eq!(
             serde_json::to_string(&entries).unwrap(),
             concat!(
@@ -182,7 +141,7 @@ impl SceneHost {
         self.semantic_json_builds
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let tree = self.semantic_tree();
-        let nodes: Vec<SemanticEntry> = tree.iter().map(SemanticEntry::from).collect();
+        let nodes = SemanticTree(tree.iter().map(semantic_entry).collect());
         let json = serde_json::to_string(&nodes).expect("strings, numbers and booleans serialize");
         *kept = Some((revision, json.clone()));
         json

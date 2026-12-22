@@ -34,6 +34,9 @@ pub use device::{register_device, shared_device_async};
 pub use gpu::GpuHost;
 pub use renderer::SharedDeviceRenderer;
 
+pub use orbital_core_base::canvas_wire;
+
+pub(crate) use host::queued_event;
 pub use host::{
     AccessAction, Canvas, ContrastFinding, ContrastProbe, InputEvent, KeyMods, PointerKind, PointerSource, QueuedEvent, SceneHost, TAP_SLOP,
 };

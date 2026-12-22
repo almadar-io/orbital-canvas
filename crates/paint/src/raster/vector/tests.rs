@@ -1425,7 +1425,7 @@ fn shaping_is_kept_by_its_inputs_until_a_font_or_asset_arrives() {
             Family::Sans,
             Vec::new(),
         );
-    let shaped = shape_uncached("cache probe", 23.5, false, Family::Sans);
+    let shaped = shape_uncached_styled("cache probe", 23.5, false, Family::Sans, &[]);
     assert!(
         cache.get((1, 1), &key(23.5, false)).is_none(),
         "never shaped"
@@ -1458,7 +1458,7 @@ fn shaping_is_kept_by_its_inputs_until_a_font_or_asset_arrives() {
 #[test]
 fn cached_shaping_returns_the_glyphs_fresh_shaping_does() {
     let text = "cache probe ٱلسلام 37";
-    let fresh = shape_uncached(text, 23.5, false, Family::Sans);
+    let fresh = shape_uncached_styled(text, 23.5, false, Family::Sans, &[]);
     for _ in 0..2 {
         let shaped = shape_in(text, 23.5, false, Family::Sans);
         assert_eq!(shaped.width, fresh.width);

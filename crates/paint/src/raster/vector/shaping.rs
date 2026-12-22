@@ -259,10 +259,6 @@ fn shape_keyed(text: &str, size: f32, bold: bool, family: Family, runs: &[TextRu
     shaped
 }
 
-pub(crate) fn shape_uncached(text: &str, size: f32, bold: bool, family: Family) -> Shaped {
-    shape_uncached_styled(text, size, bold, family, &[])
-}
-
 pub(crate) fn shape_uncached_styled(
     text: &str,
     size: f32,

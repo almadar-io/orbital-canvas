@@ -294,7 +294,7 @@ impl WebSceneCanvas {
         self.host
             .take_scene_events()
             .into_iter()
-            .map(crate::QueuedEvent::from)
+            .map(crate::queued_event)
             .collect()
     }
 }

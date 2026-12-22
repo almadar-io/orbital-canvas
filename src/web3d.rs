@@ -3,7 +3,8 @@
 //! page without WebGPU gets a WebGL2 device of the canvas's own: scenes draw, GPU drawables are refused there.
 
 use crate::mappers::canvas_scene3d::{scene_from_canvas_node_with_preview, SceneTheme};
-use crate::scene3d::{Button, Pick, Released, Scene3D, Scene3DView};
+use crate::scene3d::{Button, Pick, Scene3D, Scene3DView};
+use orbital_core_base::canvas_wire::PointerRelease;
 use std::sync::Arc;
 
 pub(crate) struct Opened {
@@ -394,7 +395,7 @@ impl WebCanvas3D {
         y: f32,
         unit_events: bool,
         tile_events: bool,
-    ) -> Result<Option<Released>, String> {
+    ) -> Result<Option<PointerRelease>, String> {
         let released = self
             .view
             .pointer_release(id, x, y, unit_events, tile_events);
@@ -408,15 +409,15 @@ impl WebCanvas3D {
             {
                 let (node, _) = self.node.as_ref().ok_or("no scene")?;
                 let _ = (x, z);
-                Some(Released::Shape(
+                Some(PointerRelease::Shape(
                     crate::mappers::learning_overlay3d::learning_click_payload(node, &id)
                         .map_err(|e| e.to_string())?,
                 ))
             }
-            Some(crate::scene3d::view::Release::Pick(pick)) => Some(pick.into()),
-            Some(crate::scene3d::view::Release::Select { id }) => Some(Released::Select { id }),
+            Some(crate::scene3d::view::Release::Pick(pick)) => Some(crate::scene3d::pointer_release(pick)),
+            Some(crate::scene3d::view::Release::Select { id }) => Some(PointerRelease::Select { id }),
             Some(crate::scene3d::view::Release::Move { id, x, y }) => {
-                Some(Released::Move { id, x, y })
+                Some(PointerRelease::Move { id, x, y })
             }
         })
     }

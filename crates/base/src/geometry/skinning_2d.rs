@@ -197,21 +197,7 @@ pub fn triangle_affine(src: [[f64; 2]; 3], dst: [[f64; 2]; 3]) -> Option<Affine2
     Some([x[0], y[0], x[1], y[1], x[2], y[2]])
 }
 
-/// [`vertex_bounds`] as a host receives it.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct VertexBounds {
-    pub min_x: f64,
-    pub min_y: f64,
-    pub max_x: f64,
-    pub max_y: f64,
-}
-
-impl From<[f64; 4]> for VertexBounds {
-    fn from([min_x, min_y, max_x, max_y]: [f64; 4]) -> Self {
-        VertexBounds { min_x, min_y, max_x, max_y }
-    }
-}
+pub use orbital_core_base::canvas_wire::VertexBounds;
 
 pub fn vertex_bounds(points: &[[f64; 2]]) -> Option<[f64; 4]> {
     let first = *points.first()?;
