@@ -89,6 +89,76 @@ fn camera_framing_matches_each_three_host_mode() {
     close(orbited.eye, [0.0, 3.0, 4.0]);
 }
 
+fn camera_error(camera: Value) -> String {
+    message(scene(json!({"camera": camera, "drawables": []})))
+}
+
+#[test]
+fn camera_projection_orthographic_spans_its_declared_height_and_control_perspective_keeps_its_fov() {
+    let pose = json!({"x": 9, "y": 9, "z": 9});
+    let flat = two_meshes_camera(json!({"pos": pose, "projection": "orthographic", "height": 8}));
+    assert_eq!(flat.projection, Projection::Orthographic { height: 8.0 });
+    let lens = two_meshes_camera(json!({"pos": pose, "projection": "perspective", "fov": 30}));
+    assert_eq!(
+        lens.projection,
+        Projection::Perspective {
+            fov_y_degrees: 30.0
+        }
+    );
+    close(flat.eye, lens.eye);
+}
+
+#[test]
+fn camera_projection_height_is_in_scene_units_like_a_position() {
+    let camera = scene(json!({
+        "pixelsPerUnit": 32,
+        "camera": {"projection": "orthographic", "height": 256},
+        "drawables": [{"type": "draw-mesh", "position": {"x": 320, "y": 0}}]
+    }))
+    .unwrap()
+    .camera;
+    assert_eq!(camera.projection, Projection::Orthographic { height: 8.0 });
+}
+
+#[test]
+fn camera_projection_refuses_a_missing_or_stray_height_and_an_unknown_name() {
+    for (camera, path) in [
+        (json!({"projection": "orthographic"}), "canvas.camera.height"),
+        (json!({"projection": "orthographic", "height": 0}), "canvas.camera.height"),
+        (json!({"height": 8}), "canvas.camera.height"),
+        (json!({"projection": "orthographic", "height": 8, "fov": 40}), "canvas.camera.fov"),
+        (json!({"projection": "fisheye"}), "canvas.camera.projection"),
+    ] {
+        let error = camera_error(camera.clone());
+        assert!(error.contains(path), "{camera}: {error}");
+    }
+}
+
+#[test]
+fn camera_roll_leans_the_view_to_the_right_and_control_no_roll_stays_upright() {
+    let front = |roll: f64| {
+        two_meshes_camera(json!({"pos": {"x": 3, "y": 9, "z": 0}, "target": {"x": 3, "y": 1, "z": 0}, "roll": roll}))
+    };
+    close(front(std::f64::consts::FRAC_PI_2).up, [1.0, 0.0, 0.0]);
+    close(front(0.0).up, [0.0, 1.0, 0.0]);
+}
+
+#[test]
+fn camera_straight_down_keeps_the_far_side_of_the_ground_at_the_top() {
+    let s = scene(json!({
+        "camera": {"pos": {"x": 3, "y": 1, "z": 12}, "target": {"x": 3, "y": 1, "z": 0}},
+        "drawables": [
+            {"type": "draw-mesh", "id": "a", "shape": "box", "position": {"x": 0, "y": 0}},
+            {"type": "draw-mesh", "id": "b", "shape": "box", "position": {"x": 6, "y": 2}}
+        ]
+    }))
+    .unwrap();
+    close(s.camera.up, [0.0, 0.0, -1.0]);
+    let picker = orbital_canvas_base::scene3d::ScenePicker::new(&s);
+    let ground = |y: f32| picker.pick(800.0, 600.0, 400.0, y).unwrap().ground.unwrap();
+    assert!(ground(200.0)[1] < ground(400.0)[1]);
+}
+
 #[test]
 fn orbit_controls_cap_the_polar_angle_and_the_distance() {
     let grazing = two_meshes_camera(json!({"mode": "perspective", "elevation": 0}));

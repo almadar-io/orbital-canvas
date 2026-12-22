@@ -160,6 +160,9 @@ pub(super) fn camera(
             "azimuth",
             "elevation",
             "controls",
+            "projection",
+            "height",
+            "roll",
         ],
         path,
     )?;
@@ -183,13 +186,8 @@ pub(super) fn camera(
             format!("{z} must be above zero (the three host ignores it otherwise)"),
         ));
     }
-    let fov = opt_number(c, "fov", path)?.unwrap_or(45.0);
-    if !(fov > 0.0 && fov < 180.0) {
-        return Err(bad(
-            "canvas.camera.fov",
-            format!("{fov} is outside (0, 180)"),
-        ));
-    }
+    let projection = projection(c, cell, path)?;
+    let roll = opt_number(c, "roll", path)?.unwrap_or(0.0);
     let azimuth = opt_number(c, "azimuth", path)?;
     let elevation = opt_number(c, "elevation", path)?;
     let target = present(c, "target")
@@ -269,13 +267,73 @@ pub(super) fn camera(
     Ok(Camera {
         eye: eye.as_vec3().to_array(),
         target: look.as_vec3().to_array(),
-        up: [0.0, 1.0, 0.0],
-        projection: Projection::Perspective {
-            fov_y_degrees: fov as f32,
-        },
+        up: camera_up(look - eye, roll).as_vec3().to_array(),
+        projection,
         near: 0.1,
         far: 1000.0,
     })
+}
+
+fn projection(c: &Fields, cell: f64, path: &str) -> Result<Projection, CanvasSceneError> {
+    let fov = opt_number(c, "fov", path)?;
+    let height = opt_number(c, "height", path)?;
+    match present(c, "projection").map(Value::as_str) {
+        None | Some(Some("perspective")) => {
+            if height.is_some() {
+                return Err(bad(
+                    "canvas.camera.height",
+                    "only an orthographic camera spans a height",
+                ));
+            }
+            let fov = fov.unwrap_or(45.0);
+            if !(fov > 0.0 && fov < 180.0) {
+                return Err(bad(
+                    "canvas.camera.fov",
+                    format!("{fov} is outside (0, 180)"),
+                ));
+            }
+            Ok(Projection::Perspective {
+                fov_y_degrees: fov as f32,
+            })
+        }
+        Some(Some("orthographic")) => {
+            if fov.is_some() {
+                return Err(bad(
+                    "canvas.camera.fov",
+                    "an orthographic camera has no field of view",
+                ));
+            }
+            match height {
+                Some(h) if h > 0.0 => Ok(Projection::Orthographic {
+                    height: (h * cell) as f32,
+                }),
+                _ => Err(bad(
+                    "canvas.camera.height",
+                    "an orthographic camera needs the height it spans, above zero",
+                )),
+            }
+        }
+        Some(_) => Err(bad(
+            "canvas.camera.projection",
+            "not a declared projection (perspective, orthographic)",
+        )),
+    }
+}
+
+/// The view's up: the sky, or the far side of the ground for a camera looking straight down (up for one looking
+/// straight up is the near side), leaned to the right by `roll` radians.
+fn camera_up(forward: DVec3, roll: f64) -> DVec3 {
+    let forward = forward.normalize_or_zero();
+    let upright = if forward.cross(DVec3::Y).length() < 1e-6 && forward != DVec3::ZERO {
+        DVec3::new(0.0, 0.0, forward.y.signum())
+    } else {
+        DVec3::Y
+    };
+    if roll == 0.0 {
+        return upright;
+    }
+    let (sin, cos) = roll.sin_cos();
+    upright * cos + forward.cross(upright) * sin + forward * (forward.dot(upright) * (1.0 - cos))
 }
 
 /// `OrbitControls.update()` at rest (three-stdlib): polar angle capped at π/2 − 0.1, `makeSafe`, distance in [2, 100].
