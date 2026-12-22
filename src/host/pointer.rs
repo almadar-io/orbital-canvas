@@ -416,7 +416,6 @@ impl SceneHost {
             self.scene_events.push(mappers::scene::Emit {
                 event,
                 arg: String::new(),
-                // `target`, not `id`: a control payload's `id` seeds the dispatch on that row (client_core extract_entity_id)
                 payload: {
                     let target = picked.as_ref().and_then(|p| p.id.as_deref()).unwrap_or(id);
                     let mut payload = serde_json::json!({ "target": target, "x": x, "y": y, "pointerKind": self.pointer_kind.as_str() });
