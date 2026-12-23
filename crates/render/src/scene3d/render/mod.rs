@@ -7,7 +7,7 @@ use super::post::{self, PostStack};
 use super::transmission::{self, Transmission};
 use glam::{Mat4, Vec3};
 use orbital_canvas_base::scene3d::model::{
-    EnvironmentKind, Flat, MaterialKind, MeshData, Scene3D, ShaderBlend, Side,
+    EnvironmentKind, Flat, MaterialKind, MeshData, Scene3D, ShaderBlend, Side, Sky,
 };
 use orbital_canvas_base::scene3d::view_projection;
 use orbital_canvas_base::shaders::{lit_source, surface_source};
@@ -37,6 +37,8 @@ struct FrameUniform {
     camera_right: [f32; 4],
     camera_up: [f32; 4],
     clock: [f32; 4],
+    fog_color: [f32; 4],
+    fog_range: [f32; 4],
 }
 
 #[repr(C)]
@@ -79,6 +81,7 @@ const FLAG_MAP: u32 = 4;
 const FLAG_CUTOUT: u32 = 8;
 const FLAG_BILLBOARD: u32 = 16;
 const FLAG_QUAD: u32 = 32;
+const FLAG_ADDITIVE: u32 = 64;
 
 struct GpuMesh {
     vertices: wgpu::Buffer,
@@ -163,6 +166,10 @@ pub struct Renderer3D {
     grid_pipeline_layout: wgpu::PipelineLayout,
     grid_pipelines: HashMap<GridKey, wgpu::RenderPipeline>,
     grid_buffer: wgpu::Buffer,
+    sky_shader: wgpu::ShaderModule,
+    sky_layout: wgpu::BindGroupLayout,
+    sky_pipelines: HashMap<GridKey, wgpu::RenderPipeline>,
+    sky_buffer: wgpu::Buffer,
     frame_buffer: wgpu::Buffer,
     object_buffer: wgpu::Buffer,
     object_capacity: u64,
@@ -389,6 +396,21 @@ impl Renderer3D {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let sky_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("scene3d sky shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("../sky.wgsl").into()),
+        });
+        let sky_size = std::mem::size_of::<[[f32; 4]; 2]>() as u64;
+        let sky_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("scene3d sky"),
+            entries: &[uniform_entry(0, wgpu::ShaderStages::FRAGMENT, false, sky_size)],
+        });
+        let sky_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("scene3d sky"),
+            size: sky_size,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("scene3d frame"),
             size: frame_size,
@@ -456,6 +478,10 @@ impl Renderer3D {
             grid_pipeline_layout,
             grid_pipelines: HashMap::new(),
             grid_buffer,
+            sky_shader,
+            sky_layout,
+            sky_pipelines: HashMap::new(),
+            sky_buffer,
             frame_buffer,
             linear_frame_buffer,
             object_buffer,
@@ -599,6 +625,72 @@ impl Renderer3D {
                 cache: None,
             })
         });
+    }
+
+    fn sky_pipeline(&mut self, key: GridKey) -> &wgpu::RenderPipeline {
+        let (device, shader, bindings) = (&self.device, &self.sky_shader, &self.sky_layout);
+        self.sky_pipelines.entry(key).or_insert_with(|| {
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("scene3d sky"),
+                bind_group_layouts: &[bindings],
+                push_constant_ranges: &[],
+            });
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("scene3d sky"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: shader,
+                    entry_point: Some("vs_sky"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: shader,
+                    entry_point: Some("fs_sky"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: key.format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: Default::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: false,
+                    depth_compare: wgpu::CompareFunction::Always,
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState {
+                    count: key.samples,
+                    ..Default::default()
+                },
+                multiview: None,
+                cache: None,
+            })
+        })
+    }
+
+    /// The sky's colours premultiplied for a target that takes them linear or sRGB-encoded, as the clear does.
+    fn sky_group(&self, buffer: &wgpu::Buffer, sky: Sky, encode: bool) -> wgpu::BindGroup {
+        let premultiplied = |c: [f32; 4]| {
+            let channel = |v: f32| if encode { linear_to_srgb(v) } else { v } * c[3];
+            [channel(c[0]), channel(c[1]), channel(c[2]), c[3]]
+        };
+        self.queue.write_buffer(
+            buffer,
+            0,
+            bytemuck::bytes_of(&[premultiplied(sky.top), premultiplied(sky.bottom)]),
+        );
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("scene3d sky"),
+            layout: &self.sky_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: buffer.as_entire_binding(),
+            }],
+        })
     }
 
     fn mesh(&mut self, data: &MeshData) -> u64 {
@@ -929,6 +1021,8 @@ impl Renderer3D {
             camera_right: [right.x, right.y, right.z, 0.0],
             camera_up: [up.x, up.y, up.z, 0.0],
             clock: [scene.time, 0.0, 0.0, 0.0],
+            fog_color: scene.fog.map_or([0.0; 4], |f| color3(f.color, 1.0, 1.0)),
+            fog_range: scene.fog.map_or([0.0; 4], |f| [f.near, f.far, 0.0, 0.0]),
         };
         if let Some(light) = scene.lights.directional {
             let to_light =
@@ -1067,6 +1161,11 @@ impl Renderer3D {
                 }
                 _ => None,
             };
+            let additive =
+                flat.additive || surface.is_some_and(|s| s.blend == ShaderBlend::Additive);
+            if additive && scene.fog.is_some() {
+                flags |= FLAG_ADDITIVE;
+            }
             let uniform = ObjectUniform {
                 model: model.to_cols_array_2d(),
                 normal_model: model.inverse().transpose().to_cols_array_2d(),
@@ -1105,8 +1204,7 @@ impl Renderer3D {
                 depth: view_proj.project_point3(center).z,
                 list,
                 transparent: m.is_transparent(),
-                additive: flat.additive
-                    || surface.is_some_and(|s| s.blend == ShaderBlend::Additive),
+                additive,
                 side: m.side,
                 map: m.map.clone().map(|url| (url, flat.nearest)),
                 cast_shadow: instance.cast_shadow && glow_tile.is_none(),
@@ -1282,6 +1380,34 @@ impl Renderer3D {
             None => None,
         };
 
+        let sky_key = GridKey {
+            format: lit_format,
+            samples,
+        };
+        let transmission_sky_key = GridKey {
+            format: transmission::FORMAT,
+            samples: transmission::SAMPLES,
+        };
+        if scene.sky.is_some() {
+            self.sky_pipeline(sky_key);
+            if transmissive {
+                self.sky_pipeline(transmission_sky_key);
+            }
+        }
+        let sky_group = scene.sky.map(|sky| {
+            self.sky_group(&self.sky_buffer, sky, effects.is_none() && !format.is_srgb())
+        });
+        // the transmission target is linear, so its sky has its own buffer
+        let linear_sky_group = scene.sky.filter(|_| transmissive).map(|sky| {
+            let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("scene3d linear sky"),
+                size: std::mem::size_of::<[[f32; 4]; 2]>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.sky_group(&buffer, sky, false)
+        });
+
         // three's renderTransmissionPass: the opaque list, then double-sided transmissive back faces.
         let transmission_view = if transmissive {
             let opaque_group = self.frame_group(
@@ -1293,6 +1419,11 @@ impl Renderer3D {
             let mut pass = self
                 .transmission
                 .begin_opaque(encoder, width, height, scene.background)?;
+            if let Some(sky) = &linear_sky_group {
+                pass.set_pipeline(&self.sky_pipelines[&transmission_sky_key]);
+                pass.set_bind_group(0, sky, &[]);
+                pass.draw(0..3, 0..1);
+            }
             pass.set_bind_group(0, &opaque_group, &[]);
             for &index in &order {
                 let draw = &draws[index];
@@ -1404,6 +1535,11 @@ impl Renderer3D {
             timestamp_writes: None,
             occlusion_query_set: None,
         });
+        if let Some(sky) = &sky_group {
+            pass.set_pipeline(&self.sky_pipelines[&sky_key]);
+            pass.set_bind_group(0, sky, &[]);
+            pass.draw(0..3, 0..1);
+        }
         pass.set_bind_group(0, &frame_group, &[]);
         let mut grid_pending = grid_draw.as_ref();
         for &index in &order {

@@ -54,5 +54,5 @@ fn fs_grid(in: GridOut) -> @location(0) vec4<f32> {
   if (alpha <= 0.0) {
     discard;
   }
-  return finish(color, alpha);
+  return fogged(finish(color, alpha), in.world, false);
 }

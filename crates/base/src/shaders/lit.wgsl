@@ -23,6 +23,7 @@ const FLAG_MAP: u32 = 4u;
 const FLAG_CUTOUT: u32 = 8u;
 const FLAG_BILLBOARD: u32 = 16u;
 const FLAG_QUAD: u32 = 32u;
+const FLAG_ADDITIVE: u32 = 64u;
 const ALPHA_TEST: f32 = 0.1;
 
 @group(0) @binding(1) var shadow_map: texture_depth_2d;
@@ -176,7 +177,7 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
     if ((flags & FLAG_CUTOUT) != 0u && base.a < ALPHA_TEST) {
       discard;
     }
-    return finish(base.rgb, base.a);
+    return fogged(finish(base.rgb, base.a), in.world, (flags & FLAG_ADDITIVE) != 0u);
   }
   var n = normalize(in.normal);
   if (flat_shaded) {
@@ -250,5 +251,5 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
     diffuse = mix(diffuse, t.rgb, transmission);
     alpha = base.a * mix(1.0, t.a, transmission);
   }
-  return finish(diffuse + spec + object.emissive.rgb, alpha);
+  return fogged(finish(diffuse + spec + object.emissive.rgb, alpha), in.world, (flags & FLAG_ADDITIVE) != 0u);
 }

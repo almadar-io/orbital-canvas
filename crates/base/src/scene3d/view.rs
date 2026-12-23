@@ -750,6 +750,8 @@ mod tests {
             environment: None,
             post: None,
             time: 0.0,
+            fog: None,
+            sky: None,
         }
     }
 

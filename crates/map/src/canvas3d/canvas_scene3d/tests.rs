@@ -1660,3 +1660,79 @@ fn a_named_clip_moves_the_scene_unless_a_clock_pins_it() {
         json!({"animation": "walk", "clockMs": 120})
     )));
 }
+
+#[test]
+fn the_shadow_box_follows_the_declared_target_and_half_width() {
+    let light = |directional: Value| {
+        scene(json!({"lighting": {"directional": directional}}))
+            .unwrap()
+            .lights
+            .directional
+            .unwrap()
+    };
+    let plain = light(json!({}));
+    assert_eq!((plain.target, plain.shadow.unwrap().extent), ([0.0; 3], 5.0));
+    let moved = light(json!({"target": [1, 0, 2], "shadowExtent": 12}));
+    assert_eq!(moved.target, [1.0, 0.0, 2.0]);
+    assert_eq!(moved.shadow.unwrap().extent, 12.0);
+    assert_eq!(moved.position, plain.position);
+    assert!(scene(json!({"lighting": {"directional": {"shadowExtent": 0}}})).is_err());
+}
+
+#[test]
+fn fog_and_a_gradient_background_are_read_only_when_declared() {
+    let plain = scene(json!({})).unwrap();
+    assert_eq!((plain.fog, plain.sky), (None, None));
+    let made = scene(json!({
+        "fog": {"color": "#ffffff", "near": 2, "far": 10},
+        "background": {"top": "#ff0000", "bottom": "#0000ff"}
+    }))
+    .unwrap();
+    let fog = made.fog.unwrap();
+    assert_eq!((fog.color, fog.near, fog.far), ([1.0; 3], 2.0, 10.0));
+    let sky = made.sky.unwrap();
+    assert_eq!((sky.top, sky.bottom), ([1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]));
+    assert!(scene(json!({"fog": {"color": "#ffffff", "near": 5, "far": 5}})).is_err());
+    assert!(scene(json!({"background": {"top": "#ffffff"}})).is_err());
+    assert!(scene(json!({
+        "backgroundColor": "#000000",
+        "background": {"top": "#ffffff", "bottom": "#000000"}
+    }))
+    .is_err());
+}
+
+fn burst(orientation: Option<&str>) -> Value {
+    let mut node = json!({
+        "type": "draw-emitter", "position": {"x": 2, "y": 3, "z": 1}, "rate": 0, "burst": 3,
+        "lifetime": 1, "speed": [1, 1], "spread": [0, 0], "seed": 7, "over": {},
+        "template": [{"type": "draw-shape", "shape": "ellipse", "radiusX": 0.2, "fill": "#ff0000",
+            "position": {"x": 0, "y": 0}}]
+    });
+    if let Some(o) = orientation {
+        node["orientation"] = json!(o);
+    }
+    node
+}
+
+#[test]
+fn an_emitter_draws_its_particles_facing_the_camera_or_flat_on_the_floor() {
+    let drawn = |orientation| {
+        scene_at(json!({"drawables": [burst(orientation)]}), 500.0).unwrap()
+    };
+    let column = |m: &MeshInstance, i: usize| {
+        [m.transform[i * 4], m.transform[i * 4 + 1], m.transform[i * 4 + 2]]
+    };
+    let floor = drawn(Some("floor"));
+    assert_eq!(floor.meshes.len(), 3);
+    assert!(floor.animated);
+    close(column(&floor.meshes[0], 3), [2.5, 1.02, 3.0]);
+    close(column(&floor.meshes[0], 2), [0.0, 1.0, 0.0]);
+    assert!(floor.meshes[0].material.is_transparent());
+
+    let facing = drawn(None);
+    let camera = facing.camera;
+    let back = glam::Vec3::from(camera.eye) - glam::Vec3::from(camera.target);
+    close(column(&facing.meshes[0], 2), back.normalize().to_array());
+    assert!(drawable_moves(&burst(None)));
+    assert!(scene(json!({"drawables": [burst(Some("wall"))]})).is_err());
+}

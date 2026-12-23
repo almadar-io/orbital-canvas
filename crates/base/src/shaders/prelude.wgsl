@@ -24,6 +24,10 @@ struct Frame {
   camera_up: vec4<f32>,
   // x: seconds on the canvas clock
   clock: vec4<f32>,
+  // rgb: linear fog colour, w: 1 when the scene has fog
+  fog_color: vec4<f32>,
+  // x: near, y: far, in world distance from the camera
+  fog_range: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -61,3 +65,20 @@ fn finish(color: vec3<f32>, alpha: f32) -> vec4<f32> {
   return vec4<f32>(c, alpha);
 }
 
+
+// mixed after `finish`, in the space the frame's clear is written in, so far fog meets a background of the same colour
+fn fogged(out: vec4<f32>, world: vec3<f32>, additive: bool) -> vec4<f32> {
+  if (frame.fog_color.w < 0.5) {
+    return out;
+  }
+  let f = clamp((distance(world, frame.camera_pos.xyz) - frame.fog_range.x) / (frame.fog_range.y - frame.fog_range.x), 0.0, 1.0);
+  // added light fades out instead of turning into the fog colour
+  if (additive) {
+    return vec4<f32>(out.rgb, out.a * (1.0 - f));
+  }
+  var fog = frame.fog_color.rgb;
+  if (frame.options.z > 0.5) {
+    fog = encode_srgb(fog);
+  }
+  return vec4<f32>(mix(out.rgb, fog, f), out.a);
+}

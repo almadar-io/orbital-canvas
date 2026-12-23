@@ -16,8 +16,8 @@ use orbital_canvas_base::scene3d::animation::{
 use orbital_canvas_base::scene3d::geometry;
 use orbital_canvas_base::scene3d::model::{
     srgb_to_linear, srgb_to_linear_rgb, AmbientLight, Camera, DirectionalLight, Flat, Grid,
-    HemisphereLight, Lights, Material, MaterialKind, MeshData, MeshInstance, PointLight,
-    Projection, Scene3D, ShaderBlend, ShadowSettings, Side, SurfaceShader, ToneMapping,
+    Fog, HemisphereLight, Lights, Material, MaterialKind, MeshData, MeshInstance, PointLight,
+    Projection, Scene3D, ShaderBlend, ShadowSettings, Side, Sky, SurfaceShader, ToneMapping,
 };
 use orbital_canvas_base::scene3d::model::{CellId, Interaction};
 use orbital_canvas_base::scene3d::skin;
@@ -216,6 +216,7 @@ pub fn drawable_moves(value: &Value) -> bool {
                     .is_some_and(|clip| !clip.is_empty())
                     && fields.get("clockMs").is_none())
                 || fields.get("kind").and_then(Value::as_str) == Some("shader")
+                || fields.get("type").and_then(Value::as_str) == Some("draw-emitter")
                 || fields.values().any(drawable_moves)
         }
         _ => false,
@@ -412,6 +413,8 @@ fn compose_kept(
     };
     let shadows = opt_bool(fields, "shadows", "canvas")?.unwrap_or(true);
     geometry_cache::with_cache(|cache| cache.begin_build());
+    // made before the walk: an emitter's particles face this camera
+    let camera = camera(opt_object(fields, "camera", "canvas")?, &bounds, cell)?;
     let mut walk = Walk {
         theme,
         meshes: Vec::new(),
@@ -422,6 +425,7 @@ fn compose_kept(
         scopes: vec![HashMap::new()],
         scope: 0,
         skins: Vec::new(),
+        facing: facing(&camera),
     };
     let place = Placement {
         cell,
@@ -463,13 +467,24 @@ fn compose_kept(
     }
     walk.bind_skins()?;
 
-    let camera = camera(opt_object(fields, "camera", "canvas")?, &bounds, cell)?;
     let (lights, tone_mapping) = lights(
         opt_object(fields, "lighting", "canvas")?,
         shadows,
         theme,
         place,
     )?;
+    let fog = fog(opt_object(fields, "fog", "canvas")?, cell)?;
+    let sky = sky(opt_object(fields, "background", "canvas")?)?;
+    if sky.is_some() {
+        for (other, set) in [
+            ("canvas.backgroundColor", present(fields, "backgroundColor").is_some()),
+            ("canvas.backgroundImage", props.background_image.is_some()),
+        ] {
+            if set {
+                return Err(bad(other, "`background` already paints behind the scene"));
+            }
+        }
+    }
     // a backdrop image paints behind the scene in the 2D layer, so the scene itself clears to transparent
     let background = match (&props.background_image, present(fields, "backgroundColor")) {
         (Some(_), _) => [0.0; 4],
@@ -527,6 +542,8 @@ fn compose_kept(
         environment,
         post,
         time,
+        fog,
+        sky,
     })
 }
 
@@ -579,7 +596,7 @@ fn check_canvas_keys(fields: &Fields) -> Result<(), CanvasSceneError> {
         let field = format!("canvas.{key}");
         match key.as_str() {
             "type" | "mode" | "drawables" | "children" | "camera" | "backgroundColor"
-            | "pixelsPerUnit" | "showGrid" | "shadows" | "lighting" | "post" => {}
+            | "pixelsPerUnit" | "showGrid" | "shadows" | "lighting" | "post" | "fog" | "background" => {}
             // Interaction and DOM-wrapper props: they change no pixel of the scene.
             "tileClickEvent" | "unitClickEvent" | "tileHoverEvent" | "tileLeaveEvent"
             | "featureClickEvent" | "keyMap" | "keyUpMap" | "gestureMap" | "selectedId"
@@ -613,6 +630,7 @@ mod fields;
 mod flat;
 mod geometry_cache;
 mod material;
+mod particles;
 mod models;
 mod stage;
 mod walk;
@@ -620,6 +638,7 @@ use self::fields::*;
 use self::flat::*;
 use self::material::*;
 use self::models::*;
+use self::particles::*;
 use self::stage::*;
 use self::walk::*;
 

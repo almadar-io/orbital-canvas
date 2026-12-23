@@ -188,10 +188,12 @@ fn hash_scene3d(scene: &crate::scene3d::Scene3D, state: &mut impl Hasher) -> ser
         environment,
         post,
         time,
+        fog,
+        sky,
     } = scene;
     (HASH_FIELDS, "Scene3D").hash(state);
     serde::Serialize::serialize(
-        &(camera, background, lights, shadows, tone_mapping, grid, interaction, animated, environment, post, time),
+        &(camera, background, lights, shadows, tone_mapping, grid, interaction, animated, environment, post, time, fog, sky),
         &mut StreamHash(state, false),
     )?;
     let mut bytes = Vec::new();
@@ -851,6 +853,8 @@ mod tests {
                     environment: None,
                     post: None,
                     time: 0.0,
+                    fog: None,
+                    sky: None,
                 }),
             }
         };

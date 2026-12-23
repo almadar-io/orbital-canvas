@@ -357,6 +357,42 @@ pub(super) fn orbit_controls_pose(position: DVec3, target: DVec3) -> DVec3 {
     target + DVec3::new(ring * theta.sin(), phi.cos() * radius, ring * theta.cos())
 }
 
+pub(super) fn fog(fields: Option<&Fields>, cell: f64) -> Result<Option<Fog>, CanvasSceneError> {
+    let Some(f) = fields else { return Ok(None) };
+    let path = "canvas.fog";
+    check_keys(f, &["color", "near", "far"], path)?;
+    let number = |key: &str| -> Result<f64, CanvasSceneError> {
+        opt_number(f, key, path)?.ok_or_else(|| bad(&join(path, key), "is required"))
+    };
+    let (near, far) = (number("near")?, number("far")?);
+    if near < 0.0 {
+        return Err(bad("canvas.fog.near", format!("{near} is negative")));
+    }
+    if far <= near {
+        return Err(bad("canvas.fog.far", format!("{far} is not beyond near {near}")));
+    }
+    let color = opt_rgb(f, "color", path)?.ok_or_else(|| bad("canvas.fog.color", "is required"))?;
+    Ok(Some(Fog {
+        color,
+        near: (near * cell) as f32,
+        far: (far * cell) as f32,
+    }))
+}
+
+pub(super) fn sky(fields: Option<&Fields>) -> Result<Option<Sky>, CanvasSceneError> {
+    let Some(f) = fields else { return Ok(None) };
+    let path = "canvas.background";
+    check_keys(f, &["top", "bottom"], path)?;
+    let colour = |key: &str| -> Result<[f32; 4], CanvasSceneError> {
+        let value = present(f, key).ok_or_else(|| bad(&join(path, key), "is required"))?;
+        rgba(value, &join(path, key))
+    };
+    Ok(Some(Sky {
+        top: colour("top")?,
+        bottom: colour("bottom")?,
+    }))
+}
+
 pub(super) fn lights(
     fields: Option<&Fields>,
     shadows: bool,
@@ -406,13 +442,31 @@ pub(super) fn lights(
 
     let directional = opt_object(l, "directional", path)?.unwrap_or(&empty);
     let dir_path = "canvas.lighting.directional";
-    check_keys(directional, &["intensity", "color", "position"], dir_path)?;
+    check_keys(
+        directional,
+        &["intensity", "color", "position", "target", "shadowExtent"],
+        dir_path,
+    )?;
+    let extent = match opt_number(directional, "shadowExtent", dir_path)? {
+        None => 5.0,
+        Some(e) if e > 0.0 => (e * place.cell) as f32,
+        Some(e) => {
+            return Err(bad(
+                "canvas.lighting.directional.shadowExtent",
+                format!("{e} must be above zero"),
+            ))
+        }
+    };
     let directional = DirectionalLight {
         position: match present(directional, "position") {
             Some(v) => f32x3(triple(v, "canvas.lighting.directional.position")?),
             None => [10.0, 20.0, 10.0],
         },
-        target: [0.0; 3],
+        // the same space as `position`
+        target: match present(directional, "target") {
+            Some(v) => f32x3(triple(v, "canvas.lighting.directional.target")?),
+            None => [0.0; 3],
+        },
         color: match opt_rgb(directional, "color", dir_path)? {
             Some(color) => color,
             None => rgb(
@@ -425,7 +479,7 @@ pub(super) fn lights(
             map_size: 2048,
             bias: -0.0004,
             normal_bias: 0.04,
-            extent: 5.0,
+            extent,
             near: 0.5,
             far: 500.0,
         }),

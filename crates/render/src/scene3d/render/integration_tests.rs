@@ -33,6 +33,8 @@ fn scene(meshes: Vec<MeshInstance>) -> Scene3D {
         environment: None,
         post: None,
         time: 0.0,
+        fog: None,
+        sky: None,
     }
 }
 
@@ -597,4 +599,48 @@ fn control_the_shadow_map_is_a_single_sample_texture_the_shader_reads() {
         .texture()
         .usage()
         .contains(wgpu::TextureUsages::TEXTURE_BINDING));
+}
+
+#[test]
+fn fog_covers_a_far_mesh_and_leaves_the_background() {
+    let Some(mut r) = renderer() else { return };
+    let black = Material {
+        kind: MaterialKind::Basic,
+        color: [0.0; 3],
+        ..Material::default()
+    };
+    let plain = scene(vec![instance(
+        geometry::plane(2.0, 2.0).unwrap(),
+        Mat4::IDENTITY,
+        black,
+    )]);
+    let fogged = Scene3D {
+        fog: Some(Fog {
+            color: [1.0; 3],
+            near: 1.0,
+            far: 2.0,
+        }),
+        ..plain.clone()
+    };
+    let (with, without) = (draw(&mut r, &fogged), draw(&mut r, &plain));
+    let center = (SIZE / 2, SIZE / 2);
+    assert_eq!(pixel(&with, center.0, center.1), [255, 255, 255, 255]);
+    assert_eq!(pixel(&without, center.0, center.1), [0, 0, 0, 255]);
+    assert_eq!(pixel(&with, 1, 1), [0, 0, 0, 255]);
+}
+
+#[test]
+fn a_sky_paints_a_gradient_from_the_top_of_the_view_to_the_bottom() {
+    let Some(mut r) = renderer() else { return };
+    let sky = Scene3D {
+        sky: Some(Sky {
+            top: [1.0, 0.0, 0.0, 1.0],
+            bottom: [0.0, 0.0, 1.0, 1.0],
+        }),
+        ..scene(Vec::new())
+    };
+    let rgba = draw(&mut r, &sky);
+    let (top, bottom) = (pixel(&rgba, SIZE / 2, 0), pixel(&rgba, SIZE / 2, SIZE - 1));
+    assert!(top[0] > 240 && top[2] < 40, "{top:?}");
+    assert!(bottom[2] > 240 && bottom[0] < 40, "{bottom:?}");
 }

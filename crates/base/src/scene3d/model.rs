@@ -29,6 +29,28 @@ pub struct Scene3D {
     /// Seconds on the canvas clock; a shader material reads it as `px.time`.
     #[serde(default)]
     pub time: f32,
+    /// Linear distance fog over every mesh and the grid; the background takes none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fog: Option<Fog>,
+    /// A vertical gradient drawn behind everything, over `background`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sky: Option<Sky>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct Fog {
+    /// Linear RGB.
+    pub color: [f32; 3],
+    /// World distances from the camera: none of the fog before `near`, all of it from `far`.
+    pub near: f32,
+    pub far: f32,
+}
+
+/// Linear RGBA at the top and bottom edges of the view.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct Sky {
+    pub top: [f32; 4],
+    pub bottom: [f32; 4],
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

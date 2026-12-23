@@ -50,6 +50,8 @@ pub(super) struct Walk<'a> {
     pub(super) scope: usize,
     /// Skinned meshes, bound once every bone in the tree is known (three re-binds on each registration).
     pub(super) skins: Vec<PendingSkin>,
+    /// Turns local XY to face the mapped camera.
+    pub(super) facing: DMat4,
 }
 
 pub(super) struct PendingSkin {
@@ -205,6 +207,7 @@ impl Walk<'_> {
             "draw-sprite-layer" => self.layer(fields, path, parent, place, opacity, "draw-sprite"),
             "draw-shape-layer" => self.layer(fields, path, parent, place, opacity, "draw-shape"),
             "draw-text-layer" => self.layer(fields, path, parent, place, opacity, "draw-text"),
+            "draw-emitter" => self.emitter(node, fields, path, parent, place, opacity),
             other => Err(bad(
                 &join(path, "type"),
                 format!("`{other}` is not a drawable"),
