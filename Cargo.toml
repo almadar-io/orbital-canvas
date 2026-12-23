@@ -23,7 +23,7 @@ orbital-canvas-map = { path = "crates/map" }
 orbital-canvas-patterns = { path = "crates/patterns" }
 orbital-canvas-render = { path = "crates/render" }
 orbital-core-base = { git = "https://github.com/almadar-io/orbital-core", branch = "main" }
-wgpu = "26"
+wgpu = "31"
 pollster = "0.4"
 # Every default format but `avif`, which is only the AV1 encoder (rav1e); canvas encodes PNG only.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
