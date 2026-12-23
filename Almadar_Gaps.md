@@ -7,7 +7,13 @@ Every open gap this repo owns lives here. This file is the source of truth; the 
 - **Codes:** new gaps use this repo's prefix `G-ORBITAL-GAME-RENDERER-`. Take the "Next code" below, then bump it in the same edit. Codes are never reused or renamed.
 - **Close by deleting.** Remove the entry in the same commit as the fix.
 
-Next code: `G-ORBITAL-GAME-RENDERER-043`
+Next code: `G-ORBITAL-GAME-RENDERER-044`
+
+- **G-ORBITAL-GAME-RENDERER-043** [mechanical] — A one-shot `startMs` animation never draws its last frame. `wants_frames` (`src/host/frame.rs`) keeps the loop drawing while `Liveness::live_at` holds; at the first tick past the end it answers false and nothing is drawn, so the screen keeps the frame before the end: a fade stays a few percent transparent, a slide stops a pixel or two short. Owner: orbital-canvas. Seen 2026-12-23: the page shows faintly through every open Rasm drawer, unchanged after 12 s; the cause is read in the code, not proven by a test. Prevention rung: (3) a host test that the first tick after the end still wants one frame and the next does not.
+  Pillar: none. Severity: medium.
+  Root cause: one-off.
+  Evidence: observed.
+  Validate-preventable: no.
 
 - **G-ORBITAL-GAME-RENDERER-041** [mechanical] — `orbital-canvas-map` tests that read a process-wide cache fail now and then under the parallel suite and pass alone. Occurrences: `a_paragraph_laid_out_again_comes_from_the_cache_unchanged`; `control_scene_text_read_again_unchanged_replays_every_drawable` (erlang 2026-12-20, 1 of 3 full runs, passes alone). Original entry: `a_paragraph_laid_out_again_comes_from_the_cache_unchanged` fails now and then under the parallel suite and passes alone: the paragraph layout cache it reads is process-wide, and other tests running at the same time fill and evict it. Owner: orbital-canvas-map (text layout cache tests). Reproduce: `cargo test -p orbital-canvas-map` a few times. Prevention rung: (3) the verifiers (the suite). Pillar: none. Severity: medium. Root cause: one-off. Evidence: observed. Validate-preventable: no.
   2026-12-23 severity re-judged by one rubric, low to medium: Flaky parallel tests hit developers only; test tooling is medium.
