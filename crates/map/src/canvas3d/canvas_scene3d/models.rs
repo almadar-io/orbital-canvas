@@ -231,7 +231,7 @@ impl Walk<'_> {
             }
         }
         for key in [
-            "anchor", "frame", "loop", "clockMs", "flipX", "opacity", "shadow", "blendMode",
+            "frame", "loop", "clockMs", "flipX", "opacity", "shadow", "blendMode",
         ] {
             if present(f, key).is_some() {
                 return Err(bad(
@@ -240,6 +240,16 @@ impl Walk<'_> {
                 ));
             }
         }
+        let grounded = match opt_str(f, "anchor", path)? {
+            None => false,
+            Some("ground") => true,
+            Some(_) => {
+                return Err(bad(
+                    &join(path, "anchor"),
+                    "a 3D model stands on its own origin; only `ground` (its lowest point) is another choice",
+                ))
+            }
+        };
         let width = opt_number(f, "width", path)?;
         let height = opt_number(f, "height", path)?;
         if width.is_none() && height.is_some() {
@@ -305,8 +315,16 @@ impl Walk<'_> {
             (Some(w), None) => DVec3::splat(w * place.cell),
             (Some(w), Some(h)) => DVec3::new(w * place.cell, h * place.cell, w * place.cell),
         };
-        let world =
-            at * DMat4::from_rotation_y(rotation.to_radians()) * DMat4::from_scale(size * norm);
+        // The rest pose decides, so a clip that crouches or leaps still moves against a fixed floor.
+        let lowest = if grounded {
+            model.rest_bounds().map_or(0.0, |(lo, _)| f64::from(lo.y))
+        } else {
+            0.0
+        };
+        let world = at
+            * DMat4::from_translation(DVec3::new(0.0, -lowest * size.y * norm, 0.0))
+            * DMat4::from_rotation_y(rotation.to_radians())
+            * DMat4::from_scale(size * norm);
         for mut instance in posed {
             let local = Mat4::from_cols_array(&instance.transform).as_dmat4();
             instance.transform = (world * local).as_mat4().to_cols_array();

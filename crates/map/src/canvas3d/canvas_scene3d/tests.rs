@@ -848,6 +848,39 @@ fn a_3d_sprite_draws_its_model_posed_by_the_named_clip_on_the_canvas_clock() {
 }
 
 #[test]
+fn a_ground_anchored_model_stands_on_its_lowest_rest_point() {
+    use orbital_canvas_paint::scene3d::gltf::fixtures::{f32s, rig, rig_material};
+    let url = "test://canvas-scene3d/grounded.glb";
+    // the rig's triangle, moved half a unit under its own origin
+    let mut bytes = rig(rig_material());
+    let level = f32s(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+    let sunk = f32s(&[0.0, -0.5, 0.0, 1.0, -0.5, 0.0, 0.0, 0.5, 0.0]);
+    let at = bytes
+        .windows(level.len())
+        .position(|w| w == level.as_slice())
+        .unwrap();
+    bytes[at..at + sunk.len()].copy_from_slice(&sunk);
+    register_model(url, bytes);
+    let lowest = |extra: Value| {
+        let drawn = scene(model_sprite(url, extra)).unwrap();
+        let mesh = &drawn.meshes[0];
+        let t = mesh.transform;
+        mesh.mesh
+            .positions
+            .iter()
+            .map(|p| t[1] * p[0] + t[5] * p[1] + t[9] * p[2] + t[13])
+            .fold(f32::INFINITY, f32::min)
+    };
+    assert!(lowest(json!({"anchor": "ground"})).abs() < 1e-5);
+    assert!(
+        lowest(json!({})) < -0.5,
+        "control: without it the model hangs under the floor"
+    );
+    let refused = scene(model_sprite(url, json!({"anchor": "top-left"})));
+    assert!(refused.is_err(), "control: any other anchor is refused");
+}
+
+#[test]
 fn a_broken_model_draws_the_three_error_box_and_an_undrawn_one_errors_by_name() {
     let broken = "test://canvas-scene3d/broken.glb";
     register_model(broken, b"not a glb".to_vec());
