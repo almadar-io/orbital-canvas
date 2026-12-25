@@ -46,7 +46,8 @@ fn scene(meshes: Vec<MeshInstance>, lights: Lights, shadows: bool) -> Scene3D {
 
 fn instance(mesh: MeshData, transform: Mat4, material: Material) -> MeshInstance {
     MeshInstance {
-        mesh,
+        mesh: mesh.into(),
+        pose: Vec::new(),
         transform: transform.to_cols_array(),
         material,
         cast_shadow: true,

@@ -133,6 +133,10 @@ pub struct SceneHost {
     /// The sizes of the measured texts at the latest layout, and the list last sent as `measureEvent`.
     pub(crate) measured: Vec<mappers::scene::Measured>,
     pub(crate) measure_reported: Vec<(String, f32, f32, u32)>,
+    /// A scene was set whose layout has not been reported as settled yet (`settledEvent`).
+    pub(crate) settle_due: bool,
+    /// How many `settledEvent` reports were sent; each carries its count.
+    pub(crate) settled_sent: u32,
     /// How many times the semantic nodes were replaced, and the (replacements, scroll offset) pair last named by
     /// [`Self::semantic_revision`] with the revision it was given.
     pub(crate) semantic_installs: u64,
@@ -233,6 +237,8 @@ impl SceneHost {
             text_hits: Vec::new(),
             measured: Vec::new(),
             measure_reported: Vec::new(),
+            settle_due: false,
+            settled_sent: 0,
             semantic_installs: 0,
             scene_text: Default::default(),
             kernel_scene: Default::default(),
@@ -427,6 +433,7 @@ impl SceneHost {
             }
         };
         self.asset_generation = generation;
+        self.settle_due = true;
         self.liveness = self.read_liveness(&node);
         self.live_material = self.liveness.materials.iter().any(|&(live, ..)| live);
         #[cfg(test)]
@@ -522,7 +529,8 @@ impl SceneHost {
             None => self.page_scroll = PageScroll::default(),
         }
         self.apply_scroll_to();
-        self.report_measured();
+        let measured_changed = self.report_measured();
+        self.report_settled(measured_changed);
         self.report_origins();
         self.report_resize();
         self.report_direction();

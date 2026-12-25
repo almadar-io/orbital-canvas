@@ -809,6 +809,23 @@ fn model_sprite(url: &str, extra: Value) -> Value {
 }
 
 #[test]
+fn a_tint_colours_one_copy_of_a_model_and_leaves_the_others_and_their_mesh_alone() {
+    use orbital_canvas_paint::scene3d::gltf::fixtures::{rig, rig_material};
+    let url = "test://canvas-scene3d/tinted.glb";
+    register_model(url, rig(rig_material()));
+    let plain = scene(model_sprite(url, json!({}))).unwrap();
+    let tinted = scene(model_sprite(url, json!({"tint": "#ff0000"}))).unwrap();
+    let (plain, tinted) = (&plain.meshes[0], &tinted.meshes[0]);
+    let own = plain.material.color;
+    assert!(own[0] > 0.0 && own[1] > 0.0, "control: {own:?}");
+    assert_eq!(tinted.material.color, [own[0], 0.0, 0.0]);
+    assert_eq!(tinted.material.map, plain.material.map);
+    assert_eq!(tinted.mesh.key(), plain.mesh.key(), "one mesh on the device");
+    let refused = scene(model_sprite(url, json!({"tint": "nope"})));
+    assert!(message(refused).starts_with("drawables[0].tint"));
+}
+
+#[test]
 fn a_3d_sprite_draws_its_model_posed_by_the_named_clip_on_the_canvas_clock() {
     use orbital_canvas_paint::scene3d::gltf::fixtures::{rig, rig_material};
     let url = "test://canvas-scene3d/knight.glb";
@@ -832,7 +849,7 @@ fn a_3d_sprite_draws_its_model_posed_by_the_named_clip_on_the_canvas_clock() {
 
     let walking = scene_at(model_sprite(url, json!({})), 500.0).unwrap();
     close(
-        walking.meshes[0].mesh.positions[2],
+        walking.meshes[0].posed().unwrap().positions[2],
         [1.0 - std::f32::consts::SQRT_2, 0.0, 0.0],
     );
     let turned = scene(model_sprite(url, json!({"rotation": 90}))).unwrap();

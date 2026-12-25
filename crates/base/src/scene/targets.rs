@@ -196,20 +196,12 @@ fn hash_scene3d(scene: &crate::scene3d::Scene3D, state: &mut impl Hasher) -> ser
         &(camera, background, lights, shadows, tone_mapping, grid, interaction, animated, environment, post, time, fog, sky),
         &mut StreamHash(state, false),
     )?;
-    let mut bytes = Vec::new();
     for instance in meshes {
-        let crate::scene3d::MeshInstance { mesh, transform, material, cast_shadow, receive_shadow, id, glow } = instance;
-        let crate::scene3d::MeshData { positions, normals, uvs, indices } = mesh;
-        bytes.clear();
-        let floats = positions.iter().flatten().chain(normals.iter().flatten()).chain(uvs.iter().flatten());
-        for v in floats {
-            bytes.extend_from_slice(&v.to_bits().to_le_bytes());
+        let crate::scene3d::MeshInstance { mesh, pose, transform, material, cast_shadow, receive_shadow, id, glow } = instance;
+        (HASH_LIST, mesh.key(), pose.len()).hash(state);
+        for bone in pose {
+            state.write(bytemuck::cast_slice(&bone.to_cols_array()));
         }
-        for i in indices {
-            bytes.extend_from_slice(&i.to_le_bytes());
-        }
-        (HASH_LIST, positions.len(), normals.len(), uvs.len(), indices.len()).hash(state);
-        state.write(&bytes);
         serde::Serialize::serialize(
             &(transform, material, cast_shadow, receive_shadow, id, glow),
             &mut StreamHash(state, false),
@@ -839,7 +831,8 @@ mod tests {
                     shadows: false,
                     tone_mapping: ToneMapping::None,
                     meshes: vec![MeshInstance {
-                        mesh,
+                        mesh: mesh.into(),
+                        pose: Vec::new(),
                         transform: [0.0; 16],
                         material: Material { roughness, ..Material::default() },
                         cast_shadow: true,

@@ -112,7 +112,8 @@ impl Walk<'_> {
         let transform = parent * DMat4::from_translation(world);
         let outline = outline(f, path, self.theme)?;
         self.meshes.push(MeshInstance {
-            mesh: mesh.clone(),
+            mesh: mesh.clone().into(),
+            pose: Vec::new(),
             transform: transform.as_mat4().to_cols_array(),
             material,
             cast_shadow: opt_bool(f, "castShadow", path)?.unwrap_or(true),
@@ -166,11 +167,12 @@ impl Walk<'_> {
                 Mat4::IDENTITY,
                 pending.bind_inverse.as_mat4(),
             )
-            .map_err(|e| bad(&join(&pending.path, "skin"), e))?;
+            .map_err(|e| bad(&join(&pending.path, "skin"), e))?
+            .into();
             if let Some((hull, width)) = pending.hull {
                 let shell = tessellate::inflate(&self.meshes[pending.mesh].mesh, width)
                     .map_err(|e| bad(&join(&pending.path, "outline"), e))?;
-                self.meshes[hull].mesh = shell;
+                self.meshes[hull].mesh = shell.into();
             }
         }
         Ok(())
@@ -202,9 +204,7 @@ impl Walk<'_> {
         let asset = SpriteAsset { fields: asset, url };
         match dimension {
             Some("3d") => self.model_sprite(f, path, parent, place, group_opacity, asset),
-            None | Some("2d") => {
-                self.flat_sprite(f, path, parent, place, group_opacity, asset)
-            }
+            None | Some("2d") => self.flat_sprite(f, path, parent, place, group_opacity, asset),
             Some(_) => Err(bad(&join(&asset_path, "dimension"), "must be 2d or 3d")),
         }
     }
@@ -231,7 +231,13 @@ impl Walk<'_> {
             }
         }
         for key in [
-            "frame", "loop", "clockMs", "flipX", "opacity", "shadow", "blendMode",
+            "frame",
+            "loop",
+            "clockMs",
+            "flipX",
+            "opacity",
+            "shadow",
+            "blendMode",
         ] {
             if present(f, key).is_some() {
                 return Err(bad(
@@ -266,6 +272,7 @@ impl Walk<'_> {
         }
         let rotation = opt_number(f, "rotation", path)?.unwrap_or(0.0);
         let animation = opt_str(f, "animation", path)?;
+        let tint = opt_rgb(f, "tint", path)?.unwrap_or([1.0; 3]);
         let at = parent * DMat4::from_translation(place.world(required_pos(f, path)?));
 
         let model = match model_state(url)
@@ -336,6 +343,9 @@ impl Walk<'_> {
             {
                 instance.material.map = None;
             }
+            for (channel, tint) in instance.material.color.iter_mut().zip(tint) {
+                *channel *= tint;
+            }
             instance.id = self.pick_id.clone();
             self.meshes.push(instance);
         }
@@ -347,7 +357,8 @@ impl Walk<'_> {
         let mesh = geometry::cuboid(0.8, 0.8, 0.8).map_err(|e| bad("model fallback", e.0))?;
         let color = rgb(&Value::String("#ff4444".into()), "model fallback")?;
         self.meshes.push(MeshInstance {
-            mesh,
+            mesh: mesh.into(),
+            pose: Vec::new(),
             transform: (at * DMat4::from_translation(DVec3::new(0.0, 0.5, 0.0)))
                 .as_mat4()
                 .to_cols_array(),
@@ -464,7 +475,8 @@ impl Walk<'_> {
         }
         for (material, mesh) in batches {
             self.meshes.push(MeshInstance {
-                mesh,
+                mesh: mesh.into(),
+                pose: Vec::new(),
                 transform: parent.as_mat4().to_cols_array(),
                 material,
                 cast_shadow: false,

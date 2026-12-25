@@ -96,10 +96,10 @@ impl SceneHost {
     }
 
     /// Queue one `measureEvent` when the measured sizes differ from the list last reported, once no theme face is still
-    /// downloading (sizes shaped in the fallback face are not the page's).
-    pub(super) fn report_measured(&mut self) {
+    /// downloading (sizes shaped in the fallback face are not the page's). True when the sizes differ from that list.
+    pub(super) fn report_measured(&mut self) -> bool {
         if asset::faces_loading() {
-            return;
+            return false;
         }
         let current: Vec<(String, f32, f32, u32)> = self
             .measured
@@ -107,7 +107,7 @@ impl SceneHost {
             .map(|m| (m.id.clone(), m.width, m.height, m.lines))
             .collect();
         if current == self.measure_reported {
-            return;
+            return false;
         }
         let event = self.frame().and_then(|node| {
             node.get("props")
@@ -130,6 +130,21 @@ impl SceneHost {
             });
         }
         self.measure_reported = current;
+        true
+    }
+
+    /// Queue one `settledEvent` for a scene the program set, at the first layout of it in which no theme face is
+    /// still downloading and the measured sizes are the ones already reported: the program has every size this scene
+    /// gives. A layout whose sizes changed sends `measureEvent` and leaves the report owed to the scene that answers it.
+    pub(super) fn report_settled(&mut self, measured_changed: bool) {
+        if !self.settle_due || measured_changed || asset::faces_loading() {
+            return;
+        }
+        if self.canvas_event("settledEvent").is_some() {
+            self.settled_sent += 1;
+            self.queue_canvas_event("settledEvent", serde_json::json!({ "n": self.settled_sent }));
+        }
+        self.settle_due = false;
     }
 
     /// Queue one `originsEvent` when the frame's origins resolve to page offsets other than the ones last reported: the

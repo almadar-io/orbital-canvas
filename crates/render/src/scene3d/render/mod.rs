@@ -5,11 +5,12 @@ use super::environment::Environment;
 use super::mipmap::{mip_level_count, MipmapError, MipmapGenerator};
 use super::post::{self, PostStack};
 use super::transmission::{self, Transmission};
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec3, Vec4};
 use orbital_canvas_base::scene3d::model::{
-    EnvironmentKind, Flat, MaterialKind, MeshData, Scene3D, ShaderBlend, Side, Sky,
+    EnvironmentKind, Flat, MaterialKind, MeshData, MeshInstance, Scene3D, ShaderBlend, Side, Sky,
 };
 use orbital_canvas_base::scene3d::view_projection;
+use orbital_canvas_base::scene3d::SharedMesh;
 use orbital_canvas_base::shaders::{lit_source, surface_source};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -18,6 +19,10 @@ use std::sync::Arc;
 const OBJECT_STRIDE: u64 = 256;
 const MAX_POINTS: usize = 8;
 const KEEP_FRAMES: u64 = 120;
+/// Three rows of a bone matrix; the shader's `bones` holds [`MAX_BONES`] of them, within WebGL2's 16 KiB uniform.
+type Bone = [[f32; 4]; 3];
+const MAX_BONES: usize = 256;
+const BONES_WINDOW: u64 = (MAX_BONES * std::mem::size_of::<Bone>()) as u64;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -75,6 +80,14 @@ struct Vertex {
     uv: [f32; 2],
 }
 
+/// What bends a vertex: four bones and their weights.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Bend {
+    joints: [u16; 4],
+    weights: [f32; 4],
+}
+
 const FLAG_FLAT: u32 = 1;
 const FLAG_RECEIVE_SHADOW: u32 = 2;
 const FLAG_MAP: u32 = 4;
@@ -85,6 +98,8 @@ const FLAG_ADDITIVE: u32 = 64;
 
 struct GpuMesh {
     vertices: wgpu::Buffer,
+    /// A skinned mesh's [`Bend`]s.
+    bends: Option<wgpu::Buffer>,
     indices: wgpu::Buffer,
     count: u32,
     last_used: u64,
@@ -97,6 +112,7 @@ struct PipelineKey {
     side: Side,
     transparent: bool,
     additive: bool,
+    skinned: bool,
     /// A shader material's module, by the hash of its WGSL; the lit module without one.
     surface: Option<u64>,
 }
@@ -120,6 +136,10 @@ struct Draw {
     side: Side,
     map: Option<(String, bool)>,
     cast_shadow: bool,
+    /// Where its bones start in the bone buffer, for a mesh its pose bends.
+    bones: Option<u32>,
+    /// Whether any of it can fall inside the frame.
+    seen: bool,
     /// Draws its glow tile: a quad sampling the glow atlas.
     glow: bool,
     surface: Option<u64>,
@@ -157,7 +177,11 @@ pub struct Renderer3D {
     object_layout: wgpu::BindGroupLayout,
     map_layout: wgpu::BindGroupLayout,
     lit_layout: wgpu::PipelineLayout,
+    lit_skinned_layout: wgpu::PipelineLayout,
     shadow_pipeline: wgpu::RenderPipeline,
+    shadow_skinned_pipeline: wgpu::RenderPipeline,
+    bones_layout: wgpu::BindGroupLayout,
+    bones_buffer: wgpu::Buffer,
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     /// One module per shader material's WGSL, keyed by its hash.
     surfaces: HashMap<u64, wgpu::ShaderModule>,
@@ -192,15 +216,9 @@ pub struct Renderer3D {
     targets: Option<Targets>,
     clock: u64,
     glow: super::glow::GlowPass,
-}
-
-fn mesh_key(mesh: &MeshData) -> u64 {
-    let mut hasher = orbital_canvas_base::targets::ContentHasher::new();
-    bytemuck::cast_slice::<[f32; 3], u8>(&mesh.positions).hash(&mut hasher);
-    bytemuck::cast_slice::<[f32; 3], u8>(&mesh.normals).hash(&mut hasher);
-    bytemuck::cast_slice::<[f32; 2], u8>(&mesh.uvs).hash(&mut hasher);
-    bytemuck::cast_slice::<u32, u8>(&mesh.indices).hash(&mut hasher);
-    hasher.finish()
+    /// How many meshes the last frame's shadow and lit passes drew.
+    #[cfg(test)]
+    drawn: (usize, usize),
 }
 
 fn uniform_entry(
@@ -229,6 +247,25 @@ fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
         step_mode: wgpu::VertexStepMode::Vertex,
         attributes: &ATTRIBUTES,
     }
+}
+
+fn bend_layout() -> wgpu::VertexBufferLayout<'static> {
+    const ATTRIBUTES: [wgpu::VertexAttribute; 2] =
+        wgpu::vertex_attr_array![3 => Uint16x4, 4 => Float32x4];
+    wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<Bend>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &ATTRIBUTES,
+    }
+}
+
+fn bones_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("scene3d bones"),
+        size,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
 }
 
 /// The unit square a glow tile draws on: (0,0)..(1,1) in XY, its V running down so the tile's top row is its top.
@@ -339,36 +376,74 @@ impl Renderer3D {
             bind_group_layouts: &[&frame_layout, &object_layout, &map_layout],
             push_constant_ranges: &[],
         });
+        let bones_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("scene3d bones"),
+            entries: &[uniform_entry(
+                0,
+                wgpu::ShaderStages::VERTEX,
+                true,
+                BONES_WINDOW,
+            )],
+        });
+        let lit_skinned_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("scene3d lit skinned"),
+            bind_group_layouts: &[&frame_layout, &object_layout, &map_layout, &bones_layout],
+            push_constant_ranges: &[],
+        });
+        // group 2 only keeps the bones in the slot the lit pass reads them from
+        let shadow_skinned_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("scene3d shadow skinned"),
+                bind_group_layouts: &[
+                    &shadow_frame_layout,
+                    &object_layout,
+                    &map_layout,
+                    &bones_layout,
+                ],
+                push_constant_ranges: &[],
+            });
         let shadow_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("scene3d shadow"),
             bind_group_layouts: &[&shadow_frame_layout, &object_layout],
             push_constant_ranges: &[],
         });
-        let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("scene3d shadow"),
-            layout: Some(&shadow_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_shadow"),
-                buffers: &[vertex_layout()],
-                compilation_options: Default::default(),
-            },
-            fragment: None,
-            primitive: wgpu::PrimitiveState {
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: true,
-                depth_compare: wgpu::CompareFunction::LessEqual,
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            multiview: None,
-            cache: None,
-        });
+        let shadow_pipeline_of =
+            |layout: &wgpu::PipelineLayout,
+             entry: &str,
+             buffers: &[wgpu::VertexBufferLayout<'_>]| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("scene3d shadow"),
+                    layout: Some(layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some(entry),
+                        buffers,
+                        compilation_options: Default::default(),
+                    },
+                    fragment: None,
+                    primitive: wgpu::PrimitiveState {
+                        cull_mode: None,
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: true,
+                        depth_compare: wgpu::CompareFunction::LessEqual,
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: Default::default(),
+                    multiview: None,
+                    cache: None,
+                })
+            };
+        let shadow_pipeline = shadow_pipeline_of(&shadow_layout, "vs_shadow", &[vertex_layout()]);
+        let shadow_skinned_pipeline = shadow_pipeline_of(
+            &shadow_skinned_layout,
+            "vs_shadow_skinned",
+            &[vertex_layout(), bend_layout()],
+        );
+        let bones_buffer = bones_buffer(&device, BONES_WINDOW);
         let grid_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("scene3d grid shader"),
             source: wgpu::ShaderSource::Wgsl(
@@ -403,7 +478,12 @@ impl Renderer3D {
         let sky_size = std::mem::size_of::<[[f32; 4]; 2]>() as u64;
         let sky_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("scene3d sky"),
-            entries: &[uniform_entry(0, wgpu::ShaderStages::FRAGMENT, false, sky_size)],
+            entries: &[uniform_entry(
+                0,
+                wgpu::ShaderStages::FRAGMENT,
+                false,
+                sky_size,
+            )],
         });
         let sky_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("scene3d sky"),
@@ -470,7 +550,11 @@ impl Renderer3D {
             object_layout,
             map_layout,
             lit_layout,
+            lit_skinned_layout,
             shadow_pipeline,
+            shadow_skinned_pipeline,
+            bones_layout,
+            bones_buffer,
             pipelines: HashMap::new(),
             surfaces: HashMap::new(),
             grid_shader,
@@ -502,6 +586,8 @@ impl Renderer3D {
             targets: None,
             clock: 0,
             glow,
+            #[cfg(test)]
+            drawn: (0, 0),
         }
     }
 
@@ -524,7 +610,16 @@ impl Renderer3D {
     }
 
     fn pipeline(&mut self, key: PipelineKey) -> &wgpu::RenderPipeline {
-        let (device, layout) = (&self.device, &self.lit_layout);
+        let device = &self.device;
+        let (layout, vertex_entry, buffers) = if key.skinned {
+            (
+                &self.lit_skinned_layout,
+                "vs_skinned",
+                vec![vertex_layout(), bend_layout()],
+            )
+        } else {
+            (&self.lit_layout, "vs_main", vec![vertex_layout()])
+        };
         let (shader, fragment_entry) = match key.surface {
             Some(surface) => (&self.surfaces[&surface], "fs_surface"),
             None => (&self.shader, "fs_main"),
@@ -540,8 +635,8 @@ impl Renderer3D {
                 layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module: shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[vertex_layout()],
+                    entry_point: Some(vertex_entry),
+                    buffers: &buffers,
                     compilation_options: Default::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
@@ -693,8 +788,8 @@ impl Renderer3D {
         })
     }
 
-    fn mesh(&mut self, data: &MeshData) -> u64 {
-        let key = mesh_key(data);
+    fn mesh(&mut self, data: &SharedMesh) -> u64 {
+        let key = data.key();
         let clock = self.clock;
         if let Some(mesh) = self.meshes.get_mut(&key) {
             mesh.last_used = clock;
@@ -725,10 +820,25 @@ impl Renderer3D {
                 contents: bytemuck::cast_slice(&data.indices),
                 usage: wgpu::BufferUsages::INDEX,
             });
+        let bends = data.influences().map(|bend| {
+            let bends: Vec<Bend> = bend
+                .joints
+                .iter()
+                .zip(&bend.weights)
+                .map(|(&joints, &weights)| Bend { joints, weights })
+                .collect();
+            self.device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("scene3d bends"),
+                    contents: bytemuck::cast_slice(&bends),
+                    usage: wgpu::BufferUsages::VERTEX,
+                })
+        });
         self.meshes.insert(
             key,
             GpuMesh {
                 vertices: vertex_buffer,
+                bends,
                 indices: index_buffer,
                 count: data.indices.len() as u32,
                 last_used: clock,
@@ -750,10 +860,9 @@ impl Renderer3D {
         let clock = self.clock;
         let key = (url.to_string(), nearest);
         if self.maps.contains_key(&key) {
-            let entry = self
-                .maps
-                .get_mut(&key)
-                .ok_or_else(|| Render3DError::Invalid(format!("the map `{url}` vanished from the cache")))?;
+            let entry = self.maps.get_mut(&key).ok_or_else(|| {
+                Render3DError::Invalid(format!("the map `{url}` vanished from the cache"))
+            })?;
             entry.2 = clock;
             return Ok(Some(&entry.0));
         }
@@ -921,6 +1030,7 @@ impl Renderer3D {
         pass: &mut wgpu::RenderPass<'_>,
         draw: &Draw,
         objects: &wgpu::BindGroup,
+        bones: &wgpu::BindGroup,
         map: Option<&wgpu::BindGroup>,
         key: PipelineKey,
     ) {
@@ -928,7 +1038,22 @@ impl Renderer3D {
         pass.set_pipeline(&self.pipelines[&key]);
         pass.set_bind_group(1, objects, &[(draw.slot as u64 * OBJECT_STRIDE) as u32]);
         pass.set_bind_group(2, map.unwrap_or(&self.white_map), &[]);
+        self.draw_geometry(pass, mesh, draw, bones);
+    }
+
+    /// The mesh's triangles, bent by its bones when the draw poses it, with the pipeline and object already set.
+    fn draw_geometry(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        mesh: &GpuMesh,
+        draw: &Draw,
+        bones: &wgpu::BindGroup,
+    ) {
         pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+        if let (Some(offset), Some(bends)) = (draw.bones, &mesh.bends) {
+            pass.set_bind_group(3, bones, &[offset]);
+            pass.set_vertex_buffer(1, bends.slice(..));
+        }
         pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..mesh.count, 0, 0..1);
     }
@@ -1072,17 +1197,19 @@ impl Renderer3D {
         let glow_frame = if glowing.is_empty() {
             None
         } else {
+            let shapes = glowing
+                .iter()
+                .map(|&(i, _)| as_posed(i, &scene.meshes[i]))
+                .collect::<Result<Vec<SharedMesh>, _>>()?;
             let inputs: Vec<(&MeshData, f32)> = glowing
                 .iter()
-                .map(|&(i, sigma)| (&scene.meshes[i].mesh, sigma))
+                .zip(&shapes)
+                .map(|(&(_, sigma), shape)| (&**shape, sigma))
                 .collect();
             let (tiles, size) =
                 super::glow::plan(&inputs).map_err(|e| Render3DError::Invalid(e.to_string()))?;
-            let keys: Vec<u64> = glowing
-                .iter()
-                .map(|&(i, _)| self.mesh(&scene.meshes[i].mesh))
-                .collect();
-            let quad = self.mesh(&unit_quad());
+            let keys: Vec<u64> = shapes.iter().map(|shape| self.mesh(shape)).collect();
+            let quad = self.mesh(&unit_quad().into());
             let buffers: Vec<(&wgpu::Buffer, &wgpu::Buffer, u32)> = keys
                 .iter()
                 .map(|k| {
@@ -1095,21 +1222,21 @@ impl Renderer3D {
                     .encode(&self.device, &self.queue, encoder, size, &tiles, &buffers)?;
             let group = map_bind_group(&self.device, &self.map_layout, atlas, &self.color_sampler);
             let atlas_size = self.glow.atlas_size().ok_or_else(|| {
-                Render3DError::Invalid("the glow atlas was not drawn before its tiles were placed".into())
+                Render3DError::Invalid(
+                    "the glow atlas was not drawn before its tiles were placed".into(),
+                )
             })?;
             let uv: Vec<[f32; 4]> = tiles.iter().map(|t| t.uv(atlas_size)).collect();
             Some((tiles, uv, quad, group))
         };
         let mut draws = Vec::with_capacity(scene.meshes.len());
+        let mut bones: Vec<Bone> = Vec::new();
         for (i, instance) in scene.meshes.iter().enumerate() {
             let glow_tile = match (&glow_frame, instance.glow) {
                 (Some((tiles, uv, _, _)), Some(_)) => {
-                    let n = glowing
-                        .iter()
-                        .position(|&(g, _)| g == i)
-                        .ok_or_else(|| {
-                            Render3DError::Invalid(format!("mesh {i} glows but has no glow tile"))
-                        })?;
+                    let n = glowing.iter().position(|&(g, _)| g == i).ok_or_else(|| {
+                        Render3DError::Invalid(format!("mesh {i} glows but has no glow tile"))
+                    })?;
                     Some((tiles[n].rect, uv[n]))
                 }
                 _ => None,
@@ -1182,15 +1309,55 @@ impl Renderer3D {
             let offset = i * OBJECT_STRIDE as usize;
             objects[offset..offset + std::mem::size_of::<ObjectUniform>()]
                 .copy_from_slice(bytemuck::bytes_of(&uniform));
+            let bends = instance.mesh.influences().is_some() && !instance.pose.is_empty();
+            if bends && instance.pose.len() < instance.mesh.bones() {
+                return Err(Render3DError::Invalid(format!(
+                    "mesh {i}: {} bones pose a skin of {}",
+                    instance.pose.len(),
+                    instance.mesh.bones()
+                )));
+            }
+            let bone_offset = (bends && glow_tile.is_none() && instance.mesh.bones() <= MAX_BONES)
+                .then(|| {
+                    let offset = std::mem::size_of_val(&bones[..]) as u32;
+                    bones.extend(instance.pose.iter().take(instance.mesh.bones()).map(|m| {
+                        let rows = m.transpose().to_cols_array_2d();
+                        [rows[0], rows[1], rows[2]]
+                    }));
+                    // the next draw's bones start on a dynamic-offset boundary, 16 bones being 768 bytes
+                    bones.resize(bones.len().next_multiple_of(16), [[0.0; 4]; 3]);
+                    offset
+                });
             let mesh = match (&glow_frame, glow_tile) {
                 (Some((_, _, quad, _)), Some(_)) => *quad,
+                // more bones than the shader holds: posed here instead
+                _ if bends && bone_offset.is_none() => self.mesh(&as_posed(i, instance)?),
                 _ => self.mesh(&instance.mesh),
             };
             let center = if flat.billboard {
                 model.transform_point3(Vec3::ZERO)
             } else {
-                model.transform_point3(centroid(&instance.mesh))
+                model.transform_point3(instance.mesh.centre(&instance.pose))
             };
+            // a glow reaches past its mesh, so it always counts as in view
+            let corners = instance
+                .mesh
+                .extent(&instance.pose)
+                .filter(|_| glow_tile.is_none())
+                .map(|extent| {
+                    let (sx, sy) = (
+                        model.x_axis.truncate().length(),
+                        model.y_axis.truncate().length(),
+                    );
+                    extent.corners().map(|c| {
+                        if flat.billboard {
+                            center + right.truncate() * (c.x * sx) + up.truncate() * (c.y * sy)
+                        } else {
+                            model.transform_point3(c)
+                        }
+                    })
+                });
+            let within = |view: &Mat4| corners.as_ref().is_none_or(|c| in_view(view, c));
             let list = if matches!(m.kind, MaterialKind::Physical) && m.transmission > 0.0 {
                 List::Transmissive
             } else if m.is_transparent() {
@@ -1207,7 +1374,12 @@ impl Renderer3D {
                 additive,
                 side: m.side,
                 map: m.map.clone().map(|url| (url, flat.nearest)),
-                cast_shadow: instance.cast_shadow && glow_tile.is_none(),
+                cast_shadow: instance.cast_shadow
+                    && glow_tile.is_none()
+                    && shadow.is_some()
+                    && within(&light_view_proj),
+                bones: bone_offset,
+                seen: within(&view_proj),
                 glow: glow_tile.is_some(),
                 surface: surface.map(|s| self.surface(&s.wgsl)),
             });
@@ -1228,6 +1400,25 @@ impl Renderer3D {
                     buffer: &self.object_buffer,
                     offset: 0,
                     size: wgpu::BufferSize::new(std::mem::size_of::<ObjectUniform>() as u64),
+                }),
+            }],
+        });
+
+        let bones_size = std::mem::size_of_val(&bones[..]) as u64 + BONES_WINDOW;
+        if bones_size > self.bones_buffer.size() {
+            self.bones_buffer = bones_buffer(&self.device, bones_size.next_power_of_two());
+        }
+        self.queue
+            .write_buffer(&self.bones_buffer, 0, bytemuck::cast_slice(&bones));
+        let bones_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("scene3d bones"),
+            layout: &self.bones_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &self.bones_buffer,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(BONES_WINDOW),
                 }),
             }],
         });
@@ -1258,21 +1449,23 @@ impl Renderer3D {
                     timestamp_writes: None,
                     occlusion_query_set: None,
                 });
-                pass.set_pipeline(&self.shadow_pipeline);
                 pass.set_bind_group(0, &frame_group, &[]);
+                pass.set_bind_group(2, &self.white_map, &[]);
                 for draw in &draws {
                     if !draw.cast_shadow || draw.transparent {
                         continue;
                     }
                     let mesh = &self.meshes[&draw.mesh];
+                    pass.set_pipeline(match draw.bones {
+                        Some(_) => &self.shadow_skinned_pipeline,
+                        None => &self.shadow_pipeline,
+                    });
                     pass.set_bind_group(
                         1,
                         &object_group,
                         &[(draw.slot as u64 * OBJECT_STRIDE) as u32],
                     );
-                    pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-                    pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..mesh.count, 0, 0..1);
+                    self.draw_geometry(&mut pass, mesh, draw, &bones_group);
                 }
                 drop(pass);
                 view
@@ -1285,7 +1478,7 @@ impl Renderer3D {
         }
 
         // Opaque front to back, transmissive front to back, then transparent back to front.
-        let mut order: Vec<usize> = (0..draws.len()).collect();
+        let mut order: Vec<usize> = (0..draws.len()).filter(|&d| draws[d].seen).collect();
         order.sort_by(|&a, &b| {
             let (da, db) = (&draws[a], &draws[b]);
             da.list.cmp(&db.list).then_with(|| {
@@ -1296,6 +1489,14 @@ impl Renderer3D {
                 }
             })
         });
+        #[cfg(test)]
+        {
+            let shadowed = draws
+                .iter()
+                .filter(|d| d.cast_shadow && !d.transparent)
+                .count();
+            self.drawn = (shadowed, order.len());
+        }
         let mut map_groups: Vec<Option<wgpu::BindGroup>> = Vec::with_capacity(draws.len());
         for draw in &draws {
             let group = match (&draw.map, &glow_frame) {
@@ -1305,7 +1506,7 @@ impl Renderer3D {
             };
             map_groups.push(group);
         }
-        let transmissive = draws.iter().any(|d| d.list == List::Transmissive);
+        let transmissive = draws.iter().any(|d| d.seen && d.list == List::Transmissive);
         for draw in &draws {
             self.pipeline(pipeline_key(draw, lit_format, samples, draw.side));
             if transmissive {
@@ -1395,7 +1596,11 @@ impl Renderer3D {
             }
         }
         let sky_group = scene.sky.map(|sky| {
-            self.sky_group(&self.sky_buffer, sky, effects.is_none() && !format.is_srgb())
+            self.sky_group(
+                &self.sky_buffer,
+                sky,
+                effects.is_none() && !format.is_srgb(),
+            )
         });
         // the transmission target is linear, so its sky has its own buffer
         let linear_sky_group = scene.sky.filter(|_| transmissive).map(|sky| {
@@ -1416,9 +1621,9 @@ impl Renderer3D {
                 with_environment,
                 self.transmission.placeholder_view(),
             )?;
-            let mut pass = self
-                .transmission
-                .begin_opaque(encoder, width, height, scene.background)?;
+            let mut pass =
+                self.transmission
+                    .begin_opaque(encoder, width, height, scene.background)?;
             if let Some(sky) = &linear_sky_group {
                 pass.set_pipeline(&self.sky_pipelines[&transmission_sky_key]);
                 pass.set_bind_group(0, sky, &[]);
@@ -1434,6 +1639,7 @@ impl Renderer3D {
                     &mut pass,
                     draw,
                     &object_group,
+                    &bones_group,
                     map_groups[index].as_ref(),
                     pipeline_key(draw, transmission::FORMAT, transmission::SAMPLES, draw.side),
                 );
@@ -1460,6 +1666,7 @@ impl Renderer3D {
                         &mut pass,
                         draw,
                         &object_group,
+                        &bones_group,
                         map_groups[index].as_ref(),
                         pipeline_key(
                             draw,
@@ -1561,6 +1768,7 @@ impl Renderer3D {
                 &mut pass,
                 draw,
                 &object_group,
+                &bones_group,
                 map_groups[index].as_ref(),
                 pipeline_key(draw, lit_format, samples, draw.side),
             );
@@ -1608,11 +1816,23 @@ impl Renderer3D {
     }
 }
 
+/// The instance's geometry as its pose leaves it.
+fn as_posed(i: usize, instance: &MeshInstance) -> Result<SharedMesh, Render3DError> {
+    if instance.pose.is_empty() || instance.mesh.influences().is_none() {
+        return Ok(instance.mesh.clone());
+    }
+    let shape = instance
+        .posed()
+        .map_err(|e| Render3DError::Invalid(format!("mesh {i}: {e}")))?;
+    Ok(shape.into_owned().into())
+}
+
 fn pipeline_key(draw: &Draw, format: wgpu::TextureFormat, samples: u32, side: Side) -> PipelineKey {
     PipelineKey {
         format,
         samples,
         side,
+        skinned: draw.bones.is_some(),
         transparent: draw.transparent,
         additive: draw.additive,
         surface: draw.surface,
@@ -1642,15 +1862,16 @@ fn linear_to_srgb(c: f32) -> f32 {
     }
 }
 
-fn centroid(mesh: &MeshData) -> Vec3 {
-    if mesh.positions.is_empty() {
-        return Vec3::ZERO;
-    }
-    let sum = mesh
-        .positions
-        .iter()
-        .fold(Vec3::ZERO, |acc, p| acc + Vec3::from(*p));
-    sum / mesh.positions.len() as f32
+/// Whether any of `corners` can land inside the view: false only when they all lie beyond one side of it.
+fn in_view(view_proj: &Mat4, corners: &[Vec3]) -> bool {
+    let clip: Vec<Vec4> = corners.iter().map(|c| *view_proj * c.extend(1.0)).collect();
+    let beyond = |side: fn(&Vec4) -> bool| clip.iter().all(side);
+    !(beyond(|c| c.x < -c.w)
+        || beyond(|c| c.x > c.w)
+        || beyond(|c| c.y < -c.w)
+        || beyond(|c| c.y > c.w)
+        || beyond(|c| c.z < 0.0)
+        || beyond(|c| c.z > c.w))
 }
 
 /// `sampled` is for a depth texture a shader reads (the shadow map); the frame's own depth target is only an attachment,

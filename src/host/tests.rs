@@ -580,6 +580,26 @@ fn a_changed_measurement_is_reported_once_and_an_unchanged_one_is_not_repeated()
 }
 
 #[test]
+fn a_set_scene_is_reported_settled_once_at_the_layout_that_changes_no_measured_size() {
+    let mut r = SceneHost::new();
+    r.scene = Some(orbital_canvas_base::scene_doc::SceneDoc::whole(
+        serde_json::json!({"type": "canvas", "measureEvent": "MEASURED", "settledEvent": "SETTLED"}),
+    ));
+    r.measured = vec![measured("t", 80.0)];
+    r.settle_due = true;
+    let changed = r.report_measured();
+    r.report_settled(changed);
+    assert_eq!(events(&mut r), vec!["MEASURED"], "the sizes changed: the scene that answers them owes the report");
+    assert!(r.settle_due);
+    let changed = r.report_measured();
+    r.report_settled(changed);
+    assert_eq!(events(&mut r), vec!["SETTLED"], "the same sizes again: settled");
+    let changed = r.report_measured();
+    r.report_settled(changed);
+    assert!(events(&mut r).is_empty(), "control: a layout of a scene already reported sends nothing");
+}
+
+#[test]
 fn measurements_without_a_measure_event_send_nothing() {
     let mut r = SceneHost::new();
     r.scene = Some(orbital_canvas_base::scene_doc::SceneDoc::whole(

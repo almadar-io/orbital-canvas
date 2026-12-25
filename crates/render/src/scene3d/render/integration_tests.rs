@@ -40,7 +40,8 @@ fn scene(meshes: Vec<MeshInstance>) -> Scene3D {
 
 fn instance(mesh: MeshData, transform: Mat4, material: Material) -> MeshInstance {
     MeshInstance {
-        mesh,
+        mesh: mesh.into(),
+        pose: Vec::new(),
         transform: transform.to_cols_array(),
         material,
         cast_shadow: false,
@@ -643,4 +644,330 @@ fn a_sky_paints_a_gradient_from_the_top_of_the_view_to_the_bottom() {
     let (top, bottom) = (pixel(&rgba, SIZE / 2, 0), pixel(&rgba, SIZE / 2, SIZE - 1));
     assert!(top[0] > 240 && top[2] < 40, "{top:?}");
     assert!(bottom[2] > 240 && bottom[0] < 40, "{bottom:?}");
+}
+
+/// Milliseconds the processor spends encoding one frame, the median of 30 after 5 to warm up.
+fn encode_ms(renderer: &mut Renderer3D, mut scene_at: impl FnMut(usize) -> Scene3D) -> f64 {
+    let mut times: Vec<f64> = (0..35)
+        .map(|i| {
+            let scene = scene_at(i);
+            let start = std::time::Instant::now();
+            draw_only(renderer, &scene);
+            start.elapsed().as_secs_f64() * 1000.0
+        })
+        .skip(5)
+        .collect();
+    times.sort_by(f64::total_cmp);
+    times[times.len() / 2]
+}
+
+fn draw_only(renderer: &mut Renderer3D, scene: &Scene3D) {
+    let shared = crate::device::shared_device().expect("device");
+    let texture = shared.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("scene3d cost target"),
+        size: wgpu::Extent3d {
+            width: SIZE,
+            height: SIZE,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let mut encoder = shared.device.create_command_encoder(&Default::default());
+    renderer
+        .encode(&mut encoder, scene, &texture, 4)
+        .expect("render");
+    shared.queue.submit([encoder.finish()]);
+}
+
+/// The frame cost of still copies of one model, light and heavy. Run by hand: `--ignored --nocapture frame_cost`.
+#[test]
+#[ignore = "G-ORBITAL-GAME-RENDERER-044: prints timings, run by hand"]
+fn frame_cost_of_still_models() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    for (rings, copies) in [(48, 60), (48, 120), (170, 20)] {
+        let ball = geometry::sphere(0.2, rings, rings).expect("sphere");
+        let triangles = ball.indices.len() / 3;
+        let still = scene(
+            (0..copies)
+                .map(|i| {
+                    instance(
+                        ball.clone(),
+                        Mat4::from_translation(glam::Vec3::new(i as f32 * 0.02 - 1.0, 0.0, 0.0)),
+                        Material::default(),
+                    )
+                })
+                .collect(),
+        );
+        println!(
+            "{copies} copies of {triangles} triangles: {:.2} ms",
+            encode_ms(&mut renderer, |_| still.clone())
+        );
+    }
+}
+
+/// A tall strip whose lower half follows bone 0 and upper half bone 1, blended across the middle; `extra` unused
+/// bones come first.
+fn limb(extra: usize) -> (MeshData, orbital_canvas_base::scene3d::Influences) {
+    let rows = 9;
+    let mut data = MeshData::default();
+    let (mut joints, mut weights) = (Vec::new(), Vec::new());
+    for row in 0..rows {
+        let t = row as f32 / (rows - 1) as f32;
+        for x in [-0.5, 0.5] {
+            data.positions.push([x, t * 4.0 - 2.0, 0.0]);
+            data.normals.push([0.0, 0.0, 1.0]);
+            data.uvs.push([x + 0.5, t]);
+            joints.push([extra as u16, extra as u16 + 1, 0, 0]);
+            weights.push([1.0 - t, t, 0.0, 0.0]);
+        }
+        if row > 0 {
+            let a = (row as u32 - 1) * 2;
+            data.indices.extend([a, a + 1, a + 2, a + 1, a + 3, a + 2]);
+        }
+    }
+    (
+        data,
+        orbital_canvas_base::scene3d::Influences { joints, weights },
+    )
+}
+
+fn bend(extra: usize, angle: f32) -> Vec<Mat4> {
+    let mut pose = vec![Mat4::from_scale(glam::Vec3::splat(9.0)); extra];
+    pose.extend([
+        Mat4::from_rotation_y(angle * 0.5),
+        Mat4::from_rotation_z(angle) * Mat4::from_translation(glam::Vec3::new(0.3, 0.0, 0.4)),
+    ]);
+    pose
+}
+
+/// The limb over a floor its shadow falls on.
+fn limb_scene(limb: MeshInstance) -> Scene3D {
+    let floor = MeshInstance {
+        receive_shadow: true,
+        ..instance(
+            geometry::cuboid(12.0, 0.2, 12.0).unwrap(),
+            Mat4::from_translation(glam::Vec3::new(0.0, -2.2, 0.0)),
+            Material {
+                kind: MaterialKind::Standard,
+                color: [0.9, 0.9, 0.9],
+                ..Material::default()
+            },
+        )
+    };
+    let mut scene = scene(vec![
+        MeshInstance {
+            cast_shadow: true,
+            ..limb
+        },
+        floor,
+    ]);
+    scene.camera.eye = [2.0, 3.0, 7.0];
+    scene.shadows = true;
+    scene.lights.directional = Some(DirectionalLight {
+        position: [4.0, 8.0, 4.0],
+        target: [0.0; 3],
+        color: [1.0; 3],
+        intensity: 3.0,
+        shadow: Some(ShadowSettings {
+            map_size: 256,
+            extent: 8.0,
+            near: 0.1,
+            far: 30.0,
+            bias: 0.0,
+            normal_bias: 0.02,
+        }),
+    });
+    scene
+}
+
+fn furthest(a: &[u8], b: &[u8]) -> u8 {
+    a.iter()
+        .zip(b)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap_or(0)
+}
+
+#[test]
+fn a_mesh_posed_in_the_shader_is_the_mesh_posed_on_the_processor() {
+    let Some(mut r) = renderer() else { return };
+    let paint = || Material {
+        kind: MaterialKind::Standard,
+        color: [0.9, 0.3, 0.1],
+        side: Side::Double,
+        ..Material::default()
+    };
+    // the second skin has more bones than the shader holds
+    for extra in [0, super::MAX_BONES] {
+        let (data, influences) = limb(extra);
+        let shared =
+            orbital_canvas_base::scene3d::SharedMesh::skinned(data.clone(), influences).unwrap();
+        let posed = |angle: f32| MeshInstance {
+            mesh: shared.clone(),
+            pose: bend(extra, angle),
+            ..instance(MeshData::default(), Mat4::from_rotation_y(0.3), paint())
+        };
+        let by_hand = |angle: f32| {
+            let i = posed(angle);
+            MeshInstance {
+                mesh: i.posed().unwrap().into_owned().into(),
+                pose: Vec::new(),
+                ..i
+            }
+        };
+        let (shader, processor) = (
+            draw(&mut r, &limb_scene(posed(0.9))),
+            draw(&mut r, &limb_scene(by_hand(0.9))),
+        );
+        assert!(
+            furthest(&shader, &processor) <= 3,
+            "{extra} spare bones: {} apart",
+            furthest(&shader, &processor)
+        );
+        let straight = draw(&mut r, &limb_scene(posed(0.0)));
+        assert!(furthest(&shader, &straight) > 60, "control: the pose shows");
+    }
+}
+
+#[test]
+fn walking_people_share_one_mesh_on_the_device() {
+    let Some(mut r) = renderer() else { return };
+    let (data, influences) = limb(0);
+    let shared = orbital_canvas_base::scene3d::SharedMesh::skinned(data, influences).unwrap();
+    for step in 0..5 {
+        let people = (0..4)
+            .map(|i| MeshInstance {
+                mesh: shared.clone(),
+                pose: bend(0, step as f32 * 0.2 + i as f32),
+                ..instance(
+                    MeshData::default(),
+                    Mat4::from_translation(glam::Vec3::new(i as f32 - 2.0, 0.0, 0.0)),
+                    Material::default(),
+                )
+            })
+            .collect();
+        draw_only(&mut r, &scene(people));
+    }
+    assert_eq!(r.meshes.len(), 1, "a pose uploads bones, never vertices");
+}
+
+#[test]
+fn a_pose_short_of_its_skins_bones_is_refused() {
+    let Some(mut r) = renderer() else { return };
+    let (data, influences) = limb(0);
+    let mesh = orbital_canvas_base::scene3d::SharedMesh::skinned(data, influences).unwrap();
+    let short = MeshInstance {
+        mesh,
+        pose: vec![Mat4::IDENTITY],
+        ..instance(MeshData::default(), Mat4::IDENTITY, Material::default())
+    };
+    let shared = crate::device::shared_device().expect("device");
+    let target = shared.device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: 8,
+            height: 8,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let mut encoder = shared.device.create_command_encoder(&Default::default());
+    let refused = r.encode(&mut encoder, &scene(vec![short]), &target, 1);
+    assert!(
+        matches!(refused, Err(super::Render3DError::Invalid(ref m)) if m.contains("1 bones pose a skin of 2")),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn what_is_out_of_view_is_not_drawn_and_what_only_casts_a_shadow_into_it_still_does() {
+    let Some(mut r) = renderer() else { return };
+    let (data, _) = limb(0);
+    let base = limb_scene(instance(
+        data,
+        Mat4::IDENTITY,
+        Material {
+            side: Side::Double,
+            ..Material::default()
+        },
+    ));
+    let alone = draw(&mut r, &base);
+    // a block between the light and the floor, above the top of the frame
+    let mut shaded = base.clone();
+    let block = |at: [f32; 3]| MeshInstance {
+        cast_shadow: true,
+        ..instance(
+            geometry::cuboid(1.5, 0.2, 1.5).unwrap(),
+            Mat4::from_translation(at.into()),
+            Material::default(),
+        )
+    };
+    shaded.meshes.push(block([3.0, 5.5, 3.0]));
+    let with_block = draw(&mut r, &shaded);
+    assert_eq!(
+        r.drawn,
+        (2, 2),
+        "the block is lit nowhere in the frame, its shadow is"
+    );
+    assert!(
+        furthest(&alone, &with_block) > 40,
+        "the shadow falls into the frame"
+    );
+    let mut behind = base.clone();
+    behind
+        .meshes
+        .extend((0..20).map(|i| block([i as f32, 0.0, 60.0])));
+    assert_eq!(
+        draw(&mut r, &behind),
+        alone,
+        "what is behind the camera changes no pixel"
+    );
+    assert_eq!(
+        r.drawn,
+        (1, 2),
+        "and is not drawn, for the frame or the shadow"
+    );
+}
+
+#[test]
+fn a_box_is_out_of_view_only_when_it_all_lies_beyond_one_side() {
+    let view = Mat4::perspective_rh(1.0, 1.0, 0.1, 50.0);
+    let at = |x: f32, y: f32, z: f32, half: f32| {
+        orbital_canvas_base::scene3d::Extent {
+            min: glam::Vec3::new(x - half, y - half, z - half),
+            max: glam::Vec3::new(x + half, y + half, z + half),
+        }
+        .corners()
+    };
+    assert!(super::in_view(&view, &at(0.0, 0.0, -5.0, 0.5)));
+    assert!(
+        super::in_view(&view, &at(3.0, 0.0, -5.0, 0.5)),
+        "half across the right edge"
+    );
+    assert!(
+        super::in_view(&view, &at(0.0, 0.0, 0.0, 40.0)),
+        "the camera stands inside it"
+    );
+    for (why, corners) in [
+        ("right", at(9.0, 0.0, -5.0, 0.5)),
+        ("left", at(-9.0, 0.0, -5.0, 0.5)),
+        ("above", at(0.0, 9.0, -5.0, 0.5)),
+        ("below", at(0.0, -9.0, -5.0, 0.5)),
+        ("behind", at(0.0, 0.0, 5.0, 0.5)),
+        ("too far", at(0.0, 0.0, -60.0, 0.5)),
+    ] {
+        assert!(!super::in_view(&view, &corners), "{why}");
+    }
 }

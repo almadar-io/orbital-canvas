@@ -189,7 +189,8 @@ pub fn selection_ring(
     )
     .map_err(|e| CanvasSceneError::Unsupported3DContract(format!("selection ring: {e}")))?;
     Ok(MeshInstance {
-        mesh,
+        mesh: mesh.into(),
+        pose: Vec::new(),
         transform: (Mat4::from_translation(world)
             * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2))
         .to_cols_array(),

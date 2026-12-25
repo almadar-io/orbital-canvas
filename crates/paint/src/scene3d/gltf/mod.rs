@@ -5,7 +5,7 @@
 
 use glam::{Mat4, Quat, Vec3, Vec4};
 use orbital_canvas_base::scene3d::model::{Material, MaterialKind, MeshData, MeshInstance, Side};
-use orbital_canvas_base::scene3d::skin;
+use orbital_canvas_base::scene3d::{skin, Extent, Influences, SharedMesh};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock, RwLock};
 
@@ -51,16 +51,9 @@ struct Node {
 }
 
 #[derive(Debug, Clone)]
-struct Influences {
-    joints: Vec<[u16; 4]>,
-    weights: Vec<[f32; 4]>,
-}
-
-#[derive(Debug, Clone)]
 struct Primitive {
-    mesh: MeshData,
+    mesh: SharedMesh,
     material: Material,
-    influences: Option<Influences>,
 }
 
 #[derive(Debug, Clone)]
@@ -536,7 +529,7 @@ impl Model {
                 }
             }
         }
-        model.rest_bounds = model.bounds(&model.instances(&world)?);
+        model.rest_bounds = model.bounds(&model.instances(&world)?)?;
         Ok(model)
     }
 
@@ -669,26 +662,18 @@ impl Model {
                     Some(skin::bone_matrices(&joint_world, &skin.inverse_bind))
                 }
             };
-            for (p, primitive) in self.meshes[mesh].iter().enumerate() {
-                let data = match (&bones, &primitive.influences) {
-                    (Some(bones), Some(inf)) => skin::skin_mesh(
-                        &primitive.mesh,
-                        &inf.joints,
-                        &inf.weights,
-                        bones,
-                        Mat4::IDENTITY,
-                        transform.inverse(),
-                    )
-                    .map_err(|e| {
-                        unsupported(
-                            format!("glTF meshes[{mesh}].primitives[{p}]"),
-                            e.to_string(),
-                        )
-                    })?,
-                    _ => primitive.mesh.clone(),
-                };
+            // three's attached bind mode: the inverse bind matrix is the inverse of the mesh's world matrix
+            let to_local = transform.inverse();
+            let pose: Vec<Mat4> = bones
+                .into_iter()
+                .flatten()
+                .map(|bone| to_local * bone)
+                .collect();
+            for primitive in &self.meshes[mesh] {
+                let skinned = primitive.mesh.influences().is_some();
                 out.push(MeshInstance {
-                    mesh: data,
+                    mesh: primitive.mesh.clone(),
+                    pose: if skinned { pose.clone() } else { Vec::new() },
                     transform: transform.to_cols_array(),
                     material: primitive.material.clone(),
                     cast_shadow: true,
@@ -701,19 +686,18 @@ impl Model {
         Ok(out)
     }
 
-    fn bounds(&self, instances: &[MeshInstance]) -> Option<(Vec3, Vec3)> {
+    fn bounds(&self, instances: &[MeshInstance]) -> Result<Option<(Vec3, Vec3)>, GltfError> {
         let mut acc: Option<(Vec3, Vec3)> = None;
         for instance in instances {
-            let mut points = instance.mesh.positions.iter().map(|p| Vec3::from(*p));
-            let Some(first) = points.next() else { continue };
-            let (lo, hi) = points.fold((first, first), |(lo, hi), p| (lo.min(p), hi.max(p)));
+            // posing refuses a weighted joint past the skin's bones, so a loaded model always poses
+            let shape = instance
+                .posed()
+                .map_err(|e| unsupported("glTF skins", e.to_string()))?;
+            let Some(extent) = Extent::of(shape.positions.iter().map(|p| Vec3::from(*p))) else {
+                continue;
+            };
             let m = Mat4::from_cols_array(&instance.transform);
-            for i in 0..8 {
-                let corner = Vec3::new(
-                    if i & 1 == 0 { lo.x } else { hi.x },
-                    if i & 2 == 0 { lo.y } else { hi.y },
-                    if i & 4 == 0 { lo.z } else { hi.z },
-                );
+            for corner in extent.corners() {
                 let c = m.transform_point3(corner);
                 acc = Some(match acc {
                     None => (c, c),
@@ -721,7 +705,7 @@ impl Model {
                 });
             }
         }
-        acc
+        Ok(acc)
     }
 
     /// The model posed with `clip` after it has played `elapsed` seconds, in model space (the transform the
@@ -832,16 +816,19 @@ fn read_primitive(
     };
     let mut material = read_material(&primitive.material(), field, image_keys)?;
     material.flat_shading = normals.is_empty();
-    Ok(Primitive {
-        mesh: MeshData {
-            positions,
-            normals,
-            uvs,
-            indices,
-        },
-        material,
-        influences,
-    })
+    let data = MeshData {
+        positions,
+        normals,
+        uvs,
+        indices,
+    };
+    let mesh = match influences {
+        Some(influences) => {
+            SharedMesh::skinned(data, influences).map_err(|e| unsupported(field, e.to_string()))?
+        }
+        None => data.into(),
+    };
+    Ok(Primitive { mesh, material })
 }
 
 /// `GLTFLoader.loadMaterial` into a `MeshStandardMaterial`: factors are linear, the base color texture is sRGB.
@@ -966,7 +953,8 @@ pub fn model_state(url: &str) -> Result<ModelState, GltfError> {
     if let Some(parsed) = cache
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(url) {
+        .get(url)
+    {
         return state_of(parsed);
     }
     crate::asset::ensure_asset(url);

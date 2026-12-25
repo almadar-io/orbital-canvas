@@ -99,7 +99,8 @@ impl Outline {
         id: Option<String>,
     ) -> MeshInstance {
         MeshInstance {
-            mesh,
+            mesh: mesh.into(),
+            pose: Vec::new(),
             transform: at.as_mat4().to_cols_array(),
             material: Material {
                 kind: MaterialKind::Basic,
@@ -176,7 +177,8 @@ pub(super) fn flat_instance(
     id: Option<String>,
 ) -> MeshInstance {
     MeshInstance {
-        mesh,
+        mesh: mesh.into(),
+        pose: Vec::new(),
         transform: at.as_mat4().to_cols_array(),
         material,
         cast_shadow: false,
@@ -352,7 +354,8 @@ impl Walk<'_> {
             .map_err(|e| bad(path, format!("fallback box: {}", e.0)))?;
         let color = rgb(&Value::String("#9b8f7f".into()), "sprite fallback")?;
         self.meshes.push(MeshInstance {
-            mesh,
+            mesh: mesh.into(),
+            pose: Vec::new(),
             transform: (parent * DMat4::from_translation(place.world(required_pos(f, path)?)))
                 .as_mat4()
                 .to_cols_array(),
@@ -521,13 +524,22 @@ impl Walk<'_> {
             Some("lighter") => true,
             Some(_) => return Err(undrawn(&join(path, "blendMode"), STEP_PARITY)),
         };
+        // an unlit image is multiplied in the colour space it is painted in, as in 2D
+        let tint = match present(f, "tint") {
+            None => [1.0; 3],
+            Some(v) => {
+                rgb(v, &join(path, "tint"))?;
+                let [r, g, b, _] = css(v, &join(path, "tint"))?;
+                [r, g, b]
+            }
+        };
         let flat = Flat {
             nearest: true,
             cutout: true,
             additive,
             billboard: !decal,
         };
-        let material = flat_material(flat, [1.0; 3], opacity, Some(url.to_owned()));
+        let material = flat_material(flat, tint, opacity, Some(url.to_owned()));
         self.meshes.push(flat_instance(
             quad(uv.map(|v| v as f32))?,
             at,

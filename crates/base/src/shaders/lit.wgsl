@@ -31,11 +31,21 @@ const ALPHA_TEST: f32 = 0.1;
 @group(1) @binding(0) var<uniform> object: Object;
 @group(2) @binding(0) var color_map: texture_2d<f32>;
 @group(2) @binding(1) var color_sampler: sampler;
+// a skinned mesh's bones: the first three rows of each, the fourth being (0, 0, 0, 1)
+@group(3) @binding(0) var<uniform> bones: array<vec4<f32>, 768>;
 
 struct VertexIn {
   @location(0) position: vec3<f32>,
   @location(1) normal: vec3<f32>,
   @location(2) uv: vec2<f32>,
+};
+
+struct SkinnedIn {
+  @location(0) position: vec3<f32>,
+  @location(1) normal: vec3<f32>,
+  @location(2) uv: vec2<f32>,
+  @location(3) joints: vec4<u32>,
+  @location(4) weights: vec4<f32>,
 };
 
 struct VertexOut {
@@ -72,8 +82,31 @@ fn local_position(position: vec3<f32>) -> vec3<f32> {
   return vec3<f32>(object.quad.xy + position.xy * object.quad.zw, 0.0);
 }
 
+// linear-blend skinning, three's skinning chunks: the weighted sum of the four bones
+fn posed(v: vec4<f32>, joints: vec4<u32>, weights: vec4<f32>) -> vec3<f32> {
+  var out = vec3<f32>(0.0);
+  for (var k = 0u; k < 4u; k = k + 1u) {
+    let row = joints[k] * 3u;
+    out = out + weights[k] * vec3<f32>(dot(bones[row], v), dot(bones[row + 1u], v), dot(bones[row + 2u], v));
+  }
+  return out;
+}
+
 @vertex
 fn vs_main(in: VertexIn) -> VertexOut {
+  return placed(in);
+}
+
+@vertex
+fn vs_skinned(in: SkinnedIn) -> VertexOut {
+  var bent: VertexIn;
+  bent.position = posed(vec4<f32>(in.position, 1.0), in.joints, in.weights);
+  bent.normal = posed(vec4<f32>(in.normal, 0.0), in.joints, in.weights);
+  bent.uv = in.uv;
+  return placed(bent);
+}
+
+fn placed(in: VertexIn) -> VertexOut {
   let local = local_position(in.position);
   let world = world_position(local);
   let normal = world_normal(in.normal);
@@ -90,6 +123,11 @@ fn vs_main(in: VertexIn) -> VertexOut {
 @vertex
 fn vs_shadow(in: VertexIn) -> @builtin(position) vec4<f32> {
   return frame.light_view_proj * world_position(in.position);
+}
+
+@vertex
+fn vs_shadow_skinned(in: SkinnedIn) -> @builtin(position) vec4<f32> {
+  return frame.light_view_proj * world_position(posed(vec4<f32>(in.position, 1.0), in.joints, in.weights));
 }
 
 fn shadow_factor(coord: vec4<f32>) -> f32 {

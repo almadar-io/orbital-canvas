@@ -84,6 +84,7 @@ pub(super) const SPRITE_KEYS: &[&str] = &[
     "opacity",
     "shadow",
     "blendMode",
+    "tint",
 ];
 
 pub(super) const SKINNED_MESH_KEYS: &[&str] = &[
@@ -614,7 +615,8 @@ impl Walk<'_> {
             (None, _) => None,
         };
         self.meshes.push(MeshInstance {
-            mesh,
+            mesh: mesh.into(),
+            pose: Vec::new(),
             transform: transform.as_mat4().to_cols_array(),
             material,
             cast_shadow: opt_bool(f, "castShadow", path)?.unwrap_or(true),

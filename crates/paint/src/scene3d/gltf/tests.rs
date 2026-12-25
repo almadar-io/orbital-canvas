@@ -45,7 +45,7 @@ fn a_glb_loads_its_mesh_material_skin_clip_and_embedded_image() {
         Some("https://cdn.test/3d/units/knight.glb#gltf-image-0")
     );
     assert!(!m.flat_shading);
-    close(rest[0].mesh.positions[2], [0.0, 1.0, 0.0]);
+    close(rest[0].posed().unwrap().positions[2], [0.0, 1.0, 0.0]);
     assert!(rest[0].cast_shadow && rest[0].receive_shadow);
     let (lo, hi) = model.rest_bounds().unwrap();
     close(lo.to_array(), [0.0, 0.0, 0.0]);
@@ -56,15 +56,15 @@ fn a_glb_loads_its_mesh_material_skin_clip_and_embedded_image() {
 fn posing_plays_the_clip_through_the_skin() {
     let model = Model::from_glb(&rig(rig_material()), "m.glb").unwrap();
     let posed = model.pose(Some(0), 0.5).unwrap();
-    let p = &posed[0].mesh.positions;
+    let p = &posed[0].posed().unwrap().positions;
     close(p[0], [0.0, 0.0, 0.0]);
     close(p[1], [1.0, 0.0, 0.0]);
     // (0,1,0) relative to joint 1 is (-1,1,0); turned 45 degrees it is (-sqrt2, 0, 0); back at x = 1
     close(p[2], [1.0 - std::f32::consts::SQRT_2, 0.0, 0.0]);
     let looped = model.pose(Some(0), 1.5).unwrap();
-    close(looped[0].mesh.positions[2], p[2]);
+    close(looped[0].posed().unwrap().positions[2], p[2]);
     let control = model.pose(None, 0.5).unwrap();
-    close(control[0].mesh.positions[2], [0.0, 1.0, 0.0]);
+    close(control[0].posed().unwrap().positions[2], [0.0, 1.0, 0.0]);
 }
 
 #[test]
@@ -73,21 +73,30 @@ fn a_clip_on_a_browser_clock_keeps_its_fraction_of_a_second() {
     let half = model.pose(Some(0), 0.5).unwrap();
     // a page clock in epoch seconds: in f32 it has no fraction left and every frame drew one pose
     let wall = model.pose(Some(0), 1_797_613_000.5).unwrap();
-    close(wall[0].mesh.positions[2], half[0].mesh.positions[2]);
+    close(
+        wall[0].posed().unwrap().positions[2],
+        half[0].posed().unwrap().positions[2],
+    );
     let control = model.pose(Some(0), 1_797_613_000.0).unwrap();
-    assert_ne!(control[0].mesh.positions[2], wall[0].mesh.positions[2]);
+    assert_ne!(
+        control[0].posed().unwrap().positions[2],
+        wall[0].posed().unwrap().positions[2]
+    );
 }
 
 #[test]
 fn the_clip_fades_in_from_the_rest_pose() {
     let model = Model::from_glb(&rig(rig_material()), "m.glb").unwrap();
     let start = model.pose(Some(0), 0.0).unwrap();
-    close(start[0].mesh.positions[2], [0.0, 1.0, 0.0]);
+    close(start[0].posed().unwrap().positions[2], [0.0, 1.0, 0.0]);
     // at 0.05 s the clip is 4.5 degrees in and weighs a third: 1.5 degrees about joint 1
     let early = model.pose(Some(0), 0.05).unwrap();
     let a = 1.5f32.to_radians();
     let (s, c) = a.sin_cos();
-    close(early[0].mesh.positions[2], [1.0 - c - s, -s + c, 0.0]);
+    close(
+        early[0].posed().unwrap().positions[2],
+        [1.0 - c - s, -s + c, 0.0],
+    );
 }
 
 #[test]

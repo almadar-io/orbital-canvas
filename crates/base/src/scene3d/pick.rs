@@ -3,8 +3,9 @@
 //! pointer region that shows it.
 
 use super::camera::camera_view_projection;
-use super::model::{Camera, MaterialKind, Scene3D};
+use super::model::{Camera, MaterialKind, MeshInstance, Scene3D};
 use glam::{Mat4, Vec3};
+use std::sync::OnceLock;
 
 #[derive(Debug, Clone, PartialEq)]
 struct PickBox {
@@ -13,14 +14,24 @@ struct PickBox {
     max: Vec3,
 }
 
-/// One frame of a 3D scene reduced to what picking reads.
-#[derive(Debug, Clone, PartialEq)]
+/// One frame of a 3D scene reduced to what picking reads. The boxes are measured at the first pick: most frames are
+/// never pointed at.
+#[derive(Debug, Clone)]
 pub struct ScenePicker {
     camera: Camera,
     cell: f32,
     min_x: f32,
     min_z: f32,
-    boxes: Vec<PickBox>,
+    meshes: Vec<MeshInstance>,
+    boxes: OnceLock<Vec<PickBox>>,
+}
+
+impl PartialEq for ScenePicker {
+    fn eq(&self, other: &Self) -> bool {
+        (self.camera, self.cell, self.min_x, self.min_z)
+            == (other.camera, other.cell, other.min_x, other.min_z)
+            && self.meshes == other.meshes
+    }
 }
 
 /// What lies under the point: the id of the nearest drawable (`None` when the ray meets none, or the one it meets
@@ -33,15 +44,25 @@ pub struct Picked {
 
 impl ScenePicker {
     pub fn new(scene: &Scene3D) -> Self {
-        let camera = scene.camera;
+        Self {
+            camera: scene.camera,
+            cell: scene.interaction.cell.max(f32::EPSILON),
+            min_x: scene.interaction.min_x,
+            min_z: scene.interaction.min_z,
+            meshes: scene.meshes.clone(),
+            boxes: OnceLock::new(),
+        }
+    }
+
+    fn measure(&self) -> Vec<PickBox> {
+        let camera = self.camera;
         let eye_view = Mat4::look_at_rh(
             Vec3::from(camera.eye),
             Vec3::from(camera.target),
             Vec3::from(camera.up),
         );
         let (right, up) = (eye_view.row(0).truncate(), eye_view.row(1).truncate());
-        let boxes = scene
-            .meshes
+        self.meshes
             .iter()
             .filter_map(|mesh| {
                 let model = Mat4::from_cols_array(&mesh.transform);
@@ -53,7 +74,9 @@ impl ScenePicker {
                     model.y_axis.truncate().length(),
                 );
                 let mut bounds: Option<(Vec3, Vec3)> = None;
-                for position in &mesh.mesh.positions {
+                // a skin that cannot be posed is refused where the frame is drawn, and nothing is there to pick
+                let shape = mesh.posed().ok()?;
+                for position in &shape.positions {
                     let local = Vec3::from(*position);
                     let world = if billboard {
                         origin + right * (local.x * sx) + up * (local.y * sy)
@@ -71,14 +94,7 @@ impl ScenePicker {
                     max,
                 })
             })
-            .collect();
-        Self {
-            camera,
-            cell: scene.interaction.cell.max(f32::EPSILON),
-            min_x: scene.interaction.min_x,
-            min_z: scene.interaction.min_z,
-            boxes,
-        }
+            .collect()
     }
 
     /// The pick at (`x`, `y`) inside a rect of `width` by `height`, measured from the rect's top-left.
@@ -96,6 +112,7 @@ impl ScenePicker {
         }
         let nearest = self
             .boxes
+            .get_or_init(|| self.measure())
             .iter()
             .filter_map(|b| ray_box(near, direction, b.min, b.max).map(|t| (t, b)))
             .min_by(|a, b| a.0.total_cmp(&b.0));
@@ -142,7 +159,8 @@ mod tests {
 
     fn boxes_in_a_line() -> Scene3D {
         let boxed = |z: f32, id: &str| MeshInstance {
-            mesh: geometry::cuboid(2.0, 2.0, 2.0).unwrap(),
+            mesh: geometry::cuboid(2.0, 2.0, 2.0).unwrap().into(),
+            pose: Vec::new(),
             transform: Mat4::from_translation(Vec3::new(0.0, 1.0, z)).to_cols_array(),
             material: Material::default(),
             cast_shadow: false,

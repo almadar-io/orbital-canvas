@@ -1,6 +1,6 @@
 //! Linear-blend skinning on the CPU, exactly as three.js's `SkinnedMesh` shader chunks compute it (`skinbase`,
-//! `skinnormal`, `skinning`): the posed mesh comes out in the mesh's own object space, so the renderer draws it with
-//! the mesh's world transform like any other mesh and needs no skinning pipeline (it works the same on WebGL2).
+//! `skinnormal`, `skinning`): the posed mesh comes out in the mesh's own object space. The renderer poses a drawn
+//! mesh in its vertex shader by the same rule; this is what picking, bounds and outlines read.
 
 use super::model::MeshData;
 use glam::{Mat4, Vec3};
@@ -43,6 +43,25 @@ pub fn normalize_skin_weights(weights: &mut [[f32; 4]]) {
     }
 }
 
+/// One joint row and one weight row per vertex.
+pub(super) fn check_counts(
+    mesh: &MeshData,
+    joints: &[[u16; 4]],
+    weights: &[[f32; 4]],
+) -> Result<(), SkinError> {
+    let vertices = mesh.positions.len();
+    for (what, entries) in [("joints", joints.len()), ("weights", weights.len())] {
+        if entries != vertices {
+            return Err(SkinError::Count {
+                what,
+                entries,
+                vertices,
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Pose `mesh` (bind-pose object space) by `bones` (three's `boneMatrices`). `bind` and `bind_inverse` are the
 /// mesh's `bindMatrix` and `bindMatrixInverse`; in three's attached bind mode the inverse is the inverse of the
 /// mesh's current world matrix. All four influences contribute, a zero weight included, as in the shader.
@@ -54,16 +73,8 @@ pub fn skin_mesh(
     bind: Mat4,
     bind_inverse: Mat4,
 ) -> Result<MeshData, SkinError> {
+    check_counts(mesh, joints, weights)?;
     let vertices = mesh.positions.len();
-    for (what, entries) in [("joints", joints.len()), ("weights", weights.len())] {
-        if entries != vertices {
-            return Err(SkinError::Count {
-                what,
-                entries,
-                vertices,
-            });
-        }
-    }
     // bind_inverse and bind are the same for every vertex, so they fold into each bone once
     let bones: Vec<Mat4> = bones.iter().map(|b| bind_inverse * *b * bind).collect();
     let mut positions = Vec::with_capacity(vertices);

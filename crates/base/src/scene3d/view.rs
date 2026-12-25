@@ -568,9 +568,13 @@ impl Scene3DView {
                 model.x_axis.truncate().length(),
                 model.y_axis.truncate().length(),
             );
-            for tri in mesh.mesh.indices.chunks_exact(3) {
+            // a skin that cannot be posed is refused where the frame is drawn, and nothing is there to pick
+            let Ok(shape) = mesh.posed() else {
+                continue;
+            };
+            for tri in shape.indices.chunks_exact(3) {
                 let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| {
-                    let local = Vec3::from(mesh.mesh.positions[i as usize]);
+                    let local = Vec3::from(shape.positions[i as usize]);
                     if billboard {
                         origin + right * (local.x * sx) + up * (local.y * sy)
                     } else {
@@ -725,7 +729,8 @@ mod tests {
             shadows: false,
             tone_mapping: ToneMapping::None,
             meshes: vec![MeshInstance {
-                mesh: geometry::cuboid(2.0, 2.0, 2.0).unwrap(),
+                mesh: geometry::cuboid(2.0, 2.0, 2.0).unwrap().into(),
+                pose: Vec::new(),
                 transform: Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0)).to_cols_array(),
                 material: Material::default(),
                 cast_shadow: true,
@@ -963,7 +968,10 @@ mod tests {
             scene.camera.eye = [10.0, 4.0, 0.0];
             scene.camera.target = [0.0, 4.0, 0.0];
             scene.meshes = vec![MeshInstance {
-                mesh: crate::scene3d::tessellate::quad(2.0, 2.0, [0.0, 0.0, 1.0, 1.0]).unwrap(),
+                mesh: crate::scene3d::tessellate::quad(2.0, 2.0, [0.0, 0.0, 1.0, 1.0])
+                    .unwrap()
+                    .into(),
+                pose: Vec::new(),
                 transform: Mat4::from_translation(Vec3::new(0.0, 4.0, 0.0)).to_cols_array(),
                 material: Material {
                     kind: MaterialKind::Flat(Flat {

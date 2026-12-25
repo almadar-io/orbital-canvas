@@ -1,7 +1,11 @@
 //! The retained 3D scene the mappers build and the 3D renderer draws: world space is Y-up and right-handed, colors are
 //! linear RGB, and every mesh carries its own world transform (groups are flattened by the mapper).
 
+use super::mesh::SharedMesh;
+use super::skin::{self, SkinError};
+use glam::Mat4;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Scene3D {
@@ -214,7 +218,10 @@ pub struct PointLight {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MeshInstance {
-    pub mesh: MeshData,
+    pub mesh: SharedMesh,
+    /// Where each bone of a skinned mesh places its vertices, in the mesh's own space; empty draws it as modelled.
+    #[serde(default)]
+    pub pose: Vec<Mat4>,
     /// Column-major world transform.
     pub transform: [f32; 16],
     pub material: Material,
@@ -227,6 +234,24 @@ pub struct MeshInstance {
     /// the material's color: canvas `shadowBlur` (twice the sigma) under a flat shape.
     #[serde(default)]
     pub glow: Option<f32>,
+}
+
+impl MeshInstance {
+    /// The mesh's geometry with its bones applied.
+    pub fn posed(&self) -> Result<Cow<'_, MeshData>, SkinError> {
+        match self.mesh.influences() {
+            Some(bend) if !self.pose.is_empty() => skin::skin_mesh(
+                &self.mesh,
+                &bend.joints,
+                &bend.weights,
+                &self.pose,
+                Mat4::IDENTITY,
+                Mat4::IDENTITY,
+            )
+            .map(Cow::Owned),
+            _ => Ok(Cow::Borrowed(&self.mesh)),
+        }
+    }
 }
 
 /// Indexed triangles in the mesh's local space, counter-clockwise front faces.
