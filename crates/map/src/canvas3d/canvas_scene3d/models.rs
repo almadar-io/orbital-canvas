@@ -253,6 +253,7 @@ impl Walk<'_> {
             "opacity",
             "shadow",
             "blendMode",
+            "smooth",
         ] {
             if present(f, key).is_some() {
                 return Err(bad(

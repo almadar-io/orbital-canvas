@@ -87,6 +87,7 @@ pub(super) const SPRITE_KEYS: &[&str] = &[
     "shadow",
     "blendMode",
     "tint",
+    "smooth",
 ];
 
 pub(super) const SKINNED_MESH_KEYS: &[&str] = &[

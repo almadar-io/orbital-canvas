@@ -373,7 +373,7 @@ impl Walk<'_> {
 
     /// `SpriteBillboard`: a `top-left` sprite (the default) is a ground decal `width` × `height` cells with its corner
     /// at the position; a `ground` or `center` one stands up as a camera-facing billboard `height` cells tall and
-    /// `width` (or the image's aspect) wide. Nearest-sampled, cut out under alpha 0.1, grey while loading and red when
+    /// `width` (or the image's aspect) wide. Nearest-sampled and cut out under alpha 0.1 unless `smooth`, grey while loading and red when
     /// the image fails. Beyond three: the 2D painter's frame/atlas/sheet source, `rotation` about the center,
     /// `flipX`, and the enclosing group's opacity on the billboard too.
     pub(super) fn flat_sprite(
@@ -539,9 +539,11 @@ impl Walk<'_> {
                 [r, g, b]
             }
         };
+        // soft matter (smoke, dust, glow) asks for linear sampling and keeps its faint edges
+        let smooth = opt_bool(f, "smooth", path)?.unwrap_or(false);
         let flat = Flat {
-            nearest: true,
-            cutout: true,
+            nearest: !smooth,
+            cutout: !smooth,
             additive,
             billboard: !decal,
         };

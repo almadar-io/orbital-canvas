@@ -1328,6 +1328,28 @@ fn a_lighter_sprite_is_additive_and_control_a_plain_one_is_not() {
 }
 
 #[test]
+fn a_smooth_sprite_is_sampled_softly_with_its_faint_edges_and_control_a_plain_one_is_not() {
+    let url = "test://canvas-scene3d/smooth.png";
+    register_png(url, 32, 16);
+    let sprite = |extra: serde_json::Value| {
+        let mut d = json!({"type": "draw-sprite", "position": {"x": 0, "y": 0},
+            "asset": {"url": url, "role": "tile", "category": "c"}, "width": 2});
+        for (k, v) in extra.as_object().unwrap() {
+            d[k] = v.clone();
+        }
+        scene(json!({"drawables": [d]}))
+    };
+    let of = |extra| {
+        let f = flat(&sprite(extra).unwrap().meshes[0].material);
+        (f.nearest, f.cutout)
+    };
+    assert_eq!(of(json!({"smooth": true})), (false, false));
+    assert_eq!(of(json!({"smooth": false})), (true, true));
+    assert_eq!(of(json!({})), (true, true));
+    assert!(message(sprite(json!({"smooth": 1}))).starts_with("drawables[0].smooth: "));
+}
+
+#[test]
 fn a_sprite_is_a_nearest_cut_out_ground_decal_by_default_and_a_billboard_when_standing() {
     let url = "test://canvas-scene3d/tile.png";
     register_png(url, 32, 16);
