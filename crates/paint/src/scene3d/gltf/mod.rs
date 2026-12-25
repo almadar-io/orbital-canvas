@@ -12,6 +12,18 @@ use std::sync::{Arc, OnceLock, RwLock};
 /// `action.fadeIn(0.15)` in `ModelLoader`.
 pub const FADE_IN_SECONDS: f32 = 0.15;
 
+/// A clip playing on its own clock, which starts when the figure enters the state the clip shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Play {
+    pub clip: usize,
+    /// Seconds since the clip started.
+    pub elapsed: f64,
+    /// Stop on the last key instead of looping.
+    pub once: bool,
+    /// Seconds it takes to take over from the clip before it; 0 takes over at once.
+    pub fade: f64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum GltfError {
     /// three's `GLTFLoader` fails on this file too.
@@ -570,6 +582,43 @@ impl Model {
 
     fn rest_pose(&self) -> Vec<Trs> {
         self.nodes.iter().map(|n| n.rest).collect()
+    }
+
+    /// The local transforms of `play`, blended over its fade from the pose `from` had reached.
+    fn played_pose(&self, play: &Play, from: Option<&Play>) -> Vec<Trs> {
+        let sampled = |p: &Play| {
+            let mut pose = self.rest_pose();
+            if let Some(clip) = self.clips.get(p.clip) {
+                let t = if p.once { p.elapsed.clamp(0.0, f64::from(clip.duration)) as f32 } else { clip.time(p.elapsed.max(0.0)) };
+                for channel in &clip.channels {
+                    let Some(trs) = pose.get_mut(channel.node) else {
+                        continue;
+                    };
+                    let v = channel.sample(t);
+                    match channel.property {
+                        Property::Rotation => trs.rotation = Quat::from_array(arr4(&v)),
+                        Property::Translation => trs.translation = Vec3::new(v[0], v[1], v[2]),
+                        Property::Scale => trs.scale = Vec3::new(v[0], v[1], v[2]),
+                    }
+                }
+            }
+            pose
+        };
+        let mut pose = sampled(play);
+        let weight = if play.fade > 0.0 { (play.elapsed / play.fade).clamp(0.0, 1.0) as f32 } else { 1.0 };
+        if let Some(from) = from.filter(|_| weight < 1.0) {
+            for (to, was) in pose.iter_mut().zip(sampled(from)) {
+                to.rotation = Quat::from_array(slerp_flat(was.rotation.to_array(), to.rotation.to_array(), weight));
+                to.translation = was.translation.lerp(to.translation, weight);
+                to.scale = was.scale.lerp(to.scale, weight);
+            }
+        }
+        pose
+    }
+
+    /// The model's meshes while `play` takes over from `from`.
+    pub fn pose_playing(&self, play: &Play, from: Option<&Play>) -> Result<Vec<MeshInstance>, GltfError> {
+        self.instances(&self.world(&self.played_pose(play, from)))
     }
 
     /// The local transforms after `clip` has played for `elapsed` seconds: the mixer samples the clip at its looped

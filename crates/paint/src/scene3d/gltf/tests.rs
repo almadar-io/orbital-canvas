@@ -68,6 +68,33 @@ fn posing_plays_the_clip_through_the_skin() {
 }
 
 #[test]
+fn a_clip_played_once_starts_at_its_first_key_and_holds_its_last() {
+    let model = Model::from_glb(&rig(rig_material()), "m.glb").unwrap();
+    let tip = |elapsed: f64, once: bool| {
+        let play = Play { clip: 0, elapsed, once, fade: 0.0 };
+        model.pose_playing(&play, None).unwrap()[0].posed().unwrap().positions[2]
+    };
+    close(tip(0.0, true), [0.0, 1.0, 0.0]);
+    close(tip(0.5, true), [1.0 - std::f32::consts::SQRT_2, 0.0, 0.0]);
+    close(tip(9.0, true), tip(1.0, true));
+    close(tip(1.5, false), tip(0.5, true));
+    assert!((tip(1.5, true)[0] - tip(0.5, true)[0]).abs() > 1e-3, "control: once does not loop");
+}
+
+#[test]
+fn a_clip_takes_over_from_the_one_before_it_over_its_fade() {
+    let model = Model::from_glb(&rig(rig_material()), "m.glb").unwrap();
+    let from = Play { clip: 0, elapsed: 0.5, once: true, fade: 0.0 };
+    let tip = |elapsed: f64, fade: f64, from: Option<&Play>| {
+        let play = Play { clip: 0, elapsed, once: true, fade };
+        model.pose_playing(&play, from).unwrap()[0].posed().unwrap().positions[2]
+    };
+    close(tip(0.0, 0.1, Some(&from)), tip(0.5, 0.0, None));
+    close(tip(0.1, 0.1, Some(&from)), tip(0.1, 0.0, None));
+    close(tip(0.0, 0.0, Some(&from)), tip(0.0, 0.0, None));
+}
+
+#[test]
 fn a_clip_on_a_browser_clock_keeps_its_fraction_of_a_second() {
     let model = Model::from_glb(&rig(rig_material()), "m.glb").unwrap();
     let half = model.pose(Some(0), 0.5).unwrap();
