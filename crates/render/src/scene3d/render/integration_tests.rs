@@ -971,3 +971,124 @@ fn a_box_is_out_of_view_only_when_it_all_lies_beyond_one_side() {
         assert!(!super::in_view(&view, &corners), "{why}");
     }
 }
+
+fn register_flat_png(url: &str, rgb: [u8; 3]) {
+    let image = image::RgbaImage::from_pixel(8, 8, image::Rgba([rgb[0], rgb[1], rgb[2], 255]));
+    let mut bytes = Vec::new();
+    image
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .expect("png");
+    orbital_canvas_paint::asset::register_asset(url, bytes.into(), Some("image/png"));
+}
+
+/// A plane whose picture stands as a glTF one does, v growing downwards.
+fn lit_plane(material: Material, towards: [f32; 3]) -> Scene3D {
+    let mut plane = geometry::plane(4.0, 4.0).unwrap();
+    for uv in &mut plane.uvs {
+        uv[1] = 1.0 - uv[1];
+    }
+    let mut s = scene(vec![instance(plane, Mat4::IDENTITY, material)]);
+    s.lights.points = vec![PointLight {
+        color: [1.0; 3],
+        intensity: 60.0,
+        position: towards,
+        distance: 0.0,
+        decay: 2.0,
+    }];
+    s
+}
+
+#[test]
+fn a_normal_map_turns_the_light_towards_where_its_texels_point() {
+    let Some(mut r) = renderer() else { return };
+    // red leans along u, green against v
+    let (right, up) = (
+        "test://scene3d/normal-right.png",
+        "test://scene3d/normal-up.png",
+    );
+    register_flat_png(right, [218, 128, 218]);
+    register_flat_png(up, [128, 218, 218]);
+    let leaning = |url: Option<&str>, scale: f32| Material {
+        normal_map: url.map(|u| NormalMap {
+            map: u.into(),
+            scale,
+        }),
+        ..Material::default()
+    };
+    let mut at = |material: Material, light: [f32; 3]| {
+        luma(pixel(
+            &draw(&mut r, &lit_plane(material, light)),
+            SIZE / 2,
+            SIZE / 2,
+        ))
+    };
+    let (east, west, north, south) = (
+        [5.0, 0.0, 5.0],
+        [-5.0, 0.0, 5.0],
+        [0.0, 5.0, 5.0],
+        [0.0, -5.0, 5.0],
+    );
+    let flat = at(leaning(None, 1.0), east);
+    assert!(flat > 0 && flat < 700, "control: the plane is lit: {flat}");
+    for (url, to, from) in [(right, east, west), (up, north, south)] {
+        let flat = at(leaning(None, 1.0), to);
+        let (toward, away) = (
+            at(leaning(Some(url), 1.0), to),
+            at(leaning(Some(url), 1.0), from),
+        );
+        assert!(
+            toward > flat + 20 && away + 20 < flat,
+            "{url}: toward {toward}, flat {flat}, away {away}"
+        );
+        let off = at(leaning(Some(url), 0.0), to);
+        assert!(
+            off.abs_diff(flat) <= 3,
+            "{url} at scale 0: {off}, flat {flat}"
+        );
+    }
+}
+
+#[test]
+fn a_surface_map_sets_how_rough_and_how_metallic_each_texel_is() {
+    let Some(mut r) = renderer() else { return };
+    let (smooth, rough, metal) = (
+        "test://scene3d/surface-smooth.png",
+        "test://scene3d/surface-rough.png",
+        "test://scene3d/surface-metal.png",
+    );
+    register_flat_png(smooth, [0, 77, 0]);
+    register_flat_png(rough, [0, 255, 0]);
+    register_flat_png(metal, [0, 255, 255]);
+    let mut at = |surface_map: Option<&str>, roughness: f32, metalness: f32| {
+        let m = Material {
+            color: [0.2; 3],
+            roughness,
+            metalness,
+            surface_map: surface_map.map(Into::into),
+            ..Material::default()
+        };
+        luma(pixel(
+            &draw(&mut r, &lit_plane(m, [0.0, 0.0, 6.0])),
+            SIZE / 2,
+            SIZE / 2,
+        ))
+    };
+    let same = |a: u32, b: u32| a.abs_diff(b) <= 3;
+    let (rough_m, smooth_m) = (at(None, 1.0, 0.0), at(None, 77.0 / 255.0, 0.0));
+    assert!(
+        smooth_m > rough_m + 20,
+        "control: a smooth plane mirrors the light: {smooth_m}, {rough_m}"
+    );
+    assert!(same(at(Some(smooth), 1.0, 0.0), smooth_m));
+    assert!(same(at(Some(rough), 1.0, 0.0), rough_m));
+    let (metal_m, coated) = (at(None, 1.0, 1.0), at(Some(metal), 1.0, 1.0));
+    assert!(!same(metal_m, rough_m), "control: metal looks different");
+    assert!(same(coated, metal_m));
+    assert!(
+        same(at(Some(rough), 1.0, 1.0), rough_m),
+        "a texel without metal is none"
+    );
+}

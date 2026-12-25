@@ -5,7 +5,9 @@
 //! file three would draw that this module does not is a typed error naming it, never a silent drop.
 
 use glam::{Mat4, Quat, Vec3, Vec4};
-use orbital_canvas_base::scene3d::model::{Material, MaterialKind, MeshData, MeshInstance, Side};
+use orbital_canvas_base::scene3d::model::{
+    Material, MaterialKind, MeshData, MeshInstance, NormalMap, Side,
+};
 use orbital_canvas_base::scene3d::{skin, Extent, Influences, SharedMesh};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock, RwLock};
@@ -664,7 +666,9 @@ impl Model {
     pub fn map_urls(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for p in self.meshes.iter().flatten() {
-            if let Some(map) = &p.material.map {
+            let m = &p.material;
+            let detail = m.normal_map.as_ref().map(|n| &n.map);
+            for map in [m.map.as_ref(), detail, m.surface_map.as_ref()].into_iter().flatten() {
                 if !out.contains(map) {
                     out.push(map.clone());
                 }
@@ -1079,12 +1083,6 @@ fn read_material(
     let pbr = m.pbr_metallic_roughness();
     let undrawn =
         |key: &str| unsupported(format!("{field}.{key}"), "not yet drawn by orbital-canvas");
-    if pbr.metallic_roughness_texture().is_some() {
-        return Err(undrawn("pbrMetallicRoughness.metallicRoughnessTexture"));
-    }
-    if m.normal_texture().is_some() {
-        return Err(undrawn("normalTexture"));
-    }
     if m.occlusion_texture().is_some() {
         return Err(undrawn("occlusionTexture"));
     }
@@ -1102,48 +1100,69 @@ fn read_material(
             ))
         }
     }
-    let map = match pbr.base_color_texture() {
-        None => None,
-        Some(info) => {
-            let tex_field = format!("{field}.pbrMetallicRoughness.baseColorTexture");
-            if info.tex_coord() != 0 {
-                return Err(unsupported(
-                    format!("{tex_field}.texCoord"),
-                    "only TEXCOORD_0 is drawn",
-                ));
-            }
-            let texture = info.texture();
-            let sampler = texture.sampler();
-            for (axis, wrap) in [("wrapS", sampler.wrap_s()), ("wrapT", sampler.wrap_t())] {
-                if wrap != ::gltf::texture::WrappingMode::Repeat {
-                    return Err(unsupported(
-                        format!("{tex_field} sampler {axis}"),
-                        format!("{wrap:?} is not yet drawn by orbital-canvas (maps repeat)"),
-                    ));
-                }
-            }
-            if sampler.mag_filter() == Some(::gltf::texture::MagFilter::Nearest) {
-                return Err(unsupported(
-                    format!("{tex_field} sampler magFilter"),
-                    "NEAREST is not yet drawn by orbital-canvas (maps filter linearly)",
-                ));
-            }
-            if let Some(
-                f @ (::gltf::texture::MinFilter::Nearest
-                | ::gltf::texture::MinFilter::NearestMipmapNearest
-                | ::gltf::texture::MinFilter::NearestMipmapLinear),
-            ) = sampler.min_filter()
-            {
-                return Err(unsupported(
-                    format!("{tex_field} sampler minFilter"),
-                    format!("{f:?} is not yet drawn by orbital-canvas (maps filter linearly)"),
-                ));
-            }
-            image_keys
-                .get(&texture.source().index())
-                .filter(|key| !key.is_empty())
-                .cloned()
+    let picture = |key: &str, texture: ::gltf::Texture, tex_coord: u32| {
+        let tex_field = format!("{field}.{key}");
+        if tex_coord != 0 {
+            return Err(unsupported(
+                format!("{tex_field}.texCoord"),
+                "only TEXCOORD_0 is drawn",
+            ));
         }
+        let sampler = texture.sampler();
+        for (axis, wrap) in [("wrapS", sampler.wrap_s()), ("wrapT", sampler.wrap_t())] {
+            if wrap != ::gltf::texture::WrappingMode::Repeat {
+                return Err(unsupported(
+                    format!("{tex_field} sampler {axis}"),
+                    format!("{wrap:?} is not yet drawn by orbital-canvas (maps repeat)"),
+                ));
+            }
+        }
+        if sampler.mag_filter() == Some(::gltf::texture::MagFilter::Nearest) {
+            return Err(unsupported(
+                format!("{tex_field} sampler magFilter"),
+                "NEAREST is not yet drawn by orbital-canvas (maps filter linearly)",
+            ));
+        }
+        if let Some(
+            f @ (::gltf::texture::MinFilter::Nearest
+            | ::gltf::texture::MinFilter::NearestMipmapNearest
+            | ::gltf::texture::MinFilter::NearestMipmapLinear),
+        ) = sampler.min_filter()
+        {
+            return Err(unsupported(
+                format!("{tex_field} sampler minFilter"),
+                format!("{f:?} is not yet drawn by orbital-canvas (maps filter linearly)"),
+            ));
+        }
+        Ok(image_keys
+            .get(&texture.source().index())
+            .filter(|key| !key.is_empty())
+            .cloned())
+    };
+    let map = match pbr.base_color_texture() {
+        Some(info) => picture(
+            "pbrMetallicRoughness.baseColorTexture",
+            info.texture(),
+            info.tex_coord(),
+        )?,
+        None => None,
+    };
+    let surface_map = match pbr.metallic_roughness_texture() {
+        Some(info) => picture(
+            "pbrMetallicRoughness.metallicRoughnessTexture",
+            info.texture(),
+            info.tex_coord(),
+        )?,
+        None => None,
+    };
+    let normal_map = match m.normal_texture() {
+        Some(info) => picture("normalTexture", info.texture(), info.tex_coord())?.map(|map| {
+            NormalMap {
+                map,
+                scale: info.scale(),
+            }
+        }),
+        None => None,
     };
     let [r, g, b, _] = pbr.base_color_factor();
     Ok(Material {
@@ -1163,6 +1182,8 @@ fn read_material(
             Side::Front
         },
         map,
+        normal_map,
+        surface_map,
         shader: None,
     })
 }

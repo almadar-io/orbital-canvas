@@ -7,7 +7,7 @@ struct Object {
   emissive: vec4<f32>,
   // x: metalness, y: roughness, z: kind (0 basic, 1 standard, 2 physical, 3 toon, 4 flat), w: flags
   params: vec4<f32>,
-  // x: transmission, y: ior, z: thickness, w: a shader material's `since` (seconds from its anchor)
+  // x: transmission, y: ior, z: the normal map's scale, w: a shader material's `since` (seconds from its anchor)
   physical: vec4<f32>,
   // with FLAG_QUAD, the unit quad's local rect (min x, min y, width, height) and the map rect its UVs span
   quad: vec4<f32>,
@@ -24,6 +24,8 @@ const FLAG_CUTOUT: u32 = 8u;
 const FLAG_BILLBOARD: u32 = 16u;
 const FLAG_QUAD: u32 = 32u;
 const FLAG_ADDITIVE: u32 = 64u;
+const FLAG_NORMAL_MAP: u32 = 128u;
+const FLAG_SURFACE_MAP: u32 = 256u;
 const ALPHA_TEST: f32 = 0.1;
 
 @group(0) @binding(1) var shadow_map: texture_depth_2d;
@@ -31,6 +33,8 @@ const ALPHA_TEST: f32 = 0.1;
 @group(1) @binding(0) var<uniform> object: Object;
 @group(2) @binding(0) var color_map: texture_2d<f32>;
 @group(2) @binding(1) var color_sampler: sampler;
+@group(2) @binding(2) var normal_map: texture_2d<f32>;
+@group(2) @binding(3) var surface_map: texture_2d<f32>;
 // a skinned mesh's bones: the first three rows of each, the fourth being (0, 0, 0, 1)
 @group(3) @binding(0) var<uniform> bones: array<vec4<f32>, 768>;
 
@@ -201,6 +205,21 @@ fn direct(s: Surface, n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, radiance: vec3<f
   return out;
 }
 
+// three's perturbNormal2Arb: the surface frame from how the position and the UV change across the screen, so a mesh
+// needs no tangents. `n` faces the viewer; red leans along u, green against v.
+fn detailed_normal(n: vec3<f32>, lean: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, du: vec2<f32>, dv: vec2<f32>) -> vec3<f32> {
+  let across = cross(n, dy);
+  let down = cross(n, dx);
+  let t = across * du.x - down * dv.x;
+  let b = down * dv.y - across * du.y;
+  let longest = max(dot(t, t), dot(b, b));
+  if (longest <= 0.0) {
+    return n;
+  }
+  let k = inverseSqrt(longest);
+  return normalize(t * (lean.x * k) + b * (lean.y * k) + n * lean.z);
+}
+
 @fragment
 fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
   let flags = u32(object.params.w);
@@ -208,7 +227,13 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
   let texel = textureSample(color_map, color_sampler, in.uv);
   // derivatives before the cutout's discard, which leaves the rest of the shader in non-uniform control flow
   let face = cross(dpdx(in.world), dpdy(in.world));
-  let roughness = ibl_material_roughness(object.params.y, select(normalize(in.normal), normalize(face), flat_shaded));
+  let across = dpdx(in.world);
+  let down = dpdy(in.world);
+  let uv_across = dpdx(in.uv);
+  let uv_down = dpdy(in.uv);
+  let normal_texel = textureSample(normal_map, color_sampler, in.uv).xyz;
+  let surface_texel = select(vec2<f32>(1.0), textureSample(surface_map, color_sampler, in.uv).gb, (flags & FLAG_SURFACE_MAP) != 0u);
+  let roughness = ibl_material_roughness(object.params.y * surface_texel.x, select(normalize(in.normal), normalize(face), flat_shaded));
   let base = object.color * select(vec4<f32>(1.0), texel, (flags & FLAG_MAP) != 0u);
   let kind = u32(object.params.z);
   if (kind == 0u || kind == 4u) {
@@ -227,7 +252,11 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
   } else if (!front) {
     n = -n;
   }
-  let metalness = clamp(object.params.x, 0.0, 1.0);
+  if ((flags & FLAG_NORMAL_MAP) != 0u) {
+    let lean = normal_texel * 2.0 - 1.0;
+    n = detailed_normal(n, vec3<f32>(lean.xy * object.physical.z, lean.z), across, down, uv_across, uv_down);
+  }
+  let metalness = clamp(object.params.x * surface_texel.y, 0.0, 1.0);
   let physical = kind == 2u;
   let specular = ibl_specular(base.rgb, metalness, object.physical.y, physical);
   var s: Surface;
@@ -285,7 +314,7 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
   let transmission = object.physical.x;
   if (physical && transmission > 0.0) {
     let t = transmission_volume_refraction(n, v, s.roughness, s.diffuse, specular.rgb, specular.w, in.world,
-      object.model, frame.view_proj, object.physical.y, object.physical.z, vec3<f32>(1.0), 0.0, false);
+      object.model, frame.view_proj, object.physical.y, 0.0, vec3<f32>(1.0), 0.0, false);
     diffuse = mix(diffuse, t.rgb, transmission);
     alpha = base.a * mix(1.0, t.a, transmission);
   }

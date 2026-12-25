@@ -341,6 +341,8 @@ fn a_material_with_every_field_maps_each_one() {
             flat_shading: true,
             side: Side::Double,
             map: Some("textures/rock.png".into()),
+            normal_map: None,
+            surface_map: None,
             shader: None,
         }
     );

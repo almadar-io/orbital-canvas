@@ -330,6 +330,14 @@ pub enum Side {
     Double,
 }
 
+/// A picture of surface detail: each texel is a normal in the surface's own frame, red along u and green against v
+/// (glTF's `normalTexture`), its lean scaled by `scale`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct NormalMap {
+    pub map: String,
+    pub scale: f32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Material {
     pub kind: MaterialKind,
@@ -347,6 +355,11 @@ pub struct Material {
     pub side: Side,
     /// An image the renderer resolves like a sprite texture; sampled with repeat wrapping.
     pub map: Option<String>,
+    #[serde(default)]
+    pub normal_map: Option<NormalMap>,
+    /// A picture whose green scales `roughness` and blue scales `metalness` (glTF's `metallicRoughnessTexture`).
+    #[serde(default)]
+    pub surface_map: Option<String>,
     /// The WGSL of a [`MaterialKind::Shader`] surface.
     #[serde(default)]
     pub shader: Option<SurfaceShader>,
@@ -367,6 +380,8 @@ impl Default for Material {
             flat_shading: false,
             side: Side::Front,
             map: None,
+            normal_map: None,
+            surface_map: None,
             shader: None,
         }
     }

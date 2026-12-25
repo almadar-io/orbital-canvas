@@ -195,6 +195,8 @@ pub(super) fn material(
         flat_shading: pbr && opt_bool(m, "flatShading", path)?.unwrap_or(theme.flat),
         side,
         map,
+        normal_map: None,
+        surface_map: None,
         shader,
     })
 }

@@ -326,3 +326,33 @@ fn control_undrawn_material_features_error_by_name_and_garbage_is_invalid() {
         Err(GltfError::Invalid(_))
     ));
 }
+
+#[test]
+fn a_materials_surface_pictures_are_read_and_registered_with_the_model() {
+    let detailed = Model::from_glb(
+        &rig(json!({
+            "normalTexture": {"index": 0, "scale": 0.5},
+            "pbrMetallicRoughness": {"metallicRoughnessTexture": {"index": 0}, "roughnessFactor": 0.8}
+        })),
+        "detail.glb",
+    )
+    .unwrap();
+    let key = detailed.images[0].key.clone();
+    let m = &detailed.pose(None, 0.0).unwrap()[0].material;
+    assert_eq!(
+        m.normal_map,
+        Some(NormalMap {
+            map: key.clone(),
+            scale: 0.5
+        })
+    );
+    assert_eq!((m.surface_map.clone(), m.roughness), (Some(key.clone()), 0.8));
+    assert_eq!(detailed.map_urls(), vec![key]);
+    let plain = Model::from_glb(&rig(json!({})), "m.glb").unwrap();
+    let m = &plain.pose(None, 0.0).unwrap()[0].material;
+    assert_eq!((m.normal_map.clone(), m.surface_map.clone()), (None, None));
+    assert!(matches!(
+        Model::from_glb(&rig(json!({"occlusionTexture": {"index": 0}})), "m.glb"),
+        Err(GltfError::Unsupported { .. })
+    ));
+}

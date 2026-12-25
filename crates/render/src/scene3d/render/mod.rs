@@ -95,6 +95,8 @@ const FLAG_CUTOUT: u32 = 8;
 const FLAG_BILLBOARD: u32 = 16;
 const FLAG_QUAD: u32 = 32;
 const FLAG_ADDITIVE: u32 = 64;
+const FLAG_NORMAL_MAP: u32 = 128;
+const FLAG_SURFACE_MAP: u32 = 256;
 
 struct GpuMesh {
     vertices: wgpu::Buffer,
@@ -125,6 +127,31 @@ enum List {
     Transparent,
 }
 
+/// How a picture is stored and read: a color sampled smoothly or by its nearest texel, or numbers kept as they are.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum PictureKind {
+    Color,
+    Nearest,
+    Data,
+}
+
+impl PictureKind {
+    fn sampled(nearest: bool) -> Self {
+        if nearest {
+            Self::Nearest
+        } else {
+            Self::Color
+        }
+    }
+
+    fn format(self) -> wgpu::TextureFormat {
+        match self {
+            Self::Color | Self::Nearest => wgpu::TextureFormat::Rgba8UnormSrgb,
+            Self::Data => wgpu::TextureFormat::Rgba8Unorm,
+        }
+    }
+}
+
 /// One mesh's draw: its object slot, cached mesh, view depth and the state its pipeline and map are chosen by.
 struct Draw {
     slot: usize,
@@ -135,6 +162,8 @@ struct Draw {
     additive: bool,
     side: Side,
     map: Option<(String, bool)>,
+    /// The pictures of its surface detail and of its roughness, read as they are stored.
+    detail: [Option<String>; 2],
     cast_shadow: bool,
     /// Where its bones start in the bone buffer, for a mesh its pose bends.
     bones: Option<u32>,
@@ -205,9 +234,10 @@ pub struct Renderer3D {
     shadow_map: Option<(u32, wgpu::TextureView)>,
     placeholder_shadow: wgpu::TextureView,
     white_map: wgpu::BindGroup,
+    white: wgpu::Texture,
     mips: MipmapGenerator,
     /// Keyed by the image and whether it samples nearest.
-    maps: HashMap<(String, bool), (wgpu::BindGroup, wgpu::Texture, u64)>,
+    maps: HashMap<(String, PictureKind), (wgpu::BindGroup, wgpu::Texture, u64)>,
     room: Option<Environment>,
     no_environment: Environment,
     transmission: Transmission,
@@ -363,6 +393,8 @@ impl Renderer3D {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                detail_entry(2),
+                detail_entry(3),
             ],
         });
         let lit_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -529,8 +561,21 @@ impl Renderer3D {
             ..Default::default()
         });
         let placeholder_shadow = depth_texture(&device, 1, 1, 1, true, "scene3d no shadow");
-        let white = upload_rgba(&device, &queue, 1, 1, 1, &[255, 255, 255, 255]);
-        let white_map = map_bind_group(&device, &map_layout, &white, &color_sampler);
+        let white = upload_rgba(
+            &device,
+            &queue,
+            1,
+            1,
+            1,
+            &[255, 255, 255, 255],
+            PictureKind::Color.format(),
+        );
+        let white_map = map_bind_group(
+            &device,
+            &map_layout,
+            [&white, &white, &white],
+            &color_sampler,
+        );
         let mips = MipmapGenerator::new(device.clone());
         let no_environment = Environment::placeholder(&device);
         let transmission = Transmission::new(device.clone());
@@ -570,6 +615,7 @@ impl Renderer3D {
             shadow_map: None,
             placeholder_shadow,
             white_map,
+            white,
             mips,
             maps: HashMap::new(),
             room: None,
@@ -851,30 +897,83 @@ impl Renderer3D {
         nearest: bool,
         encoder: &mut wgpu::CommandEncoder,
     ) -> Result<Option<&wgpu::BindGroup>, Render3DError> {
+        let picture = self.picture(url, PictureKind::sampled(nearest), encoder)?;
+        Ok(picture.map(|(group, _)| group))
+    }
+
+    /// The color map of `draw` beside its surface pictures, white where one is not there yet.
+    fn detailed_map(
+        &mut self,
+        draw: &Draw,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> Result<wgpu::BindGroup, Render3DError> {
+        let mut pictures = [self.white.clone(), self.white.clone(), self.white.clone()];
+        let color = draw.map.as_ref().map(|(url, _)| url);
+        let wanted = [
+            (color, PictureKind::Color),
+            (draw.detail[0].as_ref(), PictureKind::Data),
+            (draw.detail[1].as_ref(), PictureKind::Data),
+        ];
+        for (slot, (url, kind)) in pictures.iter_mut().zip(wanted) {
+            if let Some(url) = url {
+                if let Some((_, texture)) = self.picture(url, kind, encoder)? {
+                    *slot = texture.clone();
+                }
+            }
+        }
+        let [color, normal, surface] = &pictures;
+        Ok(map_bind_group(
+            &self.device,
+            &self.map_layout,
+            [color, normal, surface],
+            &self.color_sampler,
+        ))
+    }
+
+    fn picture(
+        &mut self,
+        url: &str,
+        kind: PictureKind,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> Result<Option<(&wgpu::BindGroup, &wgpu::Texture)>, Render3DError> {
         let clock = self.clock;
-        let key = (url.to_string(), nearest);
+        let nearest = kind == PictureKind::Nearest;
+        let key = (url.to_string(), kind);
         if self.maps.contains_key(&key) {
             let entry = self.maps.get_mut(&key).ok_or_else(|| {
                 Render3DError::Invalid(format!("the map `{url}` vanished from the cache"))
             })?;
             entry.2 = clock;
-            return Ok(Some(&entry.0));
+            return Ok(Some((&entry.0, &entry.1)));
         }
         let Some(rgba) = self.decode_map(url) else {
             return Ok(None);
         };
         let (w, h) = rgba.dimensions();
         let levels = if nearest { 1 } else { mip_level_count(w, h) };
-        let texture = upload_rgba(&self.device, &self.queue, w, h, levels, rgba.as_raw());
+        let texture = upload_rgba(
+            &self.device,
+            &self.queue,
+            w,
+            h,
+            levels,
+            rgba.as_raw(),
+            kind.format(),
+        );
         self.mips.generate(encoder, &texture)?;
         let sampler = if nearest {
             &self.nearest_sampler
         } else {
             &self.color_sampler
         };
-        let group = map_bind_group(&self.device, &self.map_layout, &texture, sampler);
+        let group = map_bind_group(
+            &self.device,
+            &self.map_layout,
+            [&texture, &self.white, &self.white],
+            sampler,
+        );
         self.maps.insert(key.clone(), (group, texture, clock));
-        Ok(self.maps.get(&key).map(|entry| &entry.0))
+        Ok(self.maps.get(&key).map(|entry| (&entry.0, &entry.1)))
     }
 
     fn decode_map(&self, url: &str) -> Option<image::RgbaImage> {
@@ -1214,7 +1313,12 @@ impl Renderer3D {
             let atlas =
                 self.glow
                     .encode(&self.device, &self.queue, encoder, size, &tiles, &buffers)?;
-            let group = map_bind_group(&self.device, &self.map_layout, atlas, &self.color_sampler);
+            let group = map_bind_group(
+                &self.device,
+                &self.map_layout,
+                [atlas, &self.white, &self.white],
+                &self.color_sampler,
+            );
             let atlas_size = self.glow.atlas_size().ok_or_else(|| {
                 Render3DError::Invalid(
                     "the glow atlas was not drawn before its tiles were placed".into(),
@@ -1251,6 +1355,17 @@ impl Renderer3D {
             }
             if m.map.is_some() {
                 flags |= FLAG_MAP;
+            }
+            let detail = [
+                m.normal_map.as_ref().map(|n| n.map.clone()),
+                m.surface_map.clone(),
+            ];
+            for (url, flag) in detail.iter().zip([FLAG_NORMAL_MAP, FLAG_SURFACE_MAP]) {
+                if let Some(url) = url {
+                    if self.picture(url, PictureKind::Data, encoder)?.is_some() {
+                        flags |= flag;
+                    }
+                }
             }
             let flat = match m.kind {
                 MaterialKind::Flat(flat) => flat,
@@ -1293,8 +1408,12 @@ impl Renderer3D {
                 color: [m.color[0], m.color[1], m.color[2], m.opacity],
                 emissive: color3(m.emissive, m.emissive_intensity, 0.0),
                 params: [m.metalness, m.roughness, kind, flags as f32],
-                // three's default thickness, 0
-                physical: [m.transmission, m.ior, 0.0, surface.map_or(0.0, |s| s.since)],
+                physical: [
+                    m.transmission,
+                    m.ior,
+                    m.normal_map.as_ref().map_or(0.0, |n| n.scale),
+                    surface.map_or(0.0, |s| s.since),
+                ],
                 quad: glow_tile.map_or([0.0, 0.0, 1.0, 1.0], |(rect, _)| rect),
                 uv_rect: glow_tile.map_or([0.0, 0.0, 1.0, 1.0], |(_, uv)| uv),
                 custom_a: surface.map_or([0.0; 4], |s| s.a),
@@ -1368,6 +1487,7 @@ impl Renderer3D {
                 additive,
                 side: m.side,
                 map: m.map.clone().map(|url| (url, flat.nearest)),
+                detail,
                 cast_shadow: instance.cast_shadow
                     && glow_tile.is_none()
                     && shadow.is_some()
@@ -1495,6 +1615,9 @@ impl Renderer3D {
         for draw in &draws {
             let group = match (&draw.map, &glow_frame) {
                 (_, Some((_, _, _, glow_group))) if draw.glow => Some(glow_group.clone()),
+                _ if draw.detail.iter().any(Option::is_some) => {
+                    Some(self.detailed_map(draw, encoder)?)
+                }
                 (Some((url, nearest)), _) => self.map(url, *nearest, encoder)?.cloned(),
                 _ => None,
             };
@@ -1805,7 +1928,7 @@ impl Renderer3D {
     #[cfg(test)]
     fn map_levels(&self, url: &str, nearest: bool) -> Option<u32> {
         self.maps
-            .get(&(url.to_string(), nearest))
+            .get(&(url.to_string(), PictureKind::sampled(nearest)))
             .map(|entry| entry.1.mip_level_count())
     }
 }
@@ -1908,6 +2031,7 @@ fn upload_rgba(
     height: u32,
     levels: u32,
     rgba: &[u8],
+    format: wgpu::TextureFormat,
 ) -> wgpu::Texture {
     crate::texture::upload_rgba(
         device,
@@ -1917,31 +2041,52 @@ fn upload_rgba(
         height,
         crate::texture::TextureSpec {
             label: "scene3d map",
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            format,
             mip_levels: levels,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
         },
     )
 }
 
+fn detail_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
 fn map_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
-    texture: &wgpu::Texture,
+    pictures: [&wgpu::Texture; 3],
     sampler: &wgpu::Sampler,
 ) -> wgpu::BindGroup {
-    let view = texture.create_view(&Default::default());
+    let [color, normal, surface] = pictures.map(|t| t.create_view(&Default::default()));
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("scene3d map"),
         layout,
         entries: &[
             wgpu::BindGroupEntry {
                 binding: 0,
-                resource: wgpu::BindingResource::TextureView(&view),
+                resource: wgpu::BindingResource::TextureView(&color),
             },
             wgpu::BindGroupEntry {
                 binding: 1,
                 resource: wgpu::BindingResource::Sampler(sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(&normal),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(&surface),
             },
         ],
     })
