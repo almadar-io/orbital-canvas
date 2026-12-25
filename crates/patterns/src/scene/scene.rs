@@ -93,7 +93,7 @@ fn map_scene_cached(
     }
     let prepared = game_canvas_2d::PreparedDoc {
         props: game_canvas_2d::prepare_canvas_node(node)?,
-        drawables: None,
+        ..Default::default()
     };
     let (packet, gathered) =
         game_canvas_2d::from_prepared_doc_cached(&prepared, viewport, 0.0, cache)?;

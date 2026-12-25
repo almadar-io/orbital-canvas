@@ -1786,3 +1786,39 @@ fn an_emitter_draws_its_particles_facing_the_camera_or_flat_on_the_floor() {
     assert!(drawable_moves(&burst(None)));
     assert!(scene(json!({"drawables": [burst(Some("wall"))]})).is_err());
 }
+
+#[test]
+fn a_held_drawable_is_walked_once_and_every_scene_naming_it_draws_as_one_carrying_it() {
+    use orbital_canvas_base::scene_doc::{HeldPart, HELD_DRAWABLE};
+    use std::sync::Arc;
+    let house = json!({"type": "draw-group", "id": "house", "position": {"x": 0, "y": 0}, "items": [
+        {"type": "draw-mesh", "shape": "box", "position": {"x": 0, "y": 0}, "material": {"kind": "standard", "color": "#C9A468"}}]});
+    let tree = json!({"type": "draw-mesh", "id": "tree", "shape": "sphere", "position": {"x": 4, "y": 3}});
+    let walker = |x: f64| json!({"type": "draw-mesh", "id": "walker", "shape": "box", "position": {"x": x, "y": 1}});
+    let canvas = |drawables: Value| json!({"type": "canvas", "mode": "3d", "showGrid": false, "drawables": drawables});
+    let held = HeldScene {
+        parts: Arc::new([(1, HeldPart::Drawable(Arc::new(house.clone()))), (2, HeldPart::Drawable(Arc::new(tree.clone())))].into()),
+        ..HeldScene::default()
+    };
+    let named = |id: u64| json!({ HELD_DRAWABLE: id });
+    let theme = SceneTheme::default();
+    let draw = |canvas: &Value| {
+        scene_from_canvas_node_live(canvas, 800.0, 600.0, &theme, None, &mut StillMeshes::holding(held.clone()))
+    };
+    let kept = || held.meshes.lock().unwrap().reused;
+    for (x, reused, what) in [
+        (1.0, 0, "the first scene walks them"),
+        (2.0, 2, "one that moves leaves them as they were drawn"),
+        (9.0, 2, "one that widens the scene moves nothing else"),
+        (-3.0, 0, "edge: one that moves the scene's own corner moves everything"),
+    ] {
+        let by_name = draw(&canvas(json!([named(1), walker(x), named(2)]))).unwrap();
+        let carried = scene_from_canvas_node_themed(&canvas(json!([house, walker(x), tree])), 800.0, 600.0, &theme).unwrap();
+        assert_eq!(by_name, carried, "{what}");
+        assert_eq!(kept(), reused, "{what}");
+    }
+    draw(&canvas(json!([named(1), walker(9.0)]))).unwrap();
+    assert_eq!(held.meshes.lock().unwrap().len(), 1, "one no scene names any more is let go");
+    let refused = draw(&canvas(json!([named(3)]))).unwrap_err().to_string();
+    assert!(refused.contains("held drawable 3"), "one the canvas does not hold is refused by name: {refused}");
+}

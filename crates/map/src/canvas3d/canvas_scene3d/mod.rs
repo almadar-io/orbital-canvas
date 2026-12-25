@@ -189,10 +189,16 @@ pub fn scene_from_canvas_node_at_epoch(
 pub struct StillMeshes {
     meshes: HashMap<usize, Vec<MeshInstance>>,
     /// The scene's top-level drawables as the mapper reads them, prepared once.
-    nodes: Option<std::sync::Arc<Vec<(String, Value)>>>,
+    nodes: Option<std::sync::Arc<Vec<Listed>>>,
+    held: HeldScene,
 }
 
 impl StillMeshes {
+    /// Nothing kept yet, for a scene that names held drawables.
+    pub fn holding(held: HeldScene) -> Self {
+        Self { held, ..Self::default() }
+    }
+
     /// How many top-level drawables are kept.
     pub fn len(&self) -> usize {
         self.meshes.len()
@@ -349,6 +355,8 @@ fn compose_kept(
         None => None,
     };
 
+    let held = still.as_deref().map(|s| s.held.clone()).unwrap_or_default();
+    let mut held_meshes = held.meshes();
     let nodes = match still.as_deref().and_then(|s| s.nodes.clone()) {
         Some(kept) => kept,
         None => {
@@ -357,19 +365,14 @@ fn compose_kept(
                 if !drawables.is_array() {
                     return Err(bad("canvas.drawables", "must be an array"));
                 }
-                for (i, node) in drawable_nodes(drawables, "drawables")?
-                    .into_iter()
-                    .enumerate()
-                {
-                    nodes.push((format!("drawables[{i}]"), node));
-                }
+                nodes = list_drawables(drawables, &held, &mut held_meshes)?;
             }
             if let Some(children) = present(fields, "children") {
                 for (i, node) in drawable_nodes(children, "children")?
                     .into_iter()
                     .enumerate()
                 {
-                    nodes.push((format!("children[{i}]"), node));
+                    nodes.push(Listed::own(format!("children[{i}]"), node));
                 }
             }
             let nodes = std::sync::Arc::new(nodes);
@@ -380,7 +383,14 @@ fn compose_kept(
         }
     };
 
-    let drawn_bounds = scene_bounds(&nodes)?;
+    let mut drawn_items = Vec::with_capacity(nodes.len());
+    for listed in nodes.iter() {
+        match listed.held.and_then(|at| held_meshes.entries.get(&at)) {
+            Some(entry) => drawn_items.extend(entry.drawn.iter().cloned()),
+            None => drawn_items.extend(models::drawn_items([(listed.path.as_str(), &*listed.node)])?),
+        }
+    }
+    let drawn_bounds = scene_bounds(&drawn_items);
     let [min_x, max_x, min_z, max_z] = props.world_bounds([
         drawn_bounds.min_x,
         drawn_bounds.max_x,
@@ -393,19 +403,16 @@ fn compose_kept(
         min_z,
         max_z,
     };
-    let drawn: Vec<[f64; 2]> = drawn_items(&nodes)?
-        .into_iter()
-        .map(|(pos, _)| [pos[0], pos[1]])
-        .collect();
-    let paint_nodes: std::borrow::Cow<[(String, Value)]> = match preview {
+    let drawn: Vec<[f64; 2]> = drawn_items.iter().map(|(pos, _)| [pos[0], pos[1]]).collect();
+    let paint_nodes: std::borrow::Cow<[Listed]> = match preview {
         Some(p) => {
-            let values: Vec<Value> = nodes.iter().map(|(_, n)| n.clone()).collect();
+            let values: Vec<Value> = nodes.iter().map(|n| (*n.node).clone()).collect();
             let moved = crate::canvas3d_props::with_preview_position(&values, &p.id, p.x, p.y);
             std::borrow::Cow::Owned(
                 nodes
                     .iter()
-                    .map(|(path, _)| path.clone())
                     .zip(moved)
+                    .map(|(listed, node)| Listed::own(listed.path.clone(), node))
                     .collect(),
             )
         }
@@ -432,7 +439,24 @@ fn compose_kept(
         off_x: -bounds.min_x * cell,
         off_z: -bounds.min_z * cell,
     };
-    for (index, (path, node)) in paint_nodes.iter().enumerate() {
+    held_meshes.drawn_in(HeldContext {
+        cell,
+        off_x: place.off_x,
+        off_z: place.off_z,
+        unit_scale: props.unit_scale,
+        fog_of_war: props.fog_of_war.clone(),
+        generations: held.generations,
+    });
+    let mut reused = 0;
+    for (index, Listed { path, node, held }) in paint_nodes.iter().enumerate() {
+        let node: &Value = node;
+        let held = held.and_then(|at| held_meshes.entries.get_mut(&at));
+        if let Some(HeldMesh { meshes: Some(kept), assets, .. }) = &held {
+            walk.meshes.extend(kept.iter().cloned());
+            asset::note_asked(assets);
+            reused += 1;
+            continue;
+        }
         if let Some(kept) = still.as_deref().and_then(|s| s.meshes.get(&index)) {
             walk.meshes.extend(kept.iter().cloned());
             continue;
@@ -452,14 +476,20 @@ fn compose_kept(
             None => DMat4::IDENTITY,
         };
         let first = walk.meshes.len();
-        walk.drawable(node, path, parent, place, 1.0)?;
+        let (walked, assets) = asset::record_asked(|| walk.drawable(node, path, parent, place, 1.0));
+        walked?;
         if let (Some(fog), Some(pos)) = (&props.fog_of_war, pos) {
             if fog.fogged(pos[0], pos[1]) {
                 crate::canvas3d_props::shade_fogged(&mut walk.meshes[first..]);
             }
         }
-        if let Some(kept) = still.as_deref_mut() {
-            let unchanged = left == (walk.scopes.len(), walk.scopes[0].len(), walk.skins.len());
+        let unchanged = left == (walk.scopes.len(), walk.scopes[0].len(), walk.skins.len());
+        if let Some(entry) = held {
+            if unchanged {
+                entry.meshes = Some(walk.meshes[first..].to_vec());
+                entry.assets = assets;
+            }
+        } else if let Some(kept) = still.as_deref_mut() {
             if unchanged && !drawable_moves(node) {
                 kept.meshes.insert(index, walk.meshes[first..].to_vec());
             }
@@ -499,7 +529,8 @@ fn compose_kept(
     } else {
         None
     };
-    let mut interaction = interaction(fields, &nodes, &bounds, cell)?;
+    held_meshes.reused = reused;
+    let mut interaction = interaction(fields, &drawn_items, &bounds, cell)?;
     interaction.max_x = bounds.max_x as f32;
     interaction.max_z = bounds.max_z as f32;
     interaction.drawn = drawn;
@@ -509,7 +540,7 @@ fn compose_kept(
     if let Some(selected) = props.edit.as_ref().and_then(|e| e.selected.as_deref()) {
         let at = match preview.filter(|p| p.id == selected) {
             Some(p) => Some([p.x as f64, p.y as f64, 0.0]),
-            None => drawn_position_of(&nodes, selected)?,
+            None => drawn_items.iter().find(|(_, item)| item.as_deref() == Some(selected)).map(|(pos, _)| *pos),
         };
         if let Some(at) = at {
             let color = match theme.tones.get("highlight") {
@@ -580,17 +611,6 @@ fn follow_start(
     Ok(Some([x as f32, y as f32, z as f32]))
 }
 
-/// Where the first drawable carrying `id` is drawn (scene units).
-fn drawn_position_of(
-    nodes: &[(String, Value)],
-    id: &str,
-) -> Result<Option<[f64; 3]>, CanvasSceneError> {
-    Ok(drawn_items(nodes)?
-        .into_iter()
-        .find(|(_, item)| item.as_deref() == Some(id))
-        .map(|(pos, _)| pos))
-}
-
 fn check_canvas_keys(fields: &Fields) -> Result<(), CanvasSceneError> {
     for (key, value) in fields {
         let field = format!("canvas.{key}");
@@ -629,6 +649,7 @@ fn check_canvas_keys(fields: &Fields) -> Result<(), CanvasSceneError> {
 mod fields;
 mod flat;
 mod geometry_cache;
+mod held;
 mod material;
 mod particles;
 mod models;
@@ -636,6 +657,8 @@ mod stage;
 mod walk;
 use self::fields::*;
 use self::flat::*;
+use self::held::*;
+pub use self::held::{HeldMeshes, HeldScene};
 use self::material::*;
 use self::models::*;
 use self::particles::*;

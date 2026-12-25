@@ -619,11 +619,12 @@ pub(super) fn paint_sdf_shape(
                 return Err(invalid("material.params", "at most 8 parameters"));
             }
             let wgsl = match held {
-                Some(id) => gathered
-                    .materials
-                    .get(&id)
-                    .ok_or_else(|| invalid("material.wgsl", format!("names held material {id}, which the canvas does not hold")))?
-                    .clone(),
+                Some(id) => match gathered.materials.get(&id) {
+                    Some(orbital_canvas_base::scene_doc::HeldPart::Material(wgsl)) => wgsl.clone(),
+                    _ => {
+                        return Err(invalid("material.wgsl", format!("names held material {id}, which the canvas does not hold")))
+                    }
+                },
                 None => wgsl
                     .and_then(Value::as_str)
                     .ok_or_else(|| invalid("material.wgsl", "needs the program's WGSL text"))

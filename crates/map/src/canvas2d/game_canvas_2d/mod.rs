@@ -99,8 +99,13 @@ pub struct Gathered {
     scene3d_count: usize,
     /// The embedded 3D scenes that play by themselves, to re-map alone per frame.
     pub live_scenes3d: Vec<LiveScene3d>,
-    /// The draw-shape materials a [`orbital_canvas_base::scene_doc::HELD_MATERIAL`] reference names.
-    materials: std::sync::Arc<orbital_canvas_base::scene_doc::HeldMaterials>,
+    /// The parts a [`orbital_canvas_base::scene_doc::HELD_MATERIAL`] or
+    /// [`orbital_canvas_base::scene_doc::HELD_DRAWABLE`] reference names.
+    materials: std::sync::Arc<orbital_canvas_base::scene_doc::HeldParts>,
+    /// The theme a held drawable is read under; every other drawable is themed before the walk.
+    theme: Option<std::sync::Arc<Value>>,
+    /// What the still drawables of each embedded 3D scene drew, kept across mappings.
+    held_scenes: scene3d::HeldScenes,
     /// The last clipped group an origin placed, by its index in the draw list: the next drawable in the same origin
     /// that follows it joins it rather than starting a group of its own.
     origin_group: Option<usize>,
@@ -249,7 +254,12 @@ fn map_drawables<D: SharedDrawable>(
     generations: (u64, u64),
     cache: &mut DrawableCache,
 ) -> Result<(GameRenderPacket, Gathered), CanvasSceneError> {
-    let mut gathered = Gathered { materials: std::sync::Arc::clone(&cache.materials), ..Gathered::default() };
+    let mut gathered = Gathered {
+        materials: std::sync::Arc::clone(&cache.materials),
+        theme: cache.theme.clone(),
+        held_scenes: cache.held_scenes.under(generations),
+        ..Gathered::default()
+    };
     // An orbital-painter canvas is sized by its declared world, as the web host sizes it.
     let orbital = props.get("painter").and_then(Value::as_str) == Some("orbital");
     let (width_key, height_key) = if orbital {
@@ -377,6 +387,7 @@ fn map_drawables<D: SharedDrawable>(
         }
         cache.walk(slot, view, clock, &mut gathered, &mut draw_commands)?;
     }
+    cache.held_scenes.keep(drawables.iter().map(|d| d.value()));
     for (index, target) in std::mem::take(&mut gathered.labelled) {
         let Some(text) = gathered.texts.get(&target) else {
             return Err(invalid(
@@ -537,30 +548,36 @@ pub struct PreparedDoc {
     pub props: Value,
     /// The drawables the walk reads; `None` when they are inside `props` (a node kept whole).
     pub drawables: Option<std::sync::Arc<Vec<std::sync::Arc<Value>>>>,
+    /// The theme `drawables` were read under, for the held drawables they name.
+    pub theme: Option<std::sync::Arc<Value>>,
 }
 
 /// Each drawable's themed form by the drawable it came from, kept across preparations under one theme.
 #[derive(Debug, Clone, Default)]
 pub struct ThemeMemo {
-    theme: Option<Value>,
+    theme: Option<std::sync::Arc<Value>>,
     themed: orbital_canvas_base::targets::FrameMap<usize, (std::sync::Weak<Value>, std::sync::Arc<Value>)>,
 }
 
 /// [`prepare_canvas_node`] of a split node: a drawable themed by an earlier call under the same theme is reused.
 pub fn prepare_doc(doc: &SceneDoc, memo: &mut ThemeMemo) -> Result<PreparedDoc, CanvasSceneError> {
     let Some(listed) = &doc.drawables else {
-        return prepare_canvas_node(&doc.frame).map(|props| PreparedDoc { props, drawables: None });
+        return prepare_canvas_node(&doc.frame).map(|props| PreparedDoc { props, ..PreparedDoc::default() });
     };
     let (props, theme) = canvas_node_props_split(&doc.frame, true)?;
     let Some(theme) = theme else {
         memo.theme = None;
         memo.themed.clear();
-        return Ok(PreparedDoc { props: Value::Object(props), drawables: Some(std::sync::Arc::clone(listed)) });
+        return Ok(PreparedDoc { props: Value::Object(props), drawables: Some(std::sync::Arc::clone(listed)), theme: None });
     };
-    if memo.theme.as_ref() != Some(&theme) {
-        memo.themed.clear();
-        memo.theme = Some(theme.clone());
-    }
+    let theme = match memo.theme.take() {
+        Some(kept) if *kept == theme => kept,
+        _ => {
+            memo.themed.clear();
+            std::sync::Arc::new(theme)
+        }
+    };
+    memo.theme = Some(std::sync::Arc::clone(&theme));
     let families = crate::theme_refs::families(&theme);
     let mut themed = orbital_canvas_base::targets::FrameMap::with_capacity_and_hasher(listed.len(), Default::default());
     let drawables = listed
@@ -584,7 +601,7 @@ pub fn prepare_doc(doc: &SceneDoc, memo: &mut ThemeMemo) -> Result<PreparedDoc, 
         })
         .collect();
     memo.themed = themed;
-    Ok(PreparedDoc { props: Value::Object(props), drawables: Some(std::sync::Arc::new(drawables)) })
+    Ok(PreparedDoc { props: Value::Object(props), drawables: Some(std::sync::Arc::new(drawables)), theme: Some(theme) })
 }
 
 /// [`from_props_cached`] of a [`PreparedDoc`].
@@ -606,6 +623,7 @@ pub(crate) fn from_prepared_doc_cached_at(
     generations: (u64, u64),
     cache: &mut DrawableCache,
 ) -> Result<(GameRenderPacket, Gathered), CanvasSceneError> {
+    cache.under(prepared.theme.as_ref());
     match &prepared.drawables {
         Some(listed) => map_drawables(&prepared.props, listed, viewport, epoch_now_ms, settled, generations, cache),
         None => from_props_cached_at(&prepared.props, viewport, epoch_now_ms, settled, generations, cache),

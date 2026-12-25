@@ -6,6 +6,16 @@ fn packet_for(props: Value) -> GameRenderPacket {
     from_props(&props).unwrap()
 }
 
+/// [`from_prepared_doc_cached`] under one asset and font generation, whatever other tests of the process land meanwhile.
+fn mapped_doc(
+    prepared: &PreparedDoc,
+    viewport: Option<(f32, f32)>,
+    epoch_now_ms: f64,
+    cache: &mut DrawableCache,
+) -> Result<(GameRenderPacket, Gathered), CanvasSceneError> {
+    from_prepared_doc_cached_at(prepared, viewport, epoch_now_ms, false, (1, 1), cache)
+}
+
 #[test]
 fn shape_gradients_use_shared_vector_commands_and_world_coordinates() {
     let gradient = json!({
@@ -4307,7 +4317,6 @@ fn a_paragraph_laid_out_again_comes_from_the_cache_unchanged() {
     let fresh =
         paragraph::layout_paragraph_uncached(text, 12.0, false, TextFamily::Sans, frame, &[]);
     assert_eq!(first, fresh);
-    assert!(paragraph::paragraph_cache_len() >= 1);
 }
 
 #[test]
@@ -4763,9 +4772,9 @@ fn a_drawable_replayed_from_an_equal_copy_is_held_as_that_copy_so_the_next_frame
         "control: the second scene carries its own copies"
     );
     let mut cache = DrawableCache::default();
-    let _ = from_prepared_doc_cached(&first, Some((200.0, 100.0)), 0.0, &mut cache).unwrap();
+    let _ = mapped_doc(&first, Some((200.0, 100.0)), 0.0, &mut cache).unwrap();
     let held_before = std::sync::Arc::strong_count(&old[0]);
-    let _ = from_prepared_doc_cached(&again, Some((200.0, 100.0)), 0.0, &mut cache).unwrap();
+    let _ = mapped_doc(&again, Some((200.0, 100.0)), 0.0, &mut cache).unwrap();
     assert_eq!(cache.reused, 2, "equal drawables are replayed");
     assert_eq!(
         std::sync::Arc::strong_count(&new[0]),
@@ -4794,7 +4803,7 @@ fn a_drawable_read_from_changed_scene_text_is_walked_without_being_compared_to_t
     let mut cache = DrawableCache::default();
     cache.changed_unless_shared = true;
     let doc = SceneDoc::split_text(&text_scene(first), &mut memo).unwrap();
-    from_prepared_doc_cached(
+    mapped_doc(
         &prepare_doc(&doc, &mut themes).unwrap(),
         Some((200.0, 100.0)),
         0.0,
@@ -4804,9 +4813,9 @@ fn a_drawable_read_from_changed_scene_text_is_walked_without_being_compared_to_t
     let doc = SceneDoc::split_text(&text_scene(reordered), &mut memo).unwrap();
     let prepared = prepare_doc(&doc, &mut themes).unwrap();
     let mapped =
-        from_prepared_doc_cached(&prepared, Some((200.0, 100.0)), 0.0, &mut cache).unwrap();
+        mapped_doc(&prepared, Some((200.0, 100.0)), 0.0, &mut cache).unwrap();
     assert_eq!(cache.reused, 1, "the label's text is the one last read: replayed; the box's text changed: walked, never compared");
-    let plain = from_prepared_doc_cached(
+    let plain = mapped_doc(
         &prepared,
         Some((200.0, 100.0)),
         0.0,
@@ -4824,7 +4833,7 @@ fn control_scene_text_read_again_unchanged_replays_every_drawable() {
     let mut cache = DrawableCache::default();
     for _ in 0..2 {
         let doc = SceneDoc::split_text(&text_scene(first), &mut memo).unwrap();
-        from_prepared_doc_cached(
+        mapped_doc(
             &prepare_doc(&doc, &mut themes).unwrap(),
             Some((200.0, 100.0)),
             0.0,
@@ -4914,7 +4923,7 @@ fn a_split_themed_scene_maps_to_the_packet_of_the_whole_node_and_reuses_each_unc
     let mut memo = ThemeMemo::default();
     let first = SceneDoc::split(node("one"));
     let prepared = prepare_doc(&first, &mut memo).unwrap();
-    let (split, _) = from_prepared_doc_cached(
+    let (split, _) = mapped_doc(
         &prepared,
         Some((200.0, 100.0)),
         0.0,
@@ -4951,8 +4960,8 @@ fn a_split_themed_scene_maps_to_the_packet_of_the_whole_node_and_reuses_each_unc
     assert_eq!(after[1]["text"], json!("two"));
 
     let mut cache = DrawableCache::default();
-    let _ = from_prepared_doc_cached(&prepared, Some((200.0, 100.0)), 0.0, &mut cache).unwrap();
-    let _ = from_prepared_doc_cached(&again, Some((200.0, 100.0)), 0.0, &mut cache).unwrap();
+    let _ = mapped_doc(&prepared, Some((200.0, 100.0)), 0.0, &mut cache).unwrap();
+    let _ = mapped_doc(&again, Some((200.0, 100.0)), 0.0, &mut cache).unwrap();
     assert_eq!(cache.reused, 1, "the walk replays the shared drawable");
 
     let mut retheme = node("two");
@@ -4972,7 +4981,7 @@ fn a_split_node_with_children_and_no_list_maps_as_the_whole_node() {
     let doc = SceneDoc::split(node.clone());
     assert!(doc.drawables.is_none());
     let prepared = prepare_doc(&doc, &mut ThemeMemo::default()).unwrap();
-    let (split, _) = from_prepared_doc_cached(
+    let (split, _) = mapped_doc(
         &prepared,
         Some((300.0, 200.0)),
         0.0,

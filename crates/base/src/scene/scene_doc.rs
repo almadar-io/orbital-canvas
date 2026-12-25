@@ -84,12 +84,25 @@ pub struct SceneTextMemo {
     /// The values the page handed over by reference (EXEC-DIST-16), which a later scene's text names by id.
     held: orbital_core_base::held_values::HeldReader,
     /// Each draw-shape material's WGSL the page handed over by reference, by the id it arrived under: the
-    /// shape keeps naming it by [`HELD_MATERIAL`], so its node never carries the text.
-    pub materials: Arc<HeldMaterials>,
+    /// shape keeps naming it by [`HELD_MATERIAL`], so its node never carries the text. The still drawables of a 3D
+    /// scene the kernel handed over are held here too, named by [`HELD_DRAWABLE`].
+    pub materials: Arc<HeldParts>,
 }
 
-/// A draw-shape material's WGSL by the id it was handed over under.
-pub type HeldMaterials = std::collections::HashMap<u64, crate::shaders::Wgsl>;
+/// A part of a scene its nodes name instead of carrying.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HeldPart {
+    /// A draw-shape material's WGSL.
+    Material(crate::shaders::Wgsl),
+    /// A drawable of a `draw-scene3d`'s scene.
+    Drawable(Arc<Value>),
+}
+
+/// The held parts of a scene by the id each is named by.
+pub type HeldParts = std::collections::HashMap<u64, HeldPart>;
+
+/// Stands for a drawable of a `draw-scene3d`'s scene held in a [`HeldParts`]: `{ "$heldDrawable": id }`.
+pub const HELD_DRAWABLE: &str = "$heldDrawable";
 
 /// Key of a draw-shape `material.wgsl` the canvas holds in [`SceneTextMemo::materials`]: `{ "$heldMaterial": id }`.
 pub const HELD_MATERIAL: &str = "$heldMaterial";
@@ -97,7 +110,7 @@ pub const HELD_MATERIAL: &str = "$heldMaterial";
 /// Turns each draw-shape's `material.wgsl` that names a held value into a [`HELD_MATERIAL`] reference, keeping a
 /// handed-over text in `materials` and handing it to the reader too (as `handed`), since another place may name it.
 /// A material named by an id `materials` lacks is left for the reader to resolve in place.
-fn keep_held_materials(node: &mut Value, materials: &mut Arc<HeldMaterials>, handed: &mut Vec<Value>) {
+fn keep_held_materials(node: &mut Value, materials: &mut Arc<HeldParts>, handed: &mut Vec<Value>) {
     match node {
         Value::Object(fields) => {
             if fields.get("type").and_then(Value::as_str) == Some("draw-shape") {
@@ -106,7 +119,7 @@ fn keep_held_materials(node: &mut Value, materials: &mut Arc<HeldMaterials>, han
                     if let Some(id) = id {
                         if let Some(text) = wgsl.get("value").and_then(Value::as_str) {
                             if !materials.contains_key(&id) {
-                                Arc::make_mut(materials).insert(id, crate::shaders::held_material(text));
+                                Arc::make_mut(materials).insert(id, HeldPart::Material(crate::shaders::held_material(text)));
                             }
                             handed.push(std::mem::take(wgsl));
                         }

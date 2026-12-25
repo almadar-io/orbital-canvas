@@ -773,6 +773,72 @@ fn a_scene_handed_over_as_kernel_values_converts_only_new_drawables_and_holds_th
     assert_eq!(kernel.scene_text.materials.len(), 1, "edge: a material no drawable names any more is let go");
 }
 
+/// A page whose one 3D scene shows a house, a tree and a walker at `x`; the first two are the kernel values handed in.
+/// `grouped`: the scene inside a `draw-group`, as `std-rasm-surface` paints every one.
+fn kernel_scene3d_props(still: &[orbital_core_base::value::Value], x: f64, grouped: bool) -> orbital_core_base::value::Value {
+    use orbital_core_base::value::{Shared, Value as K};
+    let read = |json: serde_json::Value| -> K { orbital_core_base::json_value::from_json_value(&json).unwrap() };
+    let mut all = still.to_vec();
+    all.push(read(serde_json::json!({"type": "draw-mesh", "id": "walker", "shape": "box", "position": {"x": x, "y": 1}})));
+    let mut scene = read(serde_json::json!({"pixelsPerUnit": 1, "camera": {"mode": "perspective", "pos": {"x": 1, "y": 9, "z": 12}, "target": {"x": 1, "y": 0, "z": 1}, "controls": false, "fov": 50}}));
+    if let K::Object(f) = &mut scene { f.edit(|f| { f.insert("drawables".into(), K::Array(Shared::from(all))); }); }
+    let mut board = read(serde_json::json!({"type": "draw-scene3d", "id": "board", "position": {"x": 0, "y": 0}, "width": 400, "height": 300, "hit": true}));
+    if let K::Object(f) = &mut board { f.edit(|f| { f.insert("scene".into(), scene); }); }
+    if grouped {
+        let mut group = read(serde_json::json!({"type": "draw-group", "id": "page:z:board", "position": {"x": 0, "y": 0, "z": 2}}));
+        if let K::Object(f) = &mut group { f.edit(|f| { f.insert("items".into(), K::Array(Shared::from(vec![board]))); }); }
+        board = group;
+    }
+    let mut props = read(serde_json::json!({"mode": "2d", "projection": "free", "scale": 1.0}));
+    if let K::Object(f) = &mut props { f.edit(|f| { f.insert("drawables".into(), K::Array(Shared::from(vec![board]))); }); }
+    props
+}
+
+#[test]
+fn one_drawable_moving_in_a_3d_scene_converts_itself_alone_and_the_frame_is_the_plain_scenes() {
+    moves_alone(false, "data:model/gltf-binary;base64,!late-tree");
+    moves_alone(true, "data:model/gltf-binary;base64,!late-tree-grouped");
+}
+
+fn moves_alone(grouped: bool, url: &str) {
+    let _assets = hold_assets();
+    let still: Vec<orbital_core_base::value::Value> = [
+        serde_json::json!({"type": "draw-group", "id": "house", "position": {"x": 0, "y": 0}, "items": [
+            {"type": "draw-mesh", "shape": "box", "position": {"x": 0, "y": 0}, "material": {"kind": "standard", "color": "#C9A468"}}]}),
+        serde_json::json!({"type": "draw-sprite", "id": "tree", "position": {"x": 3, "y": 2}, "width": 2,
+            "asset": {"url": url, "role": "decoration", "category": "nature", "dimension": "3d"}}),
+    ]
+    .iter()
+    .map(|json| orbital_core_base::json_value::from_json_value(json).unwrap())
+    .collect();
+    let theme = |ground: &str| serde_json::json!({"ground": ground, "tones": {"ink": "#112233"}, "scene": {"ambient": 0.4}});
+    // an unreadable data url fails as it is asked for, so every scene below finds the tree failed alike
+    SceneHost::new().set_scene(mappers::scene::host_node("canvas", serde_json::to_value(kernel_scene3d_props(&still, 1.0, false)).unwrap(), None)).unwrap();
+    let mut kernel = SceneHost::new();
+    let frame = |r: &SceneHost| serde_json::to_value(r.frame_packet().unwrap()).unwrap();
+    let mut show = |still: &[orbital_core_base::value::Value], x: f64, theme: Option<&serde_json::Value>, converted: usize, what: &str| {
+        let props = kernel_scene3d_props(still, x, grouped);
+        kernel.set_scene_kernel("canvas", &props, theme).unwrap();
+        let mut plain = SceneHost::new();
+        plain.set_scene(mappers::scene::host_node("canvas", serde_json::to_value(&props).unwrap(), theme)).unwrap();
+        assert!(frame(&kernel) == frame(&plain), "{what}: the frame of the scene's JSON");
+        assert_eq!(kernel.kernel_scene.converted_inside, converted, "{what}: converted");
+        if what == "the walker moved on" {
+            assert_eq!(kernel.memory.drawables.reused_in_scenes(), 2, "{what}: the house and the tree are drawn from what is kept");
+        }
+        kernel.scene_text.materials.len()
+    };
+    let (day, night) = (theme("#ffffff"), theme("#000011"));
+    show(&still, 1.0, None, 3, "the first scene");
+    show(&still, 1.5, None, 1, "the walker moved");
+    show(&still, 1.6, None, 1, "the walker moved on");
+    show(&still, 1.5, Some(&day), 1, "a theme came");
+    show(&still, 1.75, Some(&night), 1, "the theme changed");
+    orbital_canvas_paint::asset::register_asset(url, orbital_canvas_paint::scene3d::gltf::fixtures::rig(orbital_canvas_paint::scene3d::gltf::fixtures::rig_material()).into(), Some("model/gltf-binary"));
+    show(&still, 2.0, Some(&night), 1, "the tree's model arrived late");
+    assert_eq!(show(&still[..1], 2.0, Some(&night), 1, "the tree left"), 2, "edge: a drawable no scene names any more is let go");
+}
+
 #[test]
 fn a_kept_scene_paints_as_its_whole_text_and_converts_only_the_drawables_the_kernel_rebuilt() {
     use orbital_core_base::value::{Shared, Value as K};

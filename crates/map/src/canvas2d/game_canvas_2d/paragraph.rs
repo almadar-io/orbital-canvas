@@ -72,16 +72,6 @@ fn paragraph_cache() -> &'static std::sync::Mutex<ParagraphCache> {
     CACHE.get_or_init(Default::default)
 }
 
-/// How many paragraphs the cache holds.
-#[cfg(test)]
-pub(crate) fn paragraph_cache_len() -> usize {
-    paragraph_cache()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .entries
-        .len()
-}
-
 #[cfg(test)]
 pub(crate) fn layout_paragraph(
     text: &str,
@@ -309,4 +299,21 @@ pub(super) fn breaks_between(previous: char, next: char) -> bool {
         return !next.is_ascii_digit();
     }
     is_ideographic(previous) || is_ideographic(next)
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    #[test]
+    fn a_kept_layout_serves_its_own_generation_and_no_other() {
+        let frame = ParagraphBox { width: 40.0, wrap: true, max_lines: None, truncate: false };
+        let laid = layout_paragraph_uncached("one two three", 12.0, false, orbital_canvas_base::packet::TextFamily::Sans, frame, &[]);
+        let key = || ("one two three".to_owned(), 0, false, orbital_canvas_base::packet::TextFamily::Sans, 0, true, None, false, Vec::new());
+        let mut cache = ParagraphCache::default();
+        assert_eq!(cache.get((1, 1), &key()), None);
+        cache.put((1, 1), key(), &laid);
+        assert_eq!(cache.get((1, 1), &key()), Some(laid));
+        assert_eq!(cache.get((1, 2), &key()), None, "a landed asset makes the kept layout stale");
+    }
 }

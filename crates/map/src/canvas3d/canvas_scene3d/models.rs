@@ -543,7 +543,9 @@ pub(super) fn skin_rows(
 /// A drawable's scene position and its hit id.
 pub(super) type DrawnItem = ([f64; 3], Option<String>);
 
-pub(super) fn drawn_items(nodes: &[(String, Value)]) -> Result<Vec<DrawnItem>, CanvasSceneError> {
+pub(super) fn drawn_items<'a>(
+    nodes: impl IntoIterator<Item = (&'a str, &'a Value)>,
+) -> Result<Vec<DrawnItem>, CanvasSceneError> {
     let id_of = |f: &Fields| f.get("id").and_then(Value::as_str).map(str::to_string);
     let mut out = Vec::new();
     for (path, node) in nodes {

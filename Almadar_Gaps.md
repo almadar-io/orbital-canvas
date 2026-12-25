@@ -7,7 +7,7 @@ Every open gap this repo owns lives here. This file is the source of truth; the 
 - **Codes:** new gaps use this repo's prefix `G-ORBITAL-GAME-RENDERER-`. Take the "Next code" below, then bump it in the same edit. Codes are never reused or renamed.
 - **Close by deleting.** Remove the entry in the same commit as the fix.
 
-Next code: `G-ORBITAL-GAME-RENDERER-047`
+Next code: `G-ORBITAL-GAME-RENDERER-048`
 
 - **G-ORBITAL-GAME-RENDERER-044** [architectural] — A 3D frame's cost grows with everything in the scene, moving or not, seen or not. Owner: orbital-canvas. Occurrences: (1) `mesh_key` (`crates/render/src/scene3d/render/mod.rs`) hashes every point, normal, uv and index of every mesh on every frame to find its buffer: 20 still houses cost 1.5 ms a frame at 9,000 triangles each and 11.8 ms at 115,000; (2) `skin_mesh` (`crates/base/src/scene3d/skin.rs`, called from `paint/src/scene3d/gltf/mod.rs`) bends every body on the processor and each pose becomes a new vertex buffer kept 120 frames: 5 ms per update for 40 people; (3) nothing is skipped off screen, for colour or for shadow: a narrow view with half the houses out of sight costs the same; (4) no instancing: one draw per copy per pass. Symptom: 40 walking people and 60 houses run at 51 frames a second on a fast Mac (12.7 ms a frame plus 10 ms per pose update); a phone was not measured. Reproduction: serve `almadar-behaviors` `wahbo/organisms/wahbo-load.lolo` on port 4832, run `wahbo-load-e2e.lolo`, read the `perf.report` log lines. Status 2026-12-24: (1), (2) and (3) are fixed in the working tree, uncommitted, all six canvas suites green (40 people and 60 houses: processor 11.5 to 1.1 ms a frame, graphics chip 30.9 to 8.0 ms); work left: (4), not needed by today's numbers. Prevention rung: (3) verifiers: a frame-cost check on that load scene.
   Pillar: none. Severity: medium.
@@ -81,3 +81,8 @@ Next code: `G-ORBITAL-GAME-RENDERER-047`
   2026-12-23 severity re-judged by one rubric, low to medium: Asset root guessed from path name; heuristic architecture violation, directory convention works.
 - **G-ORBITAL-GAME-RENDERER-003** [owner-decision] — A 3D-asset `draw-sprite`'s `rotation` is read in degrees (as the web host's ModelLoader reads it) while `ui-draw-sprite.lolo` declares it in radians like every other rotation; orbital-canvas mirrors the host for parity (P-025, 2026-11-06). Decide the unit and make both the declaration and the renderer say it. Rung: (1) the `.lolo` type (a unit-carrying angle). Pillar: none. Severity: medium. Root cause: OK15.
   2026-12-23 severity re-judged by one rubric, low to medium: 3D sprite rotation read in degrees though declared radians; passing degrees works.
+- **G-ORBITAL-GAME-RENDERER-047** [mechanical] — The paint test `a_theme_face_draws_from_its_file_once_loaded_and_from_its_generic_face_before` failed once and passed on repeats without a change (2026-12-24, busy machine), so it depends on timing or on another test's loaded font. Owner: orbital-canvas (`crates/paint`). Reproduce: run the paint suite repeatedly under load. Prevention rung: none (test isolation). Pillar: none.
+  Severity: low.
+  Root cause: one-off.
+  Evidence: observed.
+  Validate-preventable: no.

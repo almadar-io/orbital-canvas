@@ -271,8 +271,12 @@ pub struct DrawableCache {
     /// value it was read to: a shared drawable that is not the one last kept then changed, and is walked without
     /// comparing the two.
     pub changed_unless_shared: bool,
-    /// The held draw-shape materials of the scene text mapped ([`orbital_canvas_base::scene_doc::SceneTextMemo::materials`]).
-    pub materials: Arc<orbital_canvas_base::scene_doc::HeldMaterials>,
+    /// The held parts of the scene mapped ([`orbital_canvas_base::scene_doc::SceneTextMemo::materials`]).
+    pub materials: Arc<orbital_canvas_base::scene_doc::HeldParts>,
+    /// The theme the kept outputs were painted under.
+    pub(super) theme: Option<Arc<Value>>,
+    /// What the still drawables of each embedded 3D scene drew.
+    pub(super) held_scenes: super::scene3d::HeldScenes,
 }
 
 fn key(node: &Value, index: usize) -> String {
@@ -316,6 +320,24 @@ pub(super) struct Clock {
 }
 
 impl DrawableCache {
+    /// Drawables of the embedded 3D scenes the last mapping drew from what is kept (observability).
+    pub fn reused_in_scenes(&self) -> usize {
+        self.held_scenes.reused()
+    }
+
+    /// Take on the theme of the scene mapped next: a held drawable is themed where it is drawn, so another theme makes
+    /// every kept output stale.
+    pub(super) fn under(&mut self, theme: Option<&Arc<Value>>) {
+        let same = match (&self.theme, theme) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        if !same {
+            self.segments.clear();
+        }
+        self.theme = theme.cloned();
+    }
+
     /// Start a mapping in `context`: a new context makes every kept output stale.
     pub(super) fn begin(&mut self, context: WalkContext) {
         if self.context != Some(context) {

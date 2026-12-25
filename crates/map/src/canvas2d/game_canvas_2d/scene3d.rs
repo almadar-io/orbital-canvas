@@ -3,7 +3,7 @@
 //! the rect, so it keeps its place in the paint order and moves with the page like any unpinned command.
 
 use super::*;
-use crate::canvas_scene3d::{scene_from_canvas_node_live, SceneTheme, StillMeshes};
+use crate::canvas_scene3d::{scene_from_canvas_node_live, HeldMeshes, HeldScene, SceneTheme, StillMeshes};
 use std::sync::{Arc, Mutex};
 
 /// Texture pixels per drawable pixel when the drawable declares no `pixelRatio`.
@@ -11,6 +11,64 @@ const DEFAULT_PIXEL_RATIO: f64 = 2.0;
 
 /// The scene clock wraps so a shader material's `f32` seconds keep their precision on the epoch clock.
 const SHADER_CLOCK_PERIOD_MS: f64 = 1_000_000.0;
+
+/// What the still drawables of each embedded 3D scene drew, by the scene's id: a memory of the walk, never its output.
+#[derive(Debug, Clone, Default)]
+pub(super) struct HeldScenes {
+    kept: Arc<Mutex<std::collections::HashMap<String, Arc<Mutex<HeldMeshes>>>>>,
+    /// The asset and font generations the scenes are mapped under.
+    generations: (u64, u64),
+}
+
+impl PartialEq for HeldScenes {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl HeldScenes {
+    fn scenes(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, Arc<Mutex<HeldMeshes>>>> {
+        self.kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The same memory, for a mapping under `generations`.
+    pub(super) fn under(&self, generations: (u64, u64)) -> Self {
+        Self { kept: Arc::clone(&self.kept), generations }
+    }
+
+    fn of(&self, id: &str) -> Arc<Mutex<HeldMeshes>> {
+        Arc::clone(self.scenes().entry(id.to_string()).or_default())
+    }
+
+    /// Lets go of every scene that `shown`, the page's drawables, no longer holds at any depth of their groups.
+    pub(super) fn keep<'a>(&self, shown: impl Iterator<Item = &'a Value>) {
+        let mut scenes = self.scenes();
+        if scenes.is_empty() {
+            return;
+        }
+        let mut ids = std::collections::HashSet::new();
+        shown.for_each(|node| scene_ids(node, &mut ids));
+        scenes.retain(|id, _| ids.contains(id.as_str()));
+    }
+
+    /// Drawables of the kept scenes the last mapping drew from what is kept (observability).
+    pub(super) fn reused(&self) -> usize {
+        self.scenes().values().map(|scene| scene.lock().unwrap_or_else(std::sync::PoisonError::into_inner).reused).sum()
+    }
+}
+
+fn scene_ids<'a>(node: &'a Value, ids: &mut std::collections::HashSet<&'a str>) {
+    match node.get("type").and_then(Value::as_str) {
+        Some("draw-scene3d") => ids.extend(node.get("id").and_then(Value::as_str)),
+        Some("draw-group") => node
+            .get("items")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .for_each(|item| scene_ids(item, ids)),
+        _ => {}
+    }
+}
 
 pub(super) fn paint_scene3d_gathering(
     node: &Value,
@@ -175,7 +233,13 @@ fn paint_scene3d(
         canvas,
         width: rest.w,
         height: rest.h,
-        still: Arc::default(),
+        still: Arc::new(Mutex::new(StillMeshes::holding(HeldScene {
+            parts: Arc::clone(&gathered.materials),
+            theme: gathered.theme.clone(),
+            generations: gathered.held_scenes.generations,
+            // an unnamed scene keeps nothing between mappings: only its place in the page tells it from another
+            meshes: node.get("id").and_then(Value::as_str).map(|id| gathered.held_scenes.of(id)).unwrap_or_default(),
+        }))),
     };
     let scene3d = recipe.scene_at(epoch_now_ms)?;
     let picker = orbital_canvas_base::scene3d::ScenePicker::new(&scene3d);

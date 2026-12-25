@@ -41,7 +41,7 @@ pub(super) fn post_settings(
 /// `buildHitIndex`, whose keys only an integral position can match.
 pub(super) fn interaction(
     fields: &Fields,
-    nodes: &[(String, Value)],
+    drawn: &[DrawnItem],
     bounds: &Bounds,
     cell: f64,
 ) -> Result<Interaction, CanvasSceneError> {
@@ -55,13 +55,13 @@ pub(super) fn interaction(
         .and_then(Value::as_str)
         .is_some_and(|m| m == "follow" || m == "chase");
     let mut cells = Vec::new();
-    for (pos, id) in drawn_items(nodes)? {
+    for (pos, id) in drawn {
         let Some(id) = id else { continue };
         if pos[0].fract() == 0.0 && pos[1].fract() == 0.0 {
             cells.push(CellId {
                 x: pos[0] as i64,
                 y: pos[1] as i64,
-                id,
+                id: id.clone(),
             });
         }
     }
@@ -119,9 +119,9 @@ pub(super) struct Bounds {
 }
 
 /// `collectDrawnItems` over the top-level list: scene `x` spans world X, scene `y` spans world Z.
-pub(super) fn scene_bounds(nodes: &[(String, Value)]) -> Result<Bounds, CanvasSceneError> {
+pub(super) fn scene_bounds(drawn: &[DrawnItem]) -> Bounds {
     let mut bounds: Option<Bounds> = None;
-    for (pos, _) in drawn_items(nodes)? {
+    for (pos, _) in drawn {
         let b = bounds.get_or_insert(Bounds {
             min_x: pos[0],
             max_x: pos[0],
@@ -133,12 +133,12 @@ pub(super) fn scene_bounds(nodes: &[(String, Value)]) -> Result<Bounds, CanvasSc
         b.min_z = b.min_z.min(pos[1]);
         b.max_z = b.max_z.max(pos[1]);
     }
-    Ok(bounds.unwrap_or(Bounds {
+    bounds.unwrap_or(Bounds {
         min_x: 0.0,
         max_x: 10.0,
         min_z: 0.0,
         max_z: 10.0,
-    }))
+    })
 }
 
 pub(super) fn camera(
