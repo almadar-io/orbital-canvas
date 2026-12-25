@@ -26,7 +26,7 @@ use orbital_canvas_base::skinning_2d::{self, BoneDef, Pose, SkinMesh};
 use orbital_canvas_base::transform::Xf;
 use orbital_canvas_paint::asset;
 use orbital_canvas_paint::atlas;
-use orbital_canvas_paint::scene3d::gltf::{model_state, ModelState};
+use orbital_canvas_paint::scene3d::gltf::{model_state, ModelState, Play};
 use orbital_canvas_paint::scene3d::label::{label, LabelStyle};
 use serde_json::{Map, Value};
 use std::collections::HashMap;

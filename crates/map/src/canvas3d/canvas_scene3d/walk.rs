@@ -79,6 +79,7 @@ pub(super) const SPRITE_KEYS: &[&str] = &[
     "animation",
     "loop",
     "clockMs",
+    "play",
     "flipX",
     "rotation",
     "opacity",

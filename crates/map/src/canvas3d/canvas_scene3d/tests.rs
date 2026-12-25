@@ -865,6 +865,35 @@ fn a_3d_sprite_draws_its_model_posed_by_the_named_clip_on_the_canvas_clock() {
 }
 
 #[test]
+fn a_model_plays_a_clip_from_the_instant_its_play_names() {
+    use orbital_canvas_paint::scene3d::gltf::fixtures::{rig, rig_material};
+    let url = "test://canvas-scene3d/fighter.glb";
+    register_model(url, rig(rig_material()));
+    let theme = SceneTheme::default();
+    let at = |play: Value, epoch: f64| {
+        let mut canvas = json!({"type": "canvas", "mode": "3d", "showGrid": false});
+        canvas["drawables"] = model_sprite(url, json!({ "play": play }))["drawables"].clone();
+        scene_from_canvas_node_at_epoch(&canvas, 800.0, 600.0, &theme, epoch, epoch)
+    };
+    let tip = |play: Value, epoch: f64| at(play, epoch).unwrap().meshes[0].posed().unwrap().positions[2];
+    let half = [1.0 - std::f32::consts::SQRT_2, 0.0, 0.0];
+    close(tip(json!({"anchor": 7000, "loop": false}), 7000.0), [0.0, 1.0, 0.0]);
+    close(tip(json!({"anchor": 7000, "loop": false}), 7500.0), half);
+    close(tip(json!({"anchor": 7000, "loop": false, "speed": 2}), 7250.0), half);
+    close(tip(json!({"anchor": 7000}), 8500.0), half);
+    close(
+        tip(json!({"anchor": 7000, "loop": false}), 9500.0),
+        tip(json!({"anchor": 7000, "loop": false}), 8000.0),
+    );
+    // taking over from a clip that had reached its middle starts from that pose
+    let from = json!({"animation": "walk", "anchor": 6500, "loop": false});
+    close(tip(json!({"anchor": 7000, "loop": false, "fadeMs": 100, "from": from}), 7000.0), half);
+    assert!(at(json!({"anchor": 7000}), 7100.0).unwrap().animated);
+    assert!(message(at(json!({"loop": false}), 7000.0)).starts_with("drawables[0].play.anchor"));
+    assert!(message(at(json!({"anchor": 7000, "sped": 2}), 7000.0)).starts_with("drawables[0].play"));
+}
+
+#[test]
 fn a_ground_anchored_model_stands_on_its_lowest_rest_point() {
     use orbital_canvas_paint::scene3d::gltf::fixtures::{f32s, rig, rig_material};
     let url = "test://canvas-scene3d/grounded.glb";

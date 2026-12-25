@@ -209,6 +209,21 @@ impl Walk<'_> {
         }
     }
 
+    /// A `play` of a 3D model: `anchor` is the instant (epoch ms) the clip starts, `loop` false holds its last pose,
+    /// `speed` is its rate and `fadeMs` how long it takes to take over from the clip `from` names.
+    fn play(&self, f: &Fields, path: &str, clip: usize, keys: &[&str]) -> Result<Play, CanvasSceneError> {
+        check_keys(f, keys, path)?;
+        let anchor = opt_number(f, "anchor", path)?
+            .ok_or_else(|| bad(&join(path, "anchor"), "must name the instant the clip starts"))?;
+        let seconds = ((self.epoch_ms.or(self.elapsed_ms).unwrap_or(anchor) - anchor) / 1000.0).max(0.0);
+        Ok(Play {
+            clip,
+            elapsed: seconds * opt_number(f, "speed", path)?.unwrap_or(1.0),
+            once: opt_bool(f, "loop", path)? == Some(false),
+            fade: opt_number(f, "fadeMs", path)?.unwrap_or(0.0) / 1000.0 * opt_number(f, "speed", path)?.unwrap_or(1.0),
+        })
+    }
+
     /// `Sprite3D` with `asset.dimension: "3d"`: `ModelLoader` at the sprite's position, turned by `rotation` (which
     /// it reads in degrees), scaled to the sprite's size over the model's rest-pose extent, playing `animation`.
     pub(super) fn model_sprite(
@@ -272,6 +287,7 @@ impl Walk<'_> {
         }
         let rotation = opt_number(f, "rotation", path)?.unwrap_or(0.0);
         let animation = opt_str(f, "animation", path)?;
+        let play = opt_object(f, "play", path)?;
         let tint = opt_rgb(f, "tint", path)?.unwrap_or([1.0; 3]);
         let at = parent * DMat4::from_translation(place.world(required_pos(f, path)?));
 
@@ -301,9 +317,24 @@ impl Walk<'_> {
         if clip.is_some() {
             self.animated = true;
         }
-        let posed = match self.elapsed_ms {
-            Some(ms) => model.pose(clip, ms / 1000.0),
-            None => model.pose(None, 0.0),
+        let posed = match (self.elapsed_ms, play, clip) {
+            (Some(_), Some(play), Some(clip)) => {
+                let path = join(path, "play");
+                let taking = self.play(play, &path, clip, &["anchor", "loop", "speed", "fadeMs", "from"])?;
+                let from = match opt_object(play, "from", &path)? {
+                    None => None,
+                    Some(from) => {
+                        let path = join(&path, "from");
+                        match opt_str(from, "animation", &path)?.and_then(|name| model.clip_index(name)) {
+                            None => None,
+                            Some(clip) => Some(self.play(from, &path, clip, &["animation", "anchor", "loop", "speed"])?),
+                        }
+                    }
+                };
+                model.pose_playing(&taking, from.as_ref())
+            }
+            (Some(ms), ..) => model.pose(clip, ms / 1000.0),
+            (None, ..) => model.pose(None, 0.0),
         }
         .map_err(|e| bad(&join(&asset_path, "url"), format!("{url}: {e}")))?;
         let norm = match model.rest_bounds() {

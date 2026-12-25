@@ -400,6 +400,9 @@ impl Walk<'_> {
                 ))
             }
         };
+        if present(f, "play").is_some() {
+            return Err(bad(&join(path, "play"), "only a 3D model reads it; a sheet reads clockMs and loop"));
+        }
         let looping = opt_bool(f, "loop", path)?;
         let clock_ms = opt_number(f, "clockMs", path)?;
         let flip = opt_bool(f, "flipX", path)?.unwrap_or(false);
