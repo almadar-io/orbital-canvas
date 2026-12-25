@@ -1229,6 +1229,8 @@ pub fn get_string(props: &Value, key: &str) -> Option<String> {
 mod animation;
 mod drawable_cache;
 pub use self::drawable_cache::{DrawableCache, SharedDrawable};
+mod drawn;
+pub use self::drawn::drawn_at;
 mod editing;
 mod group;
 mod origin;

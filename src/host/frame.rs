@@ -12,7 +12,8 @@ impl SceneHost {
         let dt = elapsed as f32;
         self.prev_clock_ms = if first { f64::NEG_INFINITY } else { self.clock_ms };
         self.clock_ms = ms;
-        if !first && self.springs.step(elapsed) {
+        self.springs_moved = !first && self.springs.step(elapsed);
+        if self.springs_moved {
             self.relayout();
         }
         if !first {
@@ -71,7 +72,7 @@ impl SceneHost {
                     .packet
                     .as_ref()
                     .is_some_and(|p| p.epoch_live(self.epoch_clock_ms)))
-            || (self.motion && !self.springs.settled())
+            || (self.motion && (self.springs_moved || !self.springs.settled()))
             || self.clocked_material_wants_frames()
             || (self.motion && self.epoch_clock_ms > 0.0 && !self.live_scenes3d.is_empty())
             || (self.motion
@@ -628,4 +629,32 @@ fn placed_rows(drawable: &serde_json::Value) -> Option<(f32, f32, bool)> {
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
     Some((top, top + height, fixed))
+}
+
+#[cfg(test)]
+mod landing_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn page(x: f64) -> serde_json::Value {
+        json!({"type": "canvas", "mode": "2d", "projection": "free", "scale": 1.0, "drawables": [
+            {"type": "draw-scene3d", "id": "board3d", "position": {"x": 0, "y": 0}, "width": 100, "height": 100, "scene": {
+                "drawables": [{"type": "draw-group", "id": "hero", "position": {"x": x, "y": 0.0, "z": 0.0}, "items": []}],
+                "glide": {"ms": 100, "ids": ["hero"]}}}]})
+    }
+
+    #[test]
+    fn the_frame_that_lands_a_glide_is_still_drawn() {
+        let mut host = SceneHost::new();
+        host.set_clock(0.0);
+        host.set_scene(page(0.0)).unwrap();
+        host.set_scene(page(4.0)).unwrap();
+        host.set_clock(50.0);
+        assert!(host.wants_frames(), "control: midway it wants frames");
+        host.set_clock(100.0);
+        assert!(host.springs.settled(), "it has arrived");
+        assert!(host.wants_frames(), "the arrival itself is a movement nobody has drawn yet");
+        host.set_clock(116.0);
+        assert!(!host.wants_frames(), "control: at rest it wants none");
+    }
 }

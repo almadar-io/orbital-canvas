@@ -234,6 +234,11 @@ impl WebSceneCanvas {
         self.host.semantic_tree_json()
     }
 
+    /// Where the current frame shows a figure and a camera, by drawable id, as JSON ([`crate::SceneHost::drawn`]).
+    pub fn drawn(&self, figure: &str, camera: &str) -> Result<String, String> {
+        self.host.drawn(figure, camera).map_err(|e| e.to_string())
+    }
+
     /// A contrast audit of the drawn frame, taken now and run later: it owns everything it needs, so the canvas keeps
     /// drawing (and stays borrowable) while the audit awaits its readback. `None` with nothing drawn.
     pub fn contrast_audit_job(&self, all: bool) -> Option<ContrastJob> {

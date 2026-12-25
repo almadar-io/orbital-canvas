@@ -124,6 +124,8 @@ pub struct SceneHost {
     pub(crate) view3d_moving: bool,
     /// Springs of the current scene's drawables; the host maps the scene as they display it.
     pub(crate) springs: spring::SpringBank,
+    /// Whether the last clock tick moved a spring: the tick that lands one leaves the bank settled and still has a frame to draw.
+    pub(crate) springs_moved: bool,
     /// Each top-level drawable's spring fields, read again only for a drawable new since the last scene.
     pub(crate) spring_parts: spring::SpringParts,
     /// Pointer regions of the current scene (draw order), in logical points.
@@ -232,6 +234,7 @@ impl SceneHost {
             view3d: None,
             view3d_moving: false,
             springs: spring::SpringBank::new(),
+            springs_moved: false,
             spring_parts: spring::SpringParts::default(),
             pointer_regions: Vec::new(),
             text_hits: Vec::new(),
