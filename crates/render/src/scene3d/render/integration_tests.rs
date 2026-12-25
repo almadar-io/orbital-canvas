@@ -452,7 +452,7 @@ fn shaded(wgsl: &str, a: [f32; 4], blend: ShaderBlend) -> Material {
         kind: MaterialKind::Shader,
         side: Side::Double,
         shader: Some(SurfaceShader {
-            wgsl: wgsl.to_owned(),
+            wgsl: wgsl.into(),
             a,
             b: [0.0; 4],
             since: 0.0,

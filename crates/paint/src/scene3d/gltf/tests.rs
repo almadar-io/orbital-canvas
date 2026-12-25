@@ -68,6 +68,85 @@ fn posing_plays_the_clip_through_the_skin() {
 }
 
 #[test]
+fn a_face_takes_the_named_shapes_and_keeps_the_others_at_rest() {
+    let model = Model::from_glb(&face_rig(), "m.glb").unwrap();
+    assert_eq!(model.shape_names(), ["open", "wide"]);
+    let face = |named: &[(&str, f32)]| {
+        let mut posed = model.pose(None, 0.0).unwrap();
+        model.shape(&mut posed, named).unwrap();
+        posed[0].posed().unwrap().into_owned()
+    };
+    let rest = face(&[]);
+    close(rest.positions[1], [2.0, 0.0, 0.0]);
+    close(rest.positions[2], [0.0, 1.0, 0.0]);
+    let open = face(&[("open", 0.5)]);
+    close(open.positions[1], [2.0, 0.0, 0.0]);
+    close(open.positions[2], [0.0, 1.5, 0.0]);
+    let wide = face(&[("wide", 1.0), ("open", 0.0)]);
+    close(wide.positions[1], [3.0, 0.0, 0.0]);
+    close(wide.normals[1], [1.0, 0.0, 0.0]);
+    close(wide.normals[0], [0.0, 0.0, 1.0]);
+}
+
+#[test]
+fn an_accessor_without_a_buffer_view_is_all_zeros() {
+    let (mut json, bin) = face_rig_parts();
+    let zeros = json!({"componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [0, 0, 0]});
+    let at = json["accessors"].as_array().unwrap().len();
+    json["accessors"].as_array_mut().unwrap().push(zeros);
+    json["meshes"][0]["primitives"][0]["targets"][0]["NORMAL"] = json!(at);
+    let model = Model::from_glb(&glb(&json, &bin), "m.glb").unwrap();
+    let mut posed = model.pose(None, 0.0).unwrap();
+    model.shape(&mut posed, &[("open", 1.0), ("wide", 0.0)]).unwrap();
+    let face = posed[0].posed().unwrap();
+    close(face.positions[2], [0.0, 2.0, 0.0]);
+    close(face.normals[2], [0.0, 0.0, 1.0]);
+}
+
+#[test]
+fn a_shaped_face_follows_its_bones() {
+    let model = Model::from_glb(&face_rig(), "m.glb").unwrap();
+    let play = Play { clip: 0, elapsed: 1.0, once: true, fade: 0.0 };
+    let mut posed = model.pose_playing(&play, None).unwrap();
+    model.shape(&mut posed, &[("open", 1.0), ("wide", 0.0)]).unwrap();
+    // (0,2,0) relative to joint 1 is (-1,2,0); a quarter turn makes it (-2,-1,0); back at x = 1
+    close(posed[0].posed().unwrap().positions[2], [-1.0, -1.0, 0.0]);
+}
+
+#[test]
+fn a_shape_the_model_does_not_have_is_refused_by_name() {
+    let model = Model::from_glb(&face_rig(), "m.glb").unwrap();
+    let mut posed = model.pose(None, 0.0).unwrap();
+    let refused = model.shape(&mut posed, &[("frown", 1.0)]).unwrap_err().to_string();
+    assert!(refused.contains("frown") && refused.contains("open"), "{refused}");
+}
+
+#[test]
+fn control_shapes_without_names_and_weights_on_a_node_are_refused() {
+    let refused = |change: fn(&mut serde_json::Value)| {
+        let (mut json, bin) = face_rig_parts();
+        change(&mut json);
+        Model::from_glb(&glb(&json, &bin), "m.glb").unwrap_err().to_string()
+    };
+    let unnamed = refused(|json| json["meshes"][0]["extras"] = json!({}));
+    assert!(unnamed.contains("meshes[0].extras.targetNames"), "{unnamed}");
+    let short = refused(|json| json["meshes"][0]["extras"] = json!({"targetNames": ["open"]}));
+    assert!(short.contains("meshes[0].extras.targetNames"), "{short}");
+    let node = refused(|json| json["nodes"][0]["weights"] = json!([1.0, 0.0]));
+    assert!(node.contains("nodes[0].weights"), "{node}");
+}
+
+#[test]
+fn a_model_without_shapes_keeps_its_shared_mesh() {
+    let model = Model::from_glb(&rig(rig_material()), "m.glb").unwrap();
+    let mut posed = model.pose(None, 0.0).unwrap();
+    let before = posed[0].mesh.key();
+    model.shape(&mut posed, &[]).unwrap();
+    assert_eq!(posed[0].mesh.key(), before);
+    assert!(model.shape_names().is_empty());
+}
+
+#[test]
 fn a_clip_played_once_starts_at_its_first_key_and_holds_its_last() {
     let model = Model::from_glb(&rig(rig_material()), "m.glb").unwrap();
     let tip = |elapsed: f64, once: bool| {

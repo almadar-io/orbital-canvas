@@ -80,6 +80,7 @@ pub(super) const SPRITE_KEYS: &[&str] = &[
     "loop",
     "clockMs",
     "play",
+    "shapes",
     "flipX",
     "rotation",
     "opacity",
@@ -540,8 +541,7 @@ impl Walk<'_> {
             self.theme,
             self.epoch_ms,
         )?;
-        // a shader material may read the canvas clock, so the host keeps drawing
-        self.animated |= material.shader.is_some();
+        self.animated |= material.reads_clock();
         if let Some((declared, _)) = &animated {
             let anim_path = join(path, "animation");
             animated_colors(declared, &anim_path)?;

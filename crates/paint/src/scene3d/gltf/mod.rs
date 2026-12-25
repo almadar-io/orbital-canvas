@@ -1,6 +1,7 @@
 //! GLB models as three.js's `GLTFLoader` + `SkeletonUtils.clone` + `AnimationMixer` draw them in `ModelLoader`: meshes
 //! per primitive under their node transforms, standard materials, skins bound in attached mode with weights
-//! normalized, and one named clip played on `LoopRepeat` after a 0.15 s fade-in from the rest pose. Anything in the
+//! normalized, one named clip played on `LoopRepeat` after a 0.15 s fade-in from the rest pose, and morph targets as
+//! face shapes set by name. Anything in the
 //! file three would draw that this module does not is a typed error naming it, never a silent drop.
 
 use glam::{Mat4, Quat, Vec3, Vec4};
@@ -62,10 +63,56 @@ struct Node {
     skin: Option<usize>,
 }
 
+/// One vertex a face shape moves, and how far at full weight.
+#[derive(Debug, Clone, Copy)]
+struct Shift {
+    vertex: u32,
+    position: Vec3,
+    normal: Vec3,
+}
+
+/// The face shapes (glTF morph targets) of a primitive: its unshaped surface, and per shape only the vertices it moves.
+#[derive(Debug, Clone)]
+struct Shapes {
+    plain: SharedMesh,
+    shifts: Vec<Vec<Shift>>,
+}
+
+impl Shapes {
+    /// three's `morphTargetInfluences`: every shape adds its weighted shift to the plain surface, before the bones.
+    fn mesh(&self, weights: &[f32]) -> Result<SharedMesh, skin::SkinError> {
+        let mut data = MeshData::clone(&self.plain);
+        for (shifts, &weight) in self.shifts.iter().zip(weights) {
+            if weight == 0.0 {
+                continue;
+            }
+            for shift in shifts {
+                let v = shift.vertex as usize;
+                data.positions[v] = (Vec3::from(data.positions[v]) + shift.position * weight).into();
+                if let Some(normal) = data.normals.get_mut(v) {
+                    *normal = (Vec3::from(*normal) + shift.normal * weight).into();
+                }
+            }
+        }
+        match self.plain.influences() {
+            Some(influences) => SharedMesh::skinned(data, influences.clone()),
+            None => Ok(data.into()),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Primitive {
     mesh: SharedMesh,
     material: Material,
+    shapes: Option<Shapes>,
+}
+
+/// The shapes of one mesh by name, and the weight each has while nothing names it.
+#[derive(Debug, Clone, Default)]
+struct ShapeNames {
+    names: Vec<String>,
+    rest: Vec<f32>,
 }
 
 #[derive(Debug, Clone)]
@@ -247,6 +294,8 @@ pub struct Model {
     nodes: Vec<Node>,
     roots: Vec<usize>,
     meshes: Vec<Vec<Primitive>>,
+    /// Per mesh, as in `meshes`.
+    shapes: Vec<ShapeNames>,
     skins: Vec<SkinDef>,
     pub clips: Vec<Clip>,
     pub images: Vec<EmbeddedImage>,
@@ -291,12 +340,43 @@ pub fn resolve_url(url: &str, path: &str) -> String {
     base + url
 }
 
+/// The parsed file, its rules checked. An accessor with neither a buffer view nor sparse values is all zeros (glTF 2.0,
+/// 5.1.1), which the `gltf` crate refuses: such accessors read one run of zeros added behind the binary chunk.
+fn parse(bytes: &[u8]) -> Result<::gltf::Gltf, ::gltf::Error> {
+    use ::gltf::json::{buffer::View, validation::Checked::Valid, Index};
+    let ::gltf::Gltf { document, mut blob } = ::gltf::Gltf::from_slice_without_validation(bytes)?;
+    let mut root = document.into_json();
+    let mut zeros = 0;
+    let view = Index::new(root.buffer_views.len() as u32);
+    for accessor in root.accessors.iter_mut().filter(|a| a.buffer_view.is_none() && a.sparse.is_none()) {
+        if let (Valid(component), Valid(kind)) = (&accessor.component_type, &accessor.type_) {
+            zeros = zeros.max(accessor.count.0 as usize * component.0.size() * kind.multiplicity());
+            accessor.buffer_view = Some(view);
+        }
+    }
+    if let (true, Some(blob), Some(buffer)) = (zeros > 0, &mut blob, root.buffers.first_mut()) {
+        let start = blob.len().next_multiple_of(4);
+        blob.resize(start + zeros, 0);
+        buffer.byte_length = blob.len().into();
+        root.buffer_views.push(View {
+            buffer: Index::new(0),
+            byte_length: zeros.into(),
+            byte_offset: Some(start.into()),
+            byte_stride: None,
+            name: None,
+            target: None,
+            extensions: None,
+            extras: Default::default(),
+        });
+    }
+    Ok(::gltf::Gltf { document: ::gltf::Document::from_json(root)?, blob })
+}
+
 impl Model {
     /// Parse GLB (or self-contained glTF) bytes fetched from `url`; relative image URIs resolve against
     /// [`asset_root`] of it, as `ModelLoader` sets the loader's resource path.
     pub fn from_glb(bytes: &[u8], url: &str) -> Result<Model, GltfError> {
-        let gltf =
-            ::gltf::Gltf::from_slice(bytes).map_err(|e| GltfError::Invalid(e.to_string()))?;
+        let gltf = parse(bytes).map_err(|e| GltfError::Invalid(e.to_string()))?;
         let document = &gltf.document;
         if let Some(ext) = document.extensions_used().map(|e| e.to_string()).next() {
             return Err(unsupported(
@@ -346,6 +426,14 @@ impl Model {
             })
             .collect();
 
+        for n in document.nodes() {
+            if n.weights().is_some() {
+                return Err(unsupported(
+                    format!("glTF nodes[{}].weights", n.index()),
+                    "a node's own morph weights are not yet drawn by orbital-canvas; set them on its mesh",
+                ));
+            }
+        }
         let mut skinned_meshes = HashSet::new();
         for node in &nodes {
             if let (Some(mesh), Some(_)) = (node.mesh, node.skin) {
@@ -394,8 +482,10 @@ impl Model {
         }
 
         let mut meshes = Vec::new();
+        let mut shapes = Vec::new();
         for mesh in document.meshes() {
             let skinned = skinned_meshes.contains(&mesh.index());
+            let named = read_shape_names(&mesh)?;
             let mut primitives = Vec::new();
             for (p, primitive) in mesh.primitives().enumerate() {
                 let field = format!("glTF meshes[{}].primitives[{p}]", mesh.index());
@@ -403,11 +493,13 @@ impl Model {
                     &primitive,
                     &field,
                     skinned,
+                    &named.rest,
                     blob,
                     &image_keys,
                 )?);
             }
             meshes.push(primitives);
+            shapes.push(named);
         }
 
         let mut skins = Vec::new();
@@ -523,6 +615,7 @@ impl Model {
             nodes,
             roots,
             meshes,
+            shapes,
             skins,
             clips,
             images,
@@ -687,15 +780,20 @@ impl Model {
         world
     }
 
-    fn instances(&self, world: &[Option<Mat4>]) -> Result<Vec<MeshInstance>, GltfError> {
-        let mut out = Vec::new();
+    /// The nodes of the scene, parents before children.
+    fn drawn_order(&self) -> Vec<usize> {
         let mut order = Vec::new();
         let mut stack: Vec<usize> = self.roots.iter().rev().copied().collect();
         while let Some(node) = stack.pop() {
             order.push(node);
             stack.extend(self.nodes[node].children.iter().rev());
         }
-        for node in order {
+        order
+    }
+
+    fn instances(&self, world: &[Option<Mat4>]) -> Result<Vec<MeshInstance>, GltfError> {
+        let mut out = Vec::new();
+        for node in self.drawn_order() {
             let (Some(mesh), Some(transform)) = (self.nodes[node].mesh, world[node]) else {
                 continue;
             };
@@ -757,6 +855,45 @@ impl Model {
         Ok(acc)
     }
 
+    /// Every face shape some mesh of the model has.
+    pub fn shape_names(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        for name in self.shapes.iter().flat_map(|s| &s.names) {
+            if !out.contains(&name.as_str()) {
+                out.push(name);
+            }
+        }
+        out
+    }
+
+    /// Give the face of `posed` (this model's own pose) the `named` shapes at their weights; the others stay at rest.
+    pub fn shape(&self, posed: &mut [MeshInstance], named: &[(&str, f32)]) -> Result<(), GltfError> {
+        let has = |name: &str| self.shapes.iter().any(|s| s.names.iter().any(|n| n == name));
+        if let Some((name, _)) = named.iter().find(|(name, _)| !has(name)) {
+            return Err(unsupported(
+                format!("face shape `{name}`"),
+                format!("the model has only: {}", self.shape_names().join(", ")),
+            ));
+        }
+        let drawn = self.drawn_order().into_iter().filter_map(|node| self.nodes[node].mesh);
+        let primitives = drawn.flat_map(|mesh| self.meshes[mesh].iter().map(move |p| (mesh, p)));
+        for (instance, (mesh, primitive)) in posed.iter_mut().zip(primitives) {
+            let Some(shapes) = &primitive.shapes else {
+                continue;
+            };
+            let ShapeNames { names, rest } = &self.shapes[mesh];
+            let weights: Vec<f32> = names
+                .iter()
+                .zip(rest)
+                .map(|(name, &rest)| named.iter().find(|(n, _)| n == name).map_or(rest, |&(_, w)| w))
+                .collect();
+            if weights != *rest {
+                instance.mesh = shapes.mesh(&weights).map_err(|e| unsupported("glTF targets", e.to_string()))?;
+            }
+        }
+        Ok(())
+    }
+
     /// The model posed with `clip` after it has played `elapsed` seconds, in model space (the transform the
     /// caller's group applies comes on top). `None` is the rest pose.
     pub fn pose(&self, clip: Option<usize>, elapsed: f64) -> Result<Vec<MeshInstance>, GltfError> {
@@ -765,20 +902,46 @@ impl Model {
     }
 }
 
+/// The shape names a mesh lists in `extras.targetNames`, as three reads them, with its rest weights.
+fn read_shape_names(mesh: &::gltf::Mesh) -> Result<ShapeNames, GltfError> {
+    let count = mesh.primitives().map(|p| p.morph_targets().count()).max().unwrap_or(0);
+    if count == 0 {
+        return Ok(ShapeNames::default());
+    }
+    #[derive(serde::Deserialize)]
+    struct Extras {
+        #[serde(rename = "targetNames")]
+        target_names: Vec<String>,
+    }
+    let field = || format!("glTF meshes[{}]", mesh.index());
+    let names = mesh
+        .extras()
+        .as_ref()
+        .and_then(|raw| serde_json::from_str::<Extras>(raw.get()).ok())
+        .map(|e| e.target_names)
+        .filter(|names| names.len() == count)
+        .ok_or_else(|| {
+            unsupported(
+                format!("{}.extras.targetNames", field()),
+                format!("must name each of its {count} morph targets: a face shape is asked for by name"),
+            )
+        })?;
+    let rest = mesh.weights().map_or_else(|| vec![0.0; count], <[f32]>::to_vec);
+    if rest.len() != count {
+        return Err(GltfError::Invalid(format!("{}: {} weights for {count} morph targets", field(), rest.len())));
+    }
+    Ok(ShapeNames { names, rest })
+}
+
 fn read_primitive(
     primitive: &::gltf::Primitive,
     field: &str,
     skinned: bool,
+    rest: &[f32],
     blob: Option<&[u8]>,
     image_keys: &HashMap<usize, String>,
 ) -> Result<Primitive, GltfError> {
     use ::gltf::mesh::Mode;
-    if primitive.morph_targets().next().is_some() {
-        return Err(unsupported(
-            format!("{field}.targets"),
-            "morph targets are not yet drawn by orbital-canvas",
-        ));
-    }
     if primitive.get(&::gltf::Semantic::Colors(0)).is_some() {
         return Err(unsupported(
             format!("{field}.attributes.COLOR_0"),
@@ -871,13 +1034,36 @@ fn read_primitive(
         uvs,
         indices,
     };
-    let mesh = match influences {
+    let mut shifts = Vec::new();
+    for (positions, normals, _) in reader.read_morph_targets() {
+        let mut moved = vec![(Vec3::ZERO, Vec3::ZERO); data.positions.len()];
+        for (at, p) in moved.iter_mut().zip(positions.into_iter().flatten()) {
+            at.0 = p.into();
+        }
+        for (at, n) in moved.iter_mut().zip(normals.into_iter().flatten()) {
+            at.1 = n.into();
+        }
+        shifts.push(
+            moved
+                .into_iter()
+                .enumerate()
+                .filter(|(_, at)| *at != (Vec3::ZERO, Vec3::ZERO))
+                .map(|(v, (position, normal))| Shift { vertex: v as u32, position, normal })
+                .collect(),
+        );
+    }
+    let plain = match influences {
         Some(influences) => {
             SharedMesh::skinned(data, influences).map_err(|e| unsupported(field, e.to_string()))?
         }
         None => data.into(),
     };
-    Ok(Primitive { mesh, material })
+    if shifts.is_empty() {
+        return Ok(Primitive { mesh: plain, material, shapes: None });
+    }
+    let shapes = Shapes { plain, shifts };
+    let mesh = shapes.mesh(rest).map_err(|e| unsupported(field, e.to_string()))?;
+    Ok(Primitive { mesh, material, shapes: Some(shapes) })
 }
 
 /// `GLTFLoader.loadMaterial` into a `MeshStandardMaterial`: factors are linear, the base color texture is sRGB.
@@ -1080,6 +1266,42 @@ pub mod fixtures {
     /// A triangle skinned to two joints (joint 1 at x = 1), a "Walk" clip turning joint 1 a quarter turn about Z
     /// over one second, and an embedded base color texture. `material` overrides the material.
     pub fn rig(material: serde_json::Value) -> Vec<u8> {
+        let (json, bin) = rig_parts(material);
+        glb(&json, &bin)
+    }
+
+    /// [`rig`] with two face shapes on its triangle: `open` lifts the third vertex by one, `wide` (at rest by
+    /// half) moves the second one along x by two and turns its normal.
+    pub fn face_rig() -> Vec<u8> {
+        let (json, bin) = face_rig_parts();
+        glb(&json, &bin)
+    }
+
+    pub fn face_rig_parts() -> (serde_json::Value, Vec<u8>) {
+        let (mut json, mut bin) = rig_parts(rig_material());
+        pad(&mut bin, 0);
+        for deltas in [
+            [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0],
+        ] {
+            let view = json!({"buffer": 0, "byteOffset": bin.len(), "byteLength": 36});
+            let at = json["bufferViews"].as_array().unwrap().len();
+            json["bufferViews"].as_array_mut().unwrap().push(view);
+            json["accessors"].as_array_mut().unwrap().push(
+                json!({"bufferView": at, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, -1], "max": [2, 1, 0]}),
+            );
+            bin.extend(f32s(&deltas));
+        }
+        json["buffers"][0]["byteLength"] = json!(bin.len());
+        json["meshes"][0]["primitives"][0]["targets"] =
+            json!([{"POSITION": 9}, {"POSITION": 10, "NORMAL": 11}]);
+        json["meshes"][0]["weights"] = json!([0.0, 0.5]);
+        json["meshes"][0]["extras"] = json!({"targetNames": ["open", "wide"]});
+        (json, bin)
+    }
+
+    fn rig_parts(material: serde_json::Value) -> (serde_json::Value, Vec<u8>) {
         let s = std::f32::consts::FRAC_1_SQRT_2;
         let mut bin = Vec::new();
         bin.extend(f32s(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]));
@@ -1137,7 +1359,7 @@ pub mod fixtures {
                 {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC2"}
             ]
         });
-        glb(&json, &bin)
+        (json, bin)
     }
 
     pub fn rig_material() -> serde_json::Value {

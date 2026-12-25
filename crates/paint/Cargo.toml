@@ -44,7 +44,7 @@ unicode-script = "0.5"
 glam = "0.30"
 # GLB models (scene3d::gltf): parse only; `utils` gives the accessor readers, `names` the clip names. No `import`
 # (it pulls file I/O and image decoding we do through crate::asset), so it builds for wasm32.
-gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
+gltf = { version = "1.4", default-features = false, features = ["utils", "names", "extras"] }
 ureq = { version = "2.9", default-features = false, features = ["json"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

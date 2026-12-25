@@ -210,7 +210,8 @@ impl StillMeshes {
     }
 }
 
-/// Whether a drawable plays by itself: a mesh or group `animation`, or a shader material.
+/// Whether a drawable plays by itself: a mesh or group `animation`, an emitter, or a shader material whose WGSL reads
+/// the clock.
 pub fn drawable_moves(value: &Value) -> bool {
     match value {
         Value::Array(items) => items.iter().any(drawable_moves),
@@ -221,7 +222,11 @@ pub fn drawable_moves(value: &Value) -> bool {
                     .and_then(Value::as_str)
                     .is_some_and(|clip| !clip.is_empty())
                     && fields.get("clockMs").is_none())
-                || fields.get("kind").and_then(Value::as_str) == Some("shader")
+                || (fields.get("kind").and_then(Value::as_str) == Some("shader")
+                    && fields
+                        .get("wgsl")
+                        .and_then(Value::as_str)
+                        .is_none_or(orbital_canvas_base::shaders::reads_clock))
                 || fields.get("type").and_then(Value::as_str) == Some("draw-emitter")
                 || fields.values().any(drawable_moves)
         }
@@ -554,8 +559,8 @@ fn compose_kept(
             )?);
         }
     }
-    // only a shader material reads the clock: a scene without one is the same scene at every instant
-    let time = if meshes.iter().any(|m| m.material.shader.is_some()) {
+    // only a shader material reads the clock: a scene without one that does is the same scene at every instant
+    let time = if meshes.iter().any(|m| m.material.reads_clock()) {
         elapsed_ms.map_or(0.0, |ms| (ms / 1000.0) as f32)
     } else {
         0.0

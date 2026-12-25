@@ -804,7 +804,8 @@ fn moves_alone(grouped: bool, url: &str) {
     let _assets = hold_assets();
     let still: Vec<orbital_core_base::value::Value> = [
         serde_json::json!({"type": "draw-group", "id": "house", "position": {"x": 0, "y": 0}, "items": [
-            {"type": "draw-mesh", "shape": "box", "position": {"x": 0, "y": 0}, "material": {"kind": "standard", "color": "#C9A468"}}]}),
+            {"type": "draw-mesh", "shape": "box", "position": {"x": 0, "y": 0}, "material": {"kind": "standard", "color": "#C9A468"}},
+            {"type": "draw-mesh", "shape": "box", "position": {"x": 0, "y": 1}, "material": {"kind": "shader", "wgsl": "fn shade(px: Pixel) -> vec4<f32> { return px.color * 0.5; }"}}]}),
         serde_json::json!({"type": "draw-sprite", "id": "tree", "position": {"x": 3, "y": 2}, "width": 2,
             "asset": {"url": url, "role": "decoration", "category": "nature", "dimension": "3d"}}),
     ]

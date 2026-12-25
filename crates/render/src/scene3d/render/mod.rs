@@ -13,7 +13,7 @@ use orbital_canvas_base::scene3d::view_projection;
 use orbital_canvas_base::scene3d::SharedMesh;
 use orbital_canvas_base::shaders::{lit_source, surface_source};
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
+use std::hash::Hash;
 use std::sync::Arc;
 
 const OBJECT_STRIDE: u64 = 256;
@@ -285,12 +285,6 @@ fn unit_quad() -> MeshData {
 
 fn color3(rgb: [f32; 3], scale: f32, w: f32) -> [f32; 4] {
     [rgb[0] * scale, rgb[1] * scale, rgb[2] * scale, w]
-}
-
-fn surface_key(wgsl: &str) -> u64 {
-    let mut hasher = orbital_canvas_base::targets::ContentHasher::new();
-    wgsl.hash(&mut hasher);
-    hasher.finish()
 }
 
 fn light_view_projection(position: Vec3, target: Vec3, extent: f32, near: f32, far: f32) -> Mat4 {
@@ -597,8 +591,8 @@ impl Renderer3D {
     }
 
     /// The module of a shader material's WGSL, made on first use.
-    fn surface(&mut self, wgsl: &str) -> u64 {
-        let key = surface_key(wgsl);
+    fn surface(&mut self, wgsl: &orbital_canvas_base::shaders::Wgsl) -> u64 {
+        let key = wgsl.key();
         let device = &self.device;
         self.surfaces.entry(key).or_insert_with(|| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {

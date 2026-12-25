@@ -51,11 +51,17 @@ pub fn wgsl_key(wgsl: &str) -> u64 {
 pub struct Wgsl {
     text: std::sync::Arc<str>,
     key: u64,
+    reads_clock: bool,
 }
 
 impl Wgsl {
     pub fn new(text: &str) -> Self {
-        Self { key: wgsl_key(text), text: text.into() }
+        Self { key: wgsl_key(text), reads_clock: reads_clock(text), text: text.into() }
+    }
+
+    /// Whether the text can draw differently at another instant; see [`reads_clock`].
+    pub fn reads_clock(&self) -> bool {
+        self.reads_clock
     }
 
     pub fn key(&self) -> u64 {
@@ -122,11 +128,18 @@ pub fn held_material(wgsl: &str) -> Wgsl {
     match held.get(&key) {
         Some(kept) if kept.as_str() == wgsl => kept.clone(),
         _ => {
-            let made = Wgsl { text: wgsl.into(), key };
+            let made = Wgsl::new(wgsl);
             held.insert(key, made.clone());
             made
         }
     }
+}
+
+/// Whether a surface's WGSL can read the canvas clock: `px.time` and `px.since`, or the `frame.clock` and
+/// `object.physical` they come from. One that names none of the four draws the same at every instant.
+pub fn reads_clock(wgsl: &str) -> bool {
+    wgsl.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .any(|word| matches!(word, "time" | "since" | "clock" | "physical"))
 }
 
 /// Whether a 3D surface shader's WGSL makes a module every host runs: the mapper refuses a scene whose shader does
@@ -138,6 +151,20 @@ pub fn check_surface(wgsl: &str) -> Result<(), String> {
 #[cfg(test)]
 mod wgsl_tests {
     use super::*;
+
+    #[test]
+    fn a_surface_reads_the_clock_only_when_its_text_names_one() {
+        for (body, moves) in [
+            ("px.color", false),
+            ("px.color * px.time", true),
+            ("px.color * px.since", true),
+            ("px.color * frame.clock.x", true),
+            ("px.color * object.physical.w", true),
+            ("px.color * sometimes", false),
+        ] {
+            assert_eq!(Wgsl::new(&format!("fn shade(px: Pixel) -> vec4<f32> {{ return {body}; }}")).reads_clock(), moves, "{body}");
+        }
+    }
 
     #[test]
     fn a_material_read_again_from_equal_text_shares_the_text_read_before() {

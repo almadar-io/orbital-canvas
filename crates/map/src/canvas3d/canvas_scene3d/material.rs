@@ -163,7 +163,7 @@ pub(super) fn material(
             }
         };
         Some(SurfaceShader {
-            wgsl: wgsl.to_owned(),
+            wgsl: orbital_canvas_base::shaders::held_material(wgsl),
             a: vector("a")?,
             b: vector("b")?,
             since: anchor_since(m, path, epoch_ms)?,

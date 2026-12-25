@@ -4228,8 +4228,12 @@ fn only_a_scene3d_that_moves_wants_frames() {
     );
     let shader = orb(json!({"scene": {"drawables": [{"type": "draw-mesh",
         "position": {"x": 0, "y": 0},
-        "material": {"kind": "shader", "wgsl": "x"}}]}}));
-    assert!(scene_moves(&shader["scene"]), "a shader material plays too");
+        "material": {"kind": "shader", "wgsl": "px.time"}}]}}));
+    assert!(scene_moves(&shader["scene"]), "a shader material that reads the clock plays too");
+    let painted = orb(json!({"scene": {"drawables": [{"type": "draw-mesh",
+        "position": {"x": 0, "y": 0},
+        "material": {"kind": "shader", "wgsl": "px.color"}}]}}));
+    assert!(!scene_moves(&painted["scene"]), "control: one that reads no clock is a still surface");
     let timed = orb(json!({"animation": {"durationMs": 500,
         "keyframes": [{"at": 0, "rotateZ": 0}, {"at": 1, "rotateZ": 1}]}}));
     assert!(

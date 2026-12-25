@@ -289,7 +289,7 @@ pub enum ShaderBlend {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SurfaceShader {
     /// WGSL that declares `fn shade(px: Pixel) -> vec4<f32>`: the pixel's linear colour and alpha.
-    pub wgsl: String,
+    pub wgsl: crate::shaders::Wgsl,
     /// `material.uniforms.a` and `.b`, read as `px.a` and `px.b`.
     pub a: [f32; 4],
     pub b: [f32; 4],
@@ -297,6 +297,13 @@ pub struct SurfaceShader {
     #[serde(default)]
     pub since: f32,
     pub blend: ShaderBlend,
+}
+
+impl Material {
+    /// Whether the surface can look different at another instant by itself.
+    pub fn reads_clock(&self) -> bool {
+        self.shader.as_ref().is_some_and(|s| s.wgsl.reads_clock())
+    }
 }
 
 /// An unlit, always-blended surface as three draws its 2D drawables in a 3D scene (`MeshBasicMaterial` with

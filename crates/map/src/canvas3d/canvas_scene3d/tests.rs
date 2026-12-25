@@ -417,6 +417,7 @@ fn shader_mesh(material: Value) -> Value {
 }
 
 const SHADE: &str = "fn shade(px: Pixel) -> vec4<f32> { return vec4<f32>(px.a.rgb, 1.0); }";
+const CLOCKED: &str = "fn shade(px: Pixel) -> vec4<f32> { return vec4<f32>(fract(px.time), 0.0, 0.0, 1.0); }";
 
 #[test]
 fn a_shader_material_carries_its_wgsl_its_two_vectors_and_its_blend() {
@@ -430,17 +431,16 @@ fn a_shader_material_carries_its_wgsl_its_two_vectors_and_its_blend() {
     assert_eq!(
         material.shader,
         Some(SurfaceShader {
-            wgsl: SHADE.to_owned(),
+            wgsl: SHADE.into(),
             a: [1.0, 0.5, 0.0, 2.0],
             b: [0.0, 0.0, 0.0, 9.0],
             since: 0.0,
             blend: ShaderBlend::Additive,
         })
     );
-    assert!(
-        mapped.animated,
-        "a shader may read the clock, so the canvas keeps drawing"
-    );
+    assert!(!mapped.animated, "control: a surface that reads no clock asks for no more frames");
+    let clocked = scene(shader_mesh(json!({"kind": "shader", "wgsl": CLOCKED}))).expect("a scene");
+    assert!(clocked.animated, "one that reads the clock keeps the canvas drawing");
 }
 
 fn shader_scene(material: Value, epoch_ms: Option<f64>) -> Result<Scene3D, CanvasSceneError> {
@@ -505,11 +505,13 @@ fn anchor_since_refuses_a_non_finite_anchor_and_a_kind_that_does_not_draw_it() {
 #[test]
 fn a_shader_material_reads_the_canvas_clock_in_seconds() {
     let at = scene_at(
-        shader_mesh(json!({"kind": "shader", "wgsl": SHADE})),
+        shader_mesh(json!({"kind": "shader", "wgsl": CLOCKED})),
         2500.0,
     )
     .expect("a scene");
     assert_eq!(at.time, 2.5);
+    let painted = scene_at(shader_mesh(json!({"kind": "shader", "wgsl": SHADE})), 2500.0).expect("a scene");
+    assert_eq!(painted.time, 0.0, "a surface that reads no clock leaves the scene the same at every instant");
     let plain = scene_at(shader_mesh(json!({"kind": "standard"})), 2500.0).expect("a scene");
     assert_eq!(
         plain.time, 0.0,
@@ -891,6 +893,29 @@ fn a_model_plays_a_clip_from_the_instant_its_play_names() {
     assert!(at(json!({"anchor": 7000}), 7100.0).unwrap().animated);
     assert!(message(at(json!({"loop": false}), 7000.0)).starts_with("drawables[0].play.anchor"));
     assert!(message(at(json!({"anchor": 7000, "sped": 2}), 7000.0)).starts_with("drawables[0].play"));
+}
+
+#[test]
+fn a_model_wears_the_face_shapes_its_sprite_names() {
+    use orbital_canvas_paint::scene3d::gltf::fixtures::{face_rig, rig, rig_material};
+    let (url, plain) = ("test://canvas-scene3d/face.glb", "test://canvas-scene3d/faceless.glb");
+    register_model(url, face_rig());
+    register_model(plain, rig(rig_material()));
+    let top = |shapes: Value| {
+        let drawn = scene(model_sprite(url, json!({"animation": "none", "shapes": shapes}))).unwrap();
+        let top = drawn.meshes[0].posed().unwrap().positions[2];
+        top
+    };
+    close(top(json!({})), [0.0, 1.0, 0.0]);
+    close(top(json!({"open": 0.5})), [0.0, 1.5, 0.0]);
+    let refused = |url: &str, shapes: Value| message(scene(model_sprite(url, json!({"shapes": shapes}))));
+    let unknown = refused(url, json!({"frown": 1}));
+    assert!(unknown.starts_with("drawables[0].shapes") && unknown.contains("frown"), "{unknown}");
+    assert!(refused(url, json!({"open": "wide"})).starts_with("drawables[0].shapes.open"));
+    assert!(refused(plain, json!({"open": 1})).starts_with("drawables[0].shapes"));
+    let sheet = message(scene(json!({"drawables": [{"type": "draw-sprite", "position": {"x": 0, "y": 0},
+        "asset": {"url": "test://sheet.png"}, "width": 1, "shapes": {"open": 1}}]})));
+    assert!(sheet.starts_with("drawables[0].shapes"), "{sheet}");
 }
 
 #[test]

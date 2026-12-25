@@ -108,7 +108,7 @@ impl Walk<'_> {
             self.theme,
             self.epoch_ms,
         )?;
-        self.animated |= material.shader.is_some();
+        self.animated |= material.reads_clock();
         let transform = parent * DMat4::from_translation(world);
         let outline = outline(f, path, self.theme)?;
         self.meshes.push(MeshInstance {
@@ -288,6 +288,14 @@ impl Walk<'_> {
         let rotation = opt_number(f, "rotation", path)?.unwrap_or(0.0);
         let animation = opt_str(f, "animation", path)?;
         let play = opt_object(f, "play", path)?;
+        let shapes_path = join(path, "shapes");
+        let shapes = match opt_object(f, "shapes", path)? {
+            None => Vec::new(),
+            Some(shapes) => shapes
+                .iter()
+                .map(|(name, weight)| Ok((name.as_str(), number(weight, &join(&shapes_path, name))? as f32)))
+                .collect::<Result<_, CanvasSceneError>>()?,
+        };
         let tint = opt_rgb(f, "tint", path)?.unwrap_or([1.0; 3]);
         let at = parent * DMat4::from_translation(place.world(required_pos(f, path)?));
 
@@ -317,7 +325,7 @@ impl Walk<'_> {
         if clip.is_some() {
             self.animated = true;
         }
-        let posed = match (self.elapsed_ms, play, clip) {
+        let mut posed = match (self.elapsed_ms, play, clip) {
             (Some(_), Some(play), Some(clip)) => {
                 let path = join(path, "play");
                 let taking = self.play(play, &path, clip, &["anchor", "loop", "speed", "fadeMs", "from"])?;
@@ -337,6 +345,9 @@ impl Walk<'_> {
             (None, ..) => model.pose(None, 0.0),
         }
         .map_err(|e| bad(&join(&asset_path, "url"), format!("{url}: {e}")))?;
+        model
+            .shape(&mut posed, &shapes)
+            .map_err(|e| bad(&shapes_path, format!("{url}: {e}")))?;
         let norm = match model.rest_bounds() {
             Some((lo, hi)) => {
                 let max = f64::from((hi - lo).max_element());
