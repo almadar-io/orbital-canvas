@@ -27,7 +27,22 @@ const REST: f64 = 0.01;
 const ROUNDING: f64 = 1e-9;
 
 fn within_rounding(a: &[f64; 4], b: &[f64; 4]) -> bool {
-    a.iter().zip(b).all(|(x, y)| (x - y).abs() <= ROUNDING * x.abs().max(y.abs()).max(1.0))
+    a.iter()
+        .zip(b)
+        .all(|(x, y)| (x - y).abs() <= ROUNDING * x.abs().max(y.abs()).max(1.0))
+}
+
+/// How a channel travels to its target.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Drive {
+    Spring {
+        stiffness: f64,
+        damping: f64,
+    },
+    /// At an even speed, arriving `seconds` after the target was set.
+    Glide {
+        seconds: f64,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -36,8 +51,9 @@ struct Channel {
     value: [f64; 4],
     velocity: [f64; 4],
     target: [f64; 4],
-    stiffness: f64,
-    damping: f64,
+    drive: Drive,
+    /// Seconds left of a glide.
+    left: f64,
 }
 
 impl Channel {
@@ -50,6 +66,9 @@ impl Channel {
     }
 
     fn settled(&self) -> bool {
+        if let Drive::Glide { .. } = self.drive {
+            return self.value == self.target;
+        }
         (0..self.len())
             .all(|i| self.velocity[i].abs() < REST && (self.target[i] - self.value[i]).abs() < REST)
     }
@@ -62,12 +81,25 @@ impl Channel {
     fn snap(&mut self) {
         self.value = self.target;
         self.velocity = [0.0; 4];
+        self.left = 0.0;
     }
 
     fn integrate(&mut self, dt: f64) {
+        let (stiffness, damping) = match self.drive {
+            Drive::Spring { stiffness, damping } => (stiffness, damping),
+            Drive::Glide { .. } => {
+                if self.left <= dt {
+                    return self.snap();
+                }
+                for i in 0..self.len() {
+                    self.value[i] += (self.target[i] - self.value[i]) * dt / self.left;
+                }
+                self.left -= dt;
+                return;
+            }
+        };
         for i in 0..self.len() {
-            let accel =
-                self.stiffness * (self.target[i] - self.value[i]) - self.damping * self.velocity[i];
+            let accel = stiffness * (self.target[i] - self.value[i]) - damping * self.velocity[i];
             self.velocity[i] += accel * dt;
             self.value[i] += self.velocity[i] * dt;
         }
@@ -99,8 +131,9 @@ pub struct SpringField {
     pointer: String,
     target: [f64; 4],
     color: bool,
-    stiffness: f64,
-    damping: f64,
+    drive: Drive,
+    /// An angle in radians: it turns the short way round.
+    turn: bool,
 }
 
 /// A top-level drawable's spring fields and the ids anywhere in it.
@@ -117,6 +150,9 @@ impl DrawableSprings {
             spring_fields(d, &mut out.fields);
             if let Some(id) = d.get("id").and_then(Value::as_str) {
                 out.ids.push(id.to_owned());
+                if d.pointer("/scene/glide").is_some() {
+                    scene_parts(d, &mut |key, _| out.ids.push(key.to_owned()));
+                }
             }
         });
         out
@@ -127,7 +163,8 @@ impl DrawableSprings {
 /// drawables and the frame's own spring fields the last read saw.
 #[derive(Debug, Clone, Default)]
 pub struct SpringParts {
-    by_drawable: crate::ptr_map::AddressMap<(std::sync::Weak<Value>, std::sync::Arc<DrawableSprings>)>,
+    by_drawable:
+        crate::ptr_map::AddressMap<(std::sync::Weak<Value>, std::sync::Arc<DrawableSprings>)>,
     order: Vec<std::sync::Weak<Value>>,
     own: Option<Vec<SpringField>>,
     /// How many of the fields read (drawables and the frame's own) drive each channel.
@@ -144,7 +181,10 @@ impl SpringParts {
             return false;
         };
         if listed.len() != self.order.len()
-            || !listed.iter().zip(&self.order).all(|(d, w)| w.upgrade().is_some_and(|w| std::sync::Arc::ptr_eq(&w, d)))
+            || !listed
+                .iter()
+                .zip(&self.order)
+                .all(|(d, w)| w.upgrade().is_some_and(|w| std::sync::Arc::ptr_eq(&w, d)))
         {
             return false;
         }
@@ -179,23 +219,140 @@ impl SpringParts {
             }
         }
         for field in admitted {
-            let n = self.owners.entry((field.id.clone(), field.pointer.clone())).or_insert(0);
+            let n = self
+                .owners
+                .entry((field.id.clone(), field.pointer.clone()))
+                .or_insert(0);
             *n += 1;
             shared |= *n > 1;
         }
-        self.gone = emptied.into_iter().filter(|key| !self.owners.contains_key(key)).collect();
+        self.gone = emptied
+            .into_iter()
+            .filter(|key| !self.owners.contains_key(key))
+            .collect();
         !shared
     }
 
     fn kept(&self, drawable: &std::sync::Arc<Value>) -> Option<&DrawableSprings> {
         self.by_drawable
             .get(&(std::sync::Arc::as_ptr(drawable) as usize))
-            .filter(|(from, _)| from.upgrade().is_some_and(|from| std::sync::Arc::ptr_eq(&from, drawable)))
+            .filter(|(from, _)| {
+                from.upgrade()
+                    .is_some_and(|from| std::sync::Arc::ptr_eq(&from, drawable))
+            })
             .map(|(_, part)| &**part)
     }
 }
 
+/// The key a part of a 3D scene has in the bank: the scene node's id and the part's own.
+fn part_key(scene: &str, part: &str) -> String {
+    format!("{scene}\u{1f}{part}")
+}
+
+/// The parts of a 3D scene that are no drawable, by the `glide` switch that moves them.
+const STAGE_PARTS: [(&str, &str); 2] = [("camera", "camera"), ("lights", "lighting")];
+
+/// A stage part's key: no drawable's id starts with the separator.
+fn stage_key(scene: &str, part: &str) -> String {
+    part_key(scene, &format!("\u{1f}{part}"))
+}
+
+/// Each part of the 3D scene node `d` its `scene.glide` names, by bank key: a drawable of `ids`, the `camera`, the
+/// `lights`.
+fn scene_parts(d: &Value, f: &mut dyn FnMut(&str, &Value)) {
+    let (Some(id), Some(scene)) = (d.get("id").and_then(Value::as_str), d.get("scene")) else {
+        return;
+    };
+    let Some(glide) = scene.get("glide") else {
+        return;
+    };
+    let ids: FrameSet<&str> = glide
+        .get("ids")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if let Some(items) = scene.get("drawables").filter(|_| !ids.is_empty()) {
+        for_each_drawable(items, &mut |part| {
+            if let Some(name) = part
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|name| ids.contains(name))
+            {
+                f(&part_key(id, name), part);
+            }
+        });
+    }
+    for (switch, part) in STAGE_PARTS {
+        if glide.get(switch).and_then(Value::as_bool) == Some(true) {
+            if let Some(stage) = scene.get(part) {
+                f(&stage_key(id, part), stage);
+            }
+        }
+    }
+}
+
+const PART_PLACES: [&str; 9] = [
+    "/position/x",
+    "/position/y",
+    "/position/z",
+    "/pos/x",
+    "/pos/y",
+    "/pos/z",
+    "/target/x",
+    "/target/y",
+    "/target/z",
+];
+const PART_TURNS: [&str; 3] = ["/rotation/0", "/rotation/1", "/rotation/2"];
+
+/// The fields a 3D scene's `glide { ms, ids, camera }` moves: place and turn of each part it names.
+fn glide_fields(d: &Value, out: &mut Vec<SpringField>) {
+    let Some(ms) = d
+        .pointer("/scene/glide/ms")
+        .and_then(Value::as_f64)
+        .filter(|ms| *ms > 0.0)
+    else {
+        return;
+    };
+    let drive = Drive::Glide {
+        seconds: ms / 1000.0,
+    };
+    scene_parts(d, &mut |key, part| {
+        let mut field = |pointer: String, turn: bool| {
+            if let Some(n) = part.pointer(&pointer).and_then(Value::as_f64) {
+                out.push(SpringField {
+                    id: key.to_owned(),
+                    pointer,
+                    target: [n, 0.0, 0.0, 0.0],
+                    color: false,
+                    drive,
+                    turn,
+                });
+            }
+        };
+        for pointer in PART_PLACES {
+            field(pointer.to_owned(), false);
+        }
+        for pointer in PART_TURNS {
+            field(pointer.to_owned(), true);
+        }
+        let points = part
+            .get("points")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        for axis in 0..3 {
+            field(format!("/directional/position/{axis}"), false);
+            field(format!("/directional/target/{axis}"), false);
+            for point in 0..points {
+                field(format!("/points/{point}/position/{axis}"), false);
+            }
+        }
+    });
+}
+
 fn spring_fields(d: &Value, out: &mut Vec<SpringField>) {
+    glide_fields(d, out);
     let Some(id) = d.get("id").and_then(Value::as_str) else {
         return;
     };
@@ -209,7 +366,14 @@ fn spring_fields(d: &Value, out: &mut Vec<SpringField>) {
         return;
     };
     for (pointer, target, color) in animatable(d) {
-        out.push(SpringField { id: id.to_owned(), pointer, target, color, stiffness, damping });
+        out.push(SpringField {
+            id: id.to_owned(),
+            pointer,
+            target,
+            color,
+            drive: Drive::Spring { stiffness, damping },
+            turn: false,
+        });
     }
 }
 
@@ -359,6 +523,47 @@ fn animatable(d: &Value) -> Vec<(String, [f64; 4], bool)> {
     fields
 }
 
+/// The channels of a bank by the id they drive.
+type ById<'a> = HashMap<&'a str, Vec<(&'a str, &'a Channel)>>;
+
+fn write_part(part: &mut Value, key: &str, by_id: &ById<'_>) {
+    for (pointer, channel) in by_id.get(key).into_iter().flatten() {
+        if let (Some(slot), Some(value)) = (part.pointer_mut(pointer), channel.json()) {
+            *slot = value;
+        }
+    }
+}
+
+/// Put what the bank shows into `d`, and into the parts of the 3D scene it holds.
+fn write_shown(d: &mut Value, by_id: &ById<'_>) {
+    let Some(id) = d.get("id").and_then(Value::as_str).map(str::to_owned) else {
+        return;
+    };
+    write_part(d, &id, by_id);
+    let Some(scene) = d
+        .get_mut("scene")
+        .filter(|scene| scene.get("glide").is_some())
+    else {
+        return;
+    };
+    if let Some(items) = scene.get_mut("drawables") {
+        for_each_drawable_mut(items, &mut |part| {
+            if let Some(key) = part
+                .get("id")
+                .and_then(Value::as_str)
+                .map(|name| part_key(&id, name))
+            {
+                write_part(part, &key, by_id);
+            }
+        });
+    }
+    for (_, part) in STAGE_PARTS {
+        if let Some(stage) = scene.get_mut(part) {
+            write_part(stage, &stage_key(&id, part), by_id);
+        }
+    }
+}
+
 impl SpringBank {
     /// An empty bank with motion allowed.
     pub fn new() -> Self {
@@ -413,7 +618,11 @@ impl SpringBank {
     /// [`Self::retarget_doc`] reading each top-level drawable's spring fields from `parts` when it is unchanged, and
     /// retargeting only the channels of the drawables that changed and of the frame's own children. A channel two
     /// fields drive is retargeted with every field in order, as a fresh read does.
-    pub fn retarget_doc_with(&mut self, doc: &crate::scene_doc::SceneDoc, parts: &mut SpringParts) -> SpringUndo {
+    pub fn retarget_doc_with(
+        &mut self,
+        doc: &crate::scene_doc::SceneDoc,
+        parts: &mut SpringParts,
+    ) -> SpringUndo {
         let Some(listed) = &doc.drawables else {
             *parts = SpringParts::default();
             let before = self.channels.clone();
@@ -426,10 +635,10 @@ impl SpringBank {
         let mut listed_twice = false;
         for drawable in listed.iter() {
             let at = std::sync::Arc::as_ptr(drawable) as usize;
-            let entry = match previous
-                .remove(&at)
-                .filter(|(from, _)| from.upgrade().is_some_and(|from| std::sync::Arc::ptr_eq(&from, drawable)))
-            {
+            let entry = match previous.remove(&at).filter(|(from, _)| {
+                from.upgrade()
+                    .is_some_and(|from| std::sync::Arc::ptr_eq(&from, drawable))
+            }) {
                 Some(entry) => entry,
                 None => {
                     let part = std::sync::Arc::new(DrawableSprings::read(drawable));
@@ -439,7 +648,8 @@ impl SpringBank {
             };
             listed_twice |= kept.insert(at, entry).is_some();
         }
-        let removed: Vec<std::sync::Arc<DrawableSprings>> = previous.into_values().map(|(_, part)| part).collect();
+        let removed: Vec<std::sync::Arc<DrawableSprings>> =
+            previous.into_values().map(|(_, part)| part).collect();
         let mut own = Vec::new();
         if let Some(children) = doc.root().get("children") {
             visit_items(children, &mut |d| spring_fields(d, &mut own));
@@ -450,11 +660,18 @@ impl SpringBank {
         let incremental = old_own.is_some()
             && !listed_twice
             && parts.retire_and_admit(
-                removed.iter().flat_map(|p| p.fields.iter()).chain(old_own.iter().flatten()),
+                removed
+                    .iter()
+                    .flat_map(|p| p.fields.iter())
+                    .chain(old_own.iter().flatten()),
                 added.iter().flat_map(|p| p.fields.iter()).chain(own.iter()),
             );
         if incremental {
-            let fields: Vec<&SpringField> = added.iter().flat_map(|p| p.fields.iter()).chain(own.iter()).collect();
+            let fields: Vec<&SpringField> = added
+                .iter()
+                .flat_map(|p| p.fields.iter())
+                .chain(own.iter())
+                .collect();
             let mut undo = Vec::new();
             for gone in std::mem::take(&mut parts.gone) {
                 let was = self.channels.remove(&gone);
@@ -476,12 +693,22 @@ impl SpringBank {
         parts.gone.clear();
         let ordered: Vec<&SpringField> = listed
             .iter()
-            .flat_map(|d| parts.by_drawable.get(&(std::sync::Arc::as_ptr(d) as usize)).map(|(_, p)| p.fields.iter()).into_iter().flatten())
+            .flat_map(|d| {
+                parts
+                    .by_drawable
+                    .get(&(std::sync::Arc::as_ptr(d) as usize))
+                    .map(|(_, p)| p.fields.iter())
+                    .into_iter()
+                    .flatten()
+            })
             .chain(own.iter())
             .collect();
         parts.owners.clear();
         for field in &ordered {
-            *parts.owners.entry((field.id.clone(), field.pointer.clone())).or_insert(0) += 1;
+            *parts
+                .owners
+                .entry((field.id.clone(), field.pointer.clone()))
+                .or_insert(0) += 1;
         }
         let before = std::mem::take(&mut self.channels);
         self.channels = before.clone();
@@ -515,29 +742,54 @@ impl SpringBank {
     /// The channel `field` drives, moving from what the bank shows toward the field's target.
     fn moved_channel(&self, field: &SpringField) -> ((String, String), Channel) {
         let key = (field.id.clone(), field.pointer.clone());
-        let (target, stiffness, damping, color) = (field.target, field.stiffness, field.damping, field.color);
+        let (target, drive, color) = (field.target, field.drive, field.color);
+        let left = match drive {
+            Drive::Glide { seconds } => seconds,
+            Drive::Spring { .. } => 0.0,
+        };
         let mut channel = match self.channels.get(&key) {
-            Some(old) if old.color == color && old.at_rest() && within_rounding(&old.target, &target) => Channel {
-                color,
-                value: target,
-                velocity: [0.0; 4],
-                target,
-                stiffness,
-                damping,
-            },
-            Some(old) if old.color == color => Channel {
-                target,
-                stiffness,
-                damping,
-                ..old.clone()
-            },
+            Some(old)
+                if old.color == color && old.at_rest() && within_rounding(&old.target, &target) =>
+            {
+                Channel {
+                    color,
+                    value: target,
+                    velocity: [0.0; 4],
+                    target,
+                    drive,
+                    left: 0.0,
+                }
+            }
+            // the same target sent again mid-glide keeps its arrival
+            Some(old)
+                if old.color == color
+                    && old.drive == drive
+                    && left > 0.0
+                    && old.target == target =>
+            {
+                old.clone()
+            }
+            Some(old) if old.color == color => {
+                let mut value = old.value;
+                if field.turn {
+                    let gap = target[0] - value[0];
+                    value[0] += (gap / std::f64::consts::TAU).round() * std::f64::consts::TAU;
+                }
+                Channel {
+                    value,
+                    target,
+                    drive,
+                    left,
+                    ..old.clone()
+                }
+            }
             _ => Channel {
                 color,
                 value: target,
                 velocity: [0.0; 4],
                 target,
-                stiffness,
-                damping,
+                drive,
+                left: 0.0,
             },
         };
         if !self.motion {
@@ -565,7 +817,12 @@ impl SpringBank {
     }
 
     fn refresh_unrested(&mut self) {
-        self.unrested = self.channels.iter().filter(|(_, c)| !c.at_rest()).map(|(k, _)| k.clone()).collect();
+        self.unrested = self
+            .channels
+            .iter()
+            .filter(|(_, c)| !c.at_rest())
+            .map(|(k, _)| k.clone())
+            .collect();
     }
 
     fn track(&mut self, key: &(String, String)) {
@@ -622,14 +879,7 @@ impl SpringBank {
             &mut shown
         };
         let mut write = |d: &mut Value| {
-            let Some(id) = d.get("id").and_then(Value::as_str).map(str::to_owned) else {
-                return;
-            };
-            for (pointer, channel) in by_id.get(id.as_str()).into_iter().flatten() {
-                if let (Some(slot), Some(value)) = (d.pointer_mut(pointer), channel.json()) {
-                    *slot = value;
-                }
-            }
+            write_shown(d, &by_id);
         };
         for key in ["drawables", "children"] {
             if let Some(items) = root.get_mut(key) {
@@ -645,7 +895,11 @@ impl SpringBank {
     }
 
     /// [`Self::apply_doc`] skipping, without a walk, each drawable `parts` knows declares no spring.
-    pub fn apply_doc_with(&self, doc: &crate::scene_doc::SceneDoc, parts: &SpringParts) -> crate::scene_doc::SceneDoc {
+    pub fn apply_doc_with(
+        &self,
+        doc: &crate::scene_doc::SceneDoc,
+        parts: &SpringParts,
+    ) -> crate::scene_doc::SceneDoc {
         let Some(listed) = &doc.drawables else {
             return crate::scene_doc::SceneDoc::whole(self.apply(&doc.frame));
         };
@@ -654,8 +908,15 @@ impl SpringBank {
         }
         let mut by_id: HashMap<&str, Vec<(&str, &Channel)>> = HashMap::default();
         for (id, pointer) in &self.unrested {
-            if let Some(channel) = self.channels.get(&(id.clone(), pointer.clone())).filter(|channel| !channel.at_rest()) {
-                by_id.entry(id.as_str()).or_default().push((pointer.as_str(), channel));
+            if let Some(channel) = self
+                .channels
+                .get(&(id.clone(), pointer.clone()))
+                .filter(|channel| !channel.at_rest())
+            {
+                by_id
+                    .entry(id.as_str())
+                    .or_default()
+                    .push((pointer.as_str(), channel));
             }
         }
         if by_id.is_empty() {
@@ -663,18 +924,17 @@ impl SpringBank {
         }
         let driven = |d: &Value| {
             let mut found = false;
-            visit_tree(d, &mut |n| found |= n.get("id").and_then(Value::as_str).is_some_and(|id| by_id.contains_key(id)));
+            visit_tree(d, &mut |n| {
+                found |= n
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| by_id.contains_key(id));
+                scene_parts(n, &mut |key, _| found |= by_id.contains_key(key));
+            });
             found
         };
         let mut write = |d: &mut Value| {
-            let Some(id) = d.get("id").and_then(Value::as_str).map(str::to_owned) else {
-                return;
-            };
-            for (pointer, channel) in by_id.get(id.as_str()).into_iter().flatten() {
-                if let (Some(slot), Some(value)) = (d.pointer_mut(pointer), channel.json()) {
-                    *slot = value;
-                }
-            }
+            write_shown(d, &by_id);
         };
         let drawables = listed
             .iter()
@@ -693,12 +953,22 @@ impl SpringBank {
             .collect();
         let children_driven = doc.root().get("children").is_some_and(|c| {
             let mut found = false;
-            visit_items(c, &mut |n| found |= n.get("id").and_then(Value::as_str).is_some_and(|id| by_id.contains_key(id)));
+            visit_items(c, &mut |n| {
+                found |= n
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| by_id.contains_key(id));
+                scene_parts(n, &mut |key, _| found |= by_id.contains_key(key));
+            });
             found
         });
         let frame = if children_driven {
             let mut frame = (*doc.frame).clone();
-            let root = if frame.get("props").is_some() { &mut frame["props"] } else { &mut frame };
+            let root = if frame.get("props").is_some() {
+                &mut frame["props"]
+            } else {
+                &mut frame
+            };
             if let Some(children) = root.get_mut("children") {
                 for_each_drawable_mut(children, &mut write);
             }
@@ -706,7 +976,10 @@ impl SpringBank {
         } else {
             std::sync::Arc::clone(&doc.frame)
         };
-        crate::scene_doc::SceneDoc { frame, drawables: Some(std::sync::Arc::new(drawables)) }
+        crate::scene_doc::SceneDoc {
+            frame,
+            drawables: Some(std::sync::Arc::new(drawables)),
+        }
     }
 
     /// Whether every spring rests at its target.
@@ -716,11 +989,194 @@ impl SpringBank {
     }
 
     pub fn settled(&self) -> bool {
-        self.unrested.iter().all(|key| self.channels.get(key).is_none_or(Channel::settled))
+        self.unrested
+            .iter()
+            .all(|key| self.channels.get(key).is_none_or(Channel::settled))
     }
 
     #[cfg(test)]
     pub(crate) fn settled_by_scan(&self) -> bool {
         self.channels.values().all(Channel::settled)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene_doc::SceneDoc;
+    use serde_json::json;
+
+    const TURN: f64 = std::f64::consts::TAU;
+
+    /// A board of one walker, one figure `glide` does not name, and a camera, all at `x`.
+    fn board(x: f64, heading: f64, glide: Value) -> Value {
+        let figure = |id: &str| {
+            json!({"type": "draw-group", "id": id, "position": {"x": x, "y": 0.0, "z": x}, "items": [
+                {"type": "draw-group", "id": format!("{id}:turn"), "position": {"x": 0.0, "y": 0.0, "z": 0.0},
+                    "rotation": [0.0, heading, 0.0], "items": []}]})
+        };
+        let mut scene = json!({"drawables": [figure("walker"), figure("crate")],
+            "camera": {"mode": "perspective", "pos": {"x": x, "y": 9.0, "z": 5.0}, "target": {"x": x, "y": 0.0, "z": 0.0}},
+            "lighting": {"directional": {"position": [x, 8.0, 3.0], "target": [x, 0.0, 0.0]}, "points": [{"position": [x, 1.0, 0.0]}]}});
+        if !glide.is_null() {
+            scene["glide"] = glide;
+        }
+        json!({"type": "canvas", "mode": "2d", "projection": "free", "drawables": [
+            {"type": "draw-scene3d", "id": "board", "position": {"x": 0, "y": 0}, "width": 100, "height": 100, "scene": scene}]})
+    }
+
+    fn named() -> Value {
+        json!({"ms": 200, "ids": ["walker", "walker:turn"], "camera": true, "lights": true})
+    }
+
+    fn at(shown: &Value, pointer: &str) -> f64 {
+        shown
+            .pointer(&format!("/drawables/0/scene{pointer}"))
+            .and_then(Value::as_f64)
+            .unwrap()
+    }
+
+    const WALKER: &str = "/drawables/0/position/x";
+    const HEADING: &str = "/drawables/0/items/0/rotation/1";
+
+    fn near(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-6
+    }
+
+    #[test]
+    fn a_glide_moves_figure_and_camera_at_one_even_speed_and_arrives_on_time() {
+        let mut bank = SpringBank::new();
+        bank.retarget(&board(0.0, 0.0, named()));
+        let end = board(4.0, 1.0, named());
+        bank.retarget(&end);
+        for step in 0..=4 {
+            let shown = bank.apply(&end);
+            let part = f64::from(step) / 4.0;
+            for pointer in [
+                WALKER,
+                "/drawables/0/position/z",
+                "/camera/pos/x",
+                "/camera/target/x",
+                "/lighting/directional/position/0",
+                "/lighting/directional/target/0",
+                "/lighting/points/0/position/0",
+            ] {
+                assert!(
+                    near(at(&shown, pointer), 4.0 * part),
+                    "{pointer} at {step}: {}",
+                    at(&shown, pointer)
+                );
+            }
+            assert!(
+                near(at(&shown, HEADING), part),
+                "the turn keeps the same pace"
+            );
+            assert_eq!(
+                at(&shown, "/drawables/1/position/x"),
+                4.0,
+                "control: a figure not named jumps"
+            );
+            bank.step(0.05);
+        }
+        assert!(bank.settled() && bank.at_rest());
+    }
+
+    #[test]
+    fn camera_and_lights_stay_put_unless_the_glide_takes_them() {
+        let only = || json!({"ms": 200, "ids": ["walker"]});
+        let mut bank = SpringBank::new();
+        bank.retarget(&board(0.0, 0.0, only()));
+        let end = board(4.0, 0.0, only());
+        bank.retarget(&end);
+        let shown = bank.apply(&end);
+        assert_eq!(at(&shown, WALKER), 0.0, "control: the walker glides");
+        assert!(
+            at(&shown, "/camera/pos/x") == 4.0
+                && at(&shown, "/lighting/points/0/position/0") == 4.0
+        );
+    }
+
+    #[test]
+    fn a_scene_without_a_glide_moves_nothing() {
+        let mut bank = SpringBank::new();
+        bank.retarget(&board(0.0, 0.0, Value::Null));
+        bank.retarget(&board(4.0, 1.0, Value::Null));
+        assert!(bank.is_empty() && bank.settled());
+    }
+
+    #[test]
+    fn a_new_target_mid_glide_starts_from_what_is_shown() {
+        let mut bank = SpringBank::new();
+        bank.retarget(&board(0.0, 0.0, named()));
+        bank.retarget(&board(4.0, 0.0, named()));
+        bank.step(0.1);
+        let next = board(6.0, 0.0, named());
+        bank.retarget(&next);
+        assert!(near(at(&bank.apply(&next), WALKER), 2.0));
+        bank.step(0.1);
+        assert!(near(at(&bank.apply(&next), WALKER), 4.0));
+        bank.step(0.1);
+        assert!(bank.at_rest() && at(&bank.apply(&next), WALKER) == 6.0);
+    }
+
+    #[test]
+    fn the_same_scene_sent_again_mid_glide_keeps_its_arrival() {
+        let mut bank = SpringBank::new();
+        let end = board(4.0, 0.0, named());
+        bank.retarget(&board(0.0, 0.0, named()));
+        bank.retarget(&end);
+        bank.step(0.1);
+        bank.retarget(&end);
+        bank.step(0.1);
+        assert!(bank.at_rest(), "a repaint does not slow the walker");
+    }
+
+    #[test]
+    fn a_turn_goes_the_short_way_round() {
+        let mut bank = SpringBank::new();
+        bank.retarget(&board(0.0, 0.1, named()));
+        let end = board(0.0, TURN - 0.1, named());
+        bank.retarget(&end);
+        bank.step(0.1);
+        let shown = at(&bank.apply(&end), HEADING);
+        assert!(
+            near(shown.rem_euclid(TURN), 0.0) || near(shown.rem_euclid(TURN), TURN),
+            "through zero, not through a half turn: {shown}"
+        );
+        bank.step(0.1);
+        assert_eq!(at(&bank.apply(&end), HEADING), TURN - 0.1);
+    }
+
+    #[test]
+    fn reduced_motion_puts_a_glide_at_its_end() {
+        let mut bank = SpringBank::new();
+        bank.set_motion(false);
+        bank.retarget(&board(0.0, 0.0, named()));
+        let end = board(4.0, 1.0, named());
+        bank.retarget(&end);
+        assert!(bank.settled() && at(&bank.apply(&end), WALKER) == 4.0);
+    }
+
+    #[test]
+    fn a_split_scene_glides_as_a_whole_one_does() {
+        let (start, end) = (board(0.0, 0.0, named()), board(4.0, 1.0, named()));
+        let (mut whole, mut split) = (SpringBank::new(), SpringBank::new());
+        let mut parts = SpringParts::default();
+        let doc = |node: &Value| SceneDoc::split(node.clone());
+        whole.retarget(&start);
+        split.retarget_doc_with(&doc(&start), &mut parts);
+        whole.retarget(&end);
+        let end_doc = doc(&end);
+        split.retarget_doc_with(&end_doc, &mut parts);
+        for _ in 0..3 {
+            assert_eq!(
+                split.apply_doc_with(&end_doc, &parts).node(),
+                whole.apply(&end)
+            );
+            assert_eq!(split.apply_doc(&end_doc).node(), whole.apply(&end));
+            whole.step(0.07);
+            split.step(0.07);
+        }
+        assert!(split.at_rest());
     }
 }

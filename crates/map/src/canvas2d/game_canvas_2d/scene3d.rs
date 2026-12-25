@@ -60,6 +60,43 @@ pub(super) fn paint_scene3d_gathering(
     Ok(())
 }
 
+/// A scene's `glide { ms, ids, camera, lights }`: the host moves what it names (`orbital_canvas_base::spring`), so the
+/// mapper only refuses one that cannot be followed.
+fn check_glide(glide: &Value) -> Result<(), CanvasSceneError> {
+    let fields = glide
+        .as_object()
+        .ok_or_else(|| invalid("scene.glide", "an object: ms, ids, camera and lights"))?;
+    for (key, value) in fields {
+        let (field, ok, wants) = match key.as_str() {
+            "ms" => (
+                "scene.glide.ms",
+                value.as_f64().is_some_and(|ms| ms.is_finite() && ms >= 0.0),
+                "milliseconds, zero or more",
+            ),
+            "ids" => (
+                "scene.glide.ids",
+                value
+                    .as_array()
+                    .is_some_and(|ids| ids.iter().all(Value::is_string)),
+                "the ids of the scene's drawables that glide",
+            ),
+            "camera" => ("scene.glide.camera", value.is_boolean(), "true or false"),
+            "lights" => ("scene.glide.lights", value.is_boolean(), "true or false"),
+            _ => return Err(invalid("scene.glide", "takes ms, ids, camera and lights")),
+        };
+        if !ok {
+            return Err(invalid(field, wants));
+        }
+    }
+    if !fields.contains_key("ms") {
+        return Err(invalid(
+            "scene.glide.ms",
+            "how long a glide takes, in milliseconds",
+        ));
+    }
+    Ok(())
+}
+
 fn paint_scene3d(
     node: &Value,
     projector: &Projector,
@@ -121,6 +158,9 @@ fn paint_scene3d(
     };
 
     let mut canvas = scene.clone();
+    if let Some(glide) = canvas.remove("glide").filter(|glide| !glide.is_null()) {
+        check_glide(&glide)?;
+    }
     canvas
         .entry("mode")
         .or_insert_with(|| Value::String("3d".into()));
@@ -150,7 +190,8 @@ fn paint_scene3d(
         live: false,
         commands: vec![DrawCommand::Scene3D {
             scene: Box::new(scene3d),
-        }].into(),
+        }]
+        .into(),
         content: None,
     });
     out.push(DrawCommand::Sprite {

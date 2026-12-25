@@ -326,10 +326,7 @@ fn text_commands(p: &GameRenderPacket) -> Vec<(String, [f32; 4], Vec<TextRun>)> 
         .iter()
         .filter_map(|c| match c {
             DrawCommand::Text {
-                text,
-                color,
-                runs,
-                ..
+                text, color, runs, ..
             } => Some((text.clone(), *color, runs.clone())),
             _ => None,
         })
@@ -2733,11 +2730,19 @@ fn g_cross_1158_a_rect_clip_the_canvas_cannot_build_drops_only_its_own_group() {
         let (packet, gathered) = from_props_mapped(&props, 0.0)
             .unwrap_or_else(|error| panic!("{clip}: the scene still builds, got {error:?}"));
         assert!(
-            !packet.draw_commands.iter().any(|c| matches!(c, DrawCommand::ClipGroup { .. } | DrawCommand::Text { .. })),
-            "{clip}: the clipped group draws nothing: {:?}", packet.draw_commands
+            !packet
+                .draw_commands
+                .iter()
+                .any(|c| matches!(c, DrawCommand::ClipGroup { .. } | DrawCommand::Text { .. })),
+            "{clip}: the clipped group draws nothing: {:?}",
+            packet.draw_commands
         );
         let ids: Vec<&str> = gathered.regions.iter().map(|r| r.id.as_str()).collect();
-        assert_eq!(ids, vec!["sibling"], "{clip}: the group's regions go with it; a sibling stays");
+        assert_eq!(
+            ids,
+            vec!["sibling"],
+            "{clip}: the group's regions go with it; a sibling stays"
+        );
     }
 }
 
@@ -3339,7 +3344,11 @@ fn a_semantic_key_the_canvas_does_not_read_is_refused_by_name() {
         0.0,
     )
     .unwrap();
-    assert_eq!(every.semantic.len(), 1, "control: every key the canvas reads is accepted");
+    assert_eq!(
+        every.semantic.len(),
+        1,
+        "control: every key the canvas reads is accepted"
+    );
 }
 
 #[test]
@@ -3368,7 +3377,10 @@ fn a_link_semantic_carries_its_href_and_no_href_is_none() {
             0.0,
         )
         .unwrap();
-        assert_eq!(none.semantic[0].href, None, "edge: null and empty are no href");
+        assert_eq!(
+            none.semantic[0].href, None,
+            "edge: null and empty are no href"
+        );
     }
 }
 
@@ -3401,9 +3413,11 @@ fn a_combobox_semantic_carries_whether_it_is_expanded_and_none_when_unsaid() {
         .unwrap();
         assert_eq!(gathered.semantic[0].expanded, Some(open));
     }
-    for absent in [json!({"role": "combobox", "name": "Language"}), json!({"role": "combobox", "name": "Language", "expanded": null})] {
-        let (_, plain) =
-            from_props_mapped(&free_props(json!([headed_text(absent)])), 0.0).unwrap();
+    for absent in [
+        json!({"role": "combobox", "name": "Language"}),
+        json!({"role": "combobox", "name": "Language", "expanded": null}),
+    ] {
+        let (_, plain) = from_props_mapped(&free_props(json!([headed_text(absent)])), 0.0).unwrap();
         assert_eq!(plain.semantic[0].expanded, None, "control: unsaid is None");
     }
     let refused = from_props_mapped(
@@ -3429,9 +3443,12 @@ fn an_option_semantic_names_the_node_that_owns_it() {
     )
     .unwrap();
     assert_eq!(gathered.semantic[0].owner.as_deref(), Some("langPick"));
-    for absent in [json!({"role": "option", "name": "English"}), json!({"role": "option", "name": "English", "owner": ""}), json!({"role": "option", "name": "English", "owner": null})] {
-        let (_, plain) =
-            from_props_mapped(&free_props(json!([headed_text(absent)])), 0.0).unwrap();
+    for absent in [
+        json!({"role": "option", "name": "English"}),
+        json!({"role": "option", "name": "English", "owner": ""}),
+        json!({"role": "option", "name": "English", "owner": null}),
+    ] {
+        let (_, plain) = from_props_mapped(&free_props(json!([headed_text(absent)])), 0.0).unwrap();
         assert_eq!(plain.semantic[0].owner, None, "control: no owner is None");
     }
     let refused = from_props_mapped(
@@ -4142,6 +4159,35 @@ fn a_scene3d_missing_what_it_needs_is_refused_by_field() {
 }
 
 #[test]
+fn a_scene3d_glide_draws_where_the_scene_says_and_a_broken_one_is_refused() {
+    let gliding = |glide: Value| {
+        let mut node = orb(json!({}));
+        node["scene"]["glide"] = glide;
+        from_canvas_node(&scene3d_canvas(node))
+    };
+    let plain = from_canvas_node(&scene3d_canvas(orb(json!({})))).unwrap();
+    let glided =
+        gliding(json!({"ms": 120, "ids": ["orb"], "camera": true, "lights": true})).unwrap();
+    assert_eq!(
+        format!("{glided:?}"),
+        format!("{plain:?}"),
+        "the mapper draws the same scene; the host moves it"
+    );
+    let field = |glide: Value| match gliding(glide).unwrap_err() {
+        CanvasSceneError::InvalidProp { field, .. } => field,
+        other => panic!("not an invalid prop: {other:?}"),
+    };
+    assert_eq!(field(json!({"ids": []})), "scene.glide.ms");
+    assert_eq!(field(json!({"ms": -1})), "scene.glide.ms");
+    assert_eq!(field(json!({"ms": 120, "ids": [4]})), "scene.glide.ids");
+    assert_eq!(
+        field(json!({"ms": 120, "camera": "yes"})),
+        "scene.glide.camera"
+    );
+    assert_eq!(field(json!({"ms": 120, "speed": 2})), "scene.glide");
+}
+
+#[test]
 fn only_a_scene3d_that_moves_wants_frames() {
     let still = scene3d_canvas(orb(json!({})));
     assert!(
@@ -4517,7 +4563,9 @@ fn route_stroke(packet: &GameRenderPacket) -> orbital_canvas_base::packet::Strok
         .draw_commands
         .iter()
         .find_map(|c| match c {
-            DrawCommand::Path { stroke: Some(s), .. } => Some(s.clone()),
+            DrawCommand::Path {
+                stroke: Some(s), ..
+            } => Some(s.clone()),
             _ => None,
         })
         .expect("the route paints a stroked path")
@@ -4529,13 +4577,28 @@ fn a_scroll_keyframe_dash_offset_moves_a_dashed_path_in_its_own_units() {
     let rest = route_stroke(&packet);
     let unit = route_stroke(&dashed_route(1.0)).dash[0] / 100.0;
     assert!(unit > 0.0);
-    assert_eq!(rest.dash, vec![200.0 * unit, 200.0 * unit], "a path's dash follows its scale, like its outline");
-    let offsets: Vec<_> = packet.animations[0].keyframes.iter().map(|k| k.dash_offset).collect();
-    assert_eq!(offsets, vec![Some(200.0 * unit), Some(0.0)], "the keyframe offset is in the same units as the dash");
+    assert_eq!(
+        rest.dash,
+        vec![200.0 * unit, 200.0 * unit],
+        "a path's dash follows its scale, like its outline"
+    );
+    let offsets: Vec<_> = packet.animations[0]
+        .keyframes
+        .iter()
+        .map(|k| k.dash_offset)
+        .collect();
+    assert_eq!(
+        offsets,
+        vec![Some(200.0 * unit), Some(0.0)],
+        "the keyframe offset is in the same units as the dash"
+    );
     let mut scrolled = packet.clone();
     scrolled.scroll = 50.0;
     let half = scrolled.resolved_at(0.0, 0.0, true).into_owned();
-    assert!((route_stroke(&half).dash_offset - 100.0 * unit).abs() < 1e-3, "half the scroll draws half the route in");
+    assert!(
+        (route_stroke(&half).dash_offset - 100.0 * unit).abs() < 1e-3,
+        "half the scroll draws half the route in"
+    );
 }
 
 #[test]
@@ -4546,7 +4609,11 @@ fn control_an_unscaled_path_keeps_its_authored_dash() {
             "position": {"x": 0, "y": 0}, "stroke": "#000000", "strokeDash": [4, 2]}]
     }));
     let unit = route_stroke(&dashed_route(1.0)).dash[0] / 100.0;
-    assert_eq!(route_stroke(&packet).dash, vec![4.0 * unit, 2.0 * unit], "an unscaled path is unchanged");
+    assert_eq!(
+        route_stroke(&packet).dash,
+        vec![4.0 * unit, 2.0 * unit],
+        "an unscaled path is unchanged"
+    );
 }
 
 #[test]
@@ -4563,7 +4630,10 @@ fn a_canvas_nodes_theme_layer_is_laid_over_its_host_theme_before_references_reso
     let laid = node(true);
     assert_eq!(laid["drawables"][0]["fill"], "#123456");
     assert_eq!(laid["drawables"][0]["stroke"], "#eeeeee");
-    assert!(laid.get("themeLayer").is_none(), "the layer is consumed, not drawn");
+    assert!(
+        laid.get("themeLayer").is_none(),
+        "the layer is consumed, not drawn"
+    );
     assert_eq!(node(false)["drawables"][0]["fill"], "#ffffff");
 }
 
@@ -4580,8 +4650,15 @@ fn cached_scene(first_height: f64) -> Value {
 }
 
 fn same_mapping(cached: &(GameRenderPacket, Gathered), plain: &(GameRenderPacket, Gathered)) {
-    assert_eq!(serde_json::to_value(&cached.0).unwrap(), serde_json::to_value(&plain.0).unwrap(), "the reused packet is the walked one");
-    assert_eq!(cached.1, plain.1, "the reused regions, texts, semantics, pins and animations are the walked ones");
+    assert_eq!(
+        serde_json::to_value(&cached.0).unwrap(),
+        serde_json::to_value(&plain.0).unwrap(),
+        "the reused packet is the walked one"
+    );
+    assert_eq!(
+        cached.1, plain.1,
+        "the reused regions, texts, semantics, pins and animations are the walked ones"
+    );
 }
 
 #[test]
@@ -4590,7 +4667,10 @@ fn a_second_mapping_of_the_same_scene_reuses_every_drawable_and_maps_the_same() 
     let mut cache = DrawableCache::default();
     let first = from_props_cached_at(&props, None, 0.0, false, (0, 0), &mut cache).unwrap();
     same_mapping(&first, &from_props_mapped(&props, 0.0).unwrap());
-    assert_eq!(cache.reused, 0, "control: a first mapping walks every drawable");
+    assert_eq!(
+        cache.reused, 0,
+        "control: a first mapping walks every drawable"
+    );
     let again = from_props_cached_at(&props, None, 0.0, false, (0, 0), &mut cache).unwrap();
     assert_eq!(cache.reused, 5, "nothing changed: every drawable is reused");
     same_mapping(&again, &first);
@@ -4602,7 +4682,10 @@ fn a_changed_drawable_is_walked_again_and_the_ones_after_it_shift_their_indexes(
     from_props_cached_at(&cached_scene(32.0), None, 0.0, false, (0, 0), &mut cache).unwrap();
     let grown = cached_scene(64.0);
     let mapped = from_props_cached_at(&grown, None, 0.0, false, (0, 0), &mut cache).unwrap();
-    assert_eq!(cache.reused, 3, "the two changed drawables are walked, the three after them reused");
+    assert_eq!(
+        cache.reused, 3,
+        "the two changed drawables are walked, the three after them reused"
+    );
     same_mapping(&mapped, &from_props_mapped(&grown, 0.0).unwrap());
 }
 
@@ -4612,7 +4695,10 @@ fn a_new_viewport_reuses_nothing() {
     let mut cache = DrawableCache::default();
     from_props_cached_at(&props, Some((200.0, 100.0)), 0.0, false, (0, 0), &mut cache).unwrap();
     from_props_cached_at(&props, Some((400.0, 100.0)), 0.0, false, (0, 0), &mut cache).unwrap();
-    assert_eq!(cache.reused, 0, "the walk context changed, so no drawable's output is the same");
+    assert_eq!(
+        cache.reused, 0,
+        "the walk context changed, so no drawable's output is the same"
+    );
 }
 
 #[test]
@@ -4621,11 +4707,20 @@ fn a_font_or_asset_that_lands_reuses_nothing() {
     let mut cache = DrawableCache::default();
     from_props_cached_at(&props, None, 0.0, false, (0, 0), &mut cache).unwrap();
     from_props_cached_at(&props, None, 0.0, false, (0, 1), &mut cache).unwrap();
-    assert_eq!(cache.reused, 0, "text laid out before a font landed is not the text now");
+    assert_eq!(
+        cache.reused, 0,
+        "text laid out before a font landed is not the text now"
+    );
     from_props_cached_at(&props, None, 0.0, false, (1, 1), &mut cache).unwrap();
-    assert_eq!(cache.reused, 0, "a sprite sized before its image landed is not the sprite now");
+    assert_eq!(
+        cache.reused, 0,
+        "a sprite sized before its image landed is not the sprite now"
+    );
     from_props_cached_at(&props, None, 0.0, false, (1, 1), &mut cache).unwrap();
-    assert_eq!(cache.reused, 5, "control: nothing moved since, so every drawable is reused");
+    assert_eq!(
+        cache.reused, 5,
+        "control: nothing moved since, so every drawable is reused"
+    );
 }
 
 #[test]
@@ -4634,33 +4729,54 @@ fn a_settled_scene_reuses_its_drawables_at_any_clock_and_a_live_one_does_not() {
     let mut settled = DrawableCache::default();
     from_props_cached_at(&props, None, 1000.0, true, (0, 0), &mut settled).unwrap();
     from_props_cached_at(&props, None, 2000.0, true, (0, 0), &mut settled).unwrap();
-    assert_eq!(settled.reused, 5, "nothing moves with the clock once settled");
+    assert_eq!(
+        settled.reused, 5,
+        "nothing moves with the clock once settled"
+    );
     let mut live = DrawableCache::default();
     from_props_cached_at(&props, None, 1000.0, false, (0, 0), &mut live).unwrap();
     from_props_cached_at(&props, None, 2000.0, false, (0, 0), &mut live).unwrap();
-    assert_eq!(live.reused, 5, "its one animation ended at 400, so a live mapping after it reuses them too");
+    assert_eq!(
+        live.reused, 5,
+        "its one animation ended at 400, so a live mapping after it reuses them too"
+    );
 }
 
 #[test]
-fn a_drawable_replayed_from_an_equal_copy_is_held_as_that_copy_so_the_next_frame_matches_it_by_identity() {
+fn a_drawable_replayed_from_an_equal_copy_is_held_as_that_copy_so_the_next_frame_matches_it_by_identity(
+) {
     let node = || {
         json!({"type": "canvas", "mode": "2d", "projection": "free", "scale": 1, "width": 200, "height": 100,
-            "drawables": [
-                {"id": "box", "type": "draw-shape", "shape": "rect", "position": {"x": 1, "y": 2}, "width": 10, "height": 5, "fill": "#112233"},
-                {"id": "label", "type": "draw-text", "text": "one", "font": "12px sans-serif", "position": {"x": 5, "y": 5}}
-            ]})
+        "drawables": [
+            {"id": "box", "type": "draw-shape", "shape": "rect", "position": {"x": 1, "y": 2}, "width": 10, "height": 5, "fill": "#112233"},
+            {"id": "label", "type": "draw-text", "text": "one", "font": "12px sans-serif", "position": {"x": 5, "y": 5}}
+        ]})
     };
     let first = prepare_doc(&SceneDoc::split(node()), &mut ThemeMemo::default()).unwrap();
     let again = prepare_doc(&SceneDoc::split(node()), &mut ThemeMemo::default()).unwrap();
-    let (old, new) = (first.drawables.as_ref().unwrap(), again.drawables.as_ref().unwrap());
-    assert!(!std::sync::Arc::ptr_eq(&old[0], &new[0]), "control: the second scene carries its own copies");
+    let (old, new) = (
+        first.drawables.as_ref().unwrap(),
+        again.drawables.as_ref().unwrap(),
+    );
+    assert!(
+        !std::sync::Arc::ptr_eq(&old[0], &new[0]),
+        "control: the second scene carries its own copies"
+    );
     let mut cache = DrawableCache::default();
     let _ = from_prepared_doc_cached(&first, Some((200.0, 100.0)), 0.0, &mut cache).unwrap();
     let held_before = std::sync::Arc::strong_count(&old[0]);
     let _ = from_prepared_doc_cached(&again, Some((200.0, 100.0)), 0.0, &mut cache).unwrap();
     assert_eq!(cache.reused, 2, "equal drawables are replayed");
-    assert_eq!(std::sync::Arc::strong_count(&new[0]), 2, "the cache now holds the copy it was just shown");
-    assert_eq!(std::sync::Arc::strong_count(&old[0]), held_before - 1, "and let the old one go");
+    assert_eq!(
+        std::sync::Arc::strong_count(&new[0]),
+        2,
+        "the cache now holds the copy it was just shown"
+    );
+    assert_eq!(
+        std::sync::Arc::strong_count(&old[0]),
+        held_before - 1,
+        "and let the old one go"
+    );
 }
 
 fn text_scene(box_text: &str) -> String {
@@ -4678,12 +4794,25 @@ fn a_drawable_read_from_changed_scene_text_is_walked_without_being_compared_to_t
     let mut cache = DrawableCache::default();
     cache.changed_unless_shared = true;
     let doc = SceneDoc::split_text(&text_scene(first), &mut memo).unwrap();
-    from_prepared_doc_cached(&prepare_doc(&doc, &mut themes).unwrap(), Some((200.0, 100.0)), 0.0, &mut cache).unwrap();
+    from_prepared_doc_cached(
+        &prepare_doc(&doc, &mut themes).unwrap(),
+        Some((200.0, 100.0)),
+        0.0,
+        &mut cache,
+    )
+    .unwrap();
     let doc = SceneDoc::split_text(&text_scene(reordered), &mut memo).unwrap();
     let prepared = prepare_doc(&doc, &mut themes).unwrap();
-    let mapped = from_prepared_doc_cached(&prepared, Some((200.0, 100.0)), 0.0, &mut cache).unwrap();
+    let mapped =
+        from_prepared_doc_cached(&prepared, Some((200.0, 100.0)), 0.0, &mut cache).unwrap();
     assert_eq!(cache.reused, 1, "the label's text is the one last read: replayed; the box's text changed: walked, never compared");
-    let plain = from_prepared_doc_cached(&prepared, Some((200.0, 100.0)), 0.0, &mut DrawableCache::default()).unwrap();
+    let plain = from_prepared_doc_cached(
+        &prepared,
+        Some((200.0, 100.0)),
+        0.0,
+        &mut DrawableCache::default(),
+    )
+    .unwrap();
     same_mapping(&mapped, &plain);
 }
 
@@ -4695,7 +4824,13 @@ fn control_scene_text_read_again_unchanged_replays_every_drawable() {
     let mut cache = DrawableCache::default();
     for _ in 0..2 {
         let doc = SceneDoc::split_text(&text_scene(first), &mut memo).unwrap();
-        from_prepared_doc_cached(&prepare_doc(&doc, &mut themes).unwrap(), Some((200.0, 100.0)), 0.0, &mut cache).unwrap();
+        from_prepared_doc_cached(
+            &prepare_doc(&doc, &mut themes).unwrap(),
+            Some((200.0, 100.0)),
+            0.0,
+            &mut cache,
+        )
+        .unwrap();
         cache.changed_unless_shared = true;
     }
     assert_eq!(cache.reused, 2);
@@ -4715,12 +4850,21 @@ fn a_live_mapping_walks_only_the_drawables_that_still_move_with_the_clock() {
     let props = clocked_scene(false);
     let mut cache = DrawableCache::default();
     from_props_cached_at(&props, None, 1100.0, false, (0, 0), &mut cache).unwrap();
-    assert_eq!(cache.reused, 0, "control: a first mapping walks every drawable");
+    assert_eq!(
+        cache.reused, 0,
+        "control: a first mapping walks every drawable"
+    );
     let during = from_props_cached_at(&props, None, 1200.0, false, (0, 0), &mut cache).unwrap();
-    assert_eq!(cache.reused, 2, "the two that do not move with the clock are replayed while the third plays");
+    assert_eq!(
+        cache.reused, 2,
+        "the two that do not move with the clock are replayed while the third plays"
+    );
     same_mapping(&during, &from_props_mapped(&props, 1200.0).unwrap());
     let ended = from_props_cached_at(&props, None, 1500.0, false, (0, 0), &mut cache).unwrap();
-    assert_eq!(cache.reused, 2, "what was walked while it played is walked once more at its end");
+    assert_eq!(
+        cache.reused, 2,
+        "what was walked while it played is walked once more at its end"
+    );
     same_mapping(&ended, &from_props_mapped(&props, 1500.0).unwrap());
     let after = from_props_cached_at(&props, None, 1600.0, false, (0, 0), &mut cache).unwrap();
     assert_eq!(cache.reused, 3, "walked after its end, it no longer moves");
@@ -4733,42 +4877,77 @@ fn a_drawable_that_runs_on_is_walked_at_every_clock_and_a_settled_walk_serves_a_
     let mut cache = DrawableCache::default();
     from_props_cached_at(&looping, None, 1100.0, false, (0, 0), &mut cache).unwrap();
     from_props_cached_at(&looping, None, 9000.0, false, (0, 0), &mut cache).unwrap();
-    assert_eq!(cache.reused, 2, "control: a looping animation never stops moving");
+    assert_eq!(
+        cache.reused, 2,
+        "control: a looping animation never stops moving"
+    );
     let props = clocked_scene(false);
     let mut cache = DrawableCache::default();
     from_props_cached_at(&props, None, 1200.0, false, (0, 0), &mut cache).unwrap();
     from_props_cached_at(&props, None, 1500.0, true, (0, 0), &mut cache).unwrap();
-    assert_eq!(cache.reused, 2, "a settled mapping still walks what was last walked mid-play");
+    assert_eq!(
+        cache.reused, 2,
+        "a settled mapping still walks what was last walked mid-play"
+    );
     let live = from_props_cached_at(&props, None, 1600.0, false, (0, 0), &mut cache).unwrap();
-    assert_eq!(cache.reused, 3, "and what it walked serves the next live mapping");
+    assert_eq!(
+        cache.reused, 3,
+        "and what it walked serves the next live mapping"
+    );
     same_mapping(&live, &from_props_mapped(&props, 1600.0).unwrap());
 }
 
 #[test]
-fn a_split_themed_scene_maps_to_the_packet_of_the_whole_node_and_reuses_each_unchanged_themed_drawable() {
+fn a_split_themed_scene_maps_to_the_packet_of_the_whole_node_and_reuses_each_unchanged_themed_drawable(
+) {
     let node = |label: &str| {
         json!({"type": "canvas", "mode": "2d", "projection": "free", "scale": 1, "width": 200, "height": 100,
-            "canvasTheme": {"palette": {"ink": "#112233"}},
-            "drawables": [
-                {"id": "box", "type": "draw-shape", "shape": "rect", "position": {"x": 1, "y": 2}, "width": 10, "height": 5, "fill": "ink"},
-                {"id": "label", "type": "draw-text", "text": label, "color": "ink", "font": "12px sans-serif", "position": {"x": 5, "y": 5}}
-            ]})
+        "canvasTheme": {"palette": {"ink": "#112233"}},
+        "drawables": [
+            {"id": "box", "type": "draw-shape", "shape": "rect", "position": {"x": 1, "y": 2}, "width": 10, "height": 5, "fill": "ink"},
+            {"id": "label", "type": "draw-text", "text": label, "color": "ink", "font": "12px sans-serif", "position": {"x": 5, "y": 5}}
+        ]})
     };
-    let whole = from_canvas_node_in_viewport_mapped(&node("one"), 200.0, 100.0, 0.0).unwrap().0;
+    let whole = from_canvas_node_in_viewport_mapped(&node("one"), 200.0, 100.0, 0.0)
+        .unwrap()
+        .0;
     let mut memo = ThemeMemo::default();
     let first = SceneDoc::split(node("one"));
     let prepared = prepare_doc(&first, &mut memo).unwrap();
-    let (split, _) = from_prepared_doc_cached(&prepared, Some((200.0, 100.0)), 0.0, &mut DrawableCache::default()).unwrap();
-    assert_eq!(format!("{split:?}"), format!("{whole:?}"), "the split scene draws exactly what the whole node draws");
-    assert_eq!(prepared.drawables.as_ref().unwrap()[0]["fill"], json!("#112233"), "each drawable is themed");
+    let (split, _) = from_prepared_doc_cached(
+        &prepared,
+        Some((200.0, 100.0)),
+        0.0,
+        &mut DrawableCache::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        format!("{split:?}"),
+        format!("{whole:?}"),
+        "the split scene draws exactly what the whole node draws"
+    );
+    assert_eq!(
+        prepared.drawables.as_ref().unwrap()[0]["fill"],
+        json!("#112233"),
+        "each drawable is themed"
+    );
 
     let mut next = SceneDoc::split(node("two"));
     let listed = std::sync::Arc::make_mut(next.drawables.as_mut().unwrap());
     listed[0] = std::sync::Arc::clone(&first.drawables.as_ref().unwrap()[0]);
     let again = prepare_doc(&next, &mut memo).unwrap();
-    let (before, after) = (prepared.drawables.as_ref().unwrap(), again.drawables.as_ref().unwrap());
-    assert!(std::sync::Arc::ptr_eq(&before[0], &after[0]), "an unchanged drawable keeps its themed copy");
-    assert!(!std::sync::Arc::ptr_eq(&before[1], &after[1]), "control: the changed one is themed anew");
+    let (before, after) = (
+        prepared.drawables.as_ref().unwrap(),
+        again.drawables.as_ref().unwrap(),
+    );
+    assert!(
+        std::sync::Arc::ptr_eq(&before[0], &after[0]),
+        "an unchanged drawable keeps its themed copy"
+    );
+    assert!(
+        !std::sync::Arc::ptr_eq(&before[1], &after[1]),
+        "control: the changed one is themed anew"
+    );
     assert_eq!(after[1]["text"], json!("two"));
 
     let mut cache = DrawableCache::default();
@@ -4779,7 +4958,11 @@ fn a_split_themed_scene_maps_to_the_packet_of_the_whole_node_and_reuses_each_unc
     let mut retheme = node("two");
     retheme["canvasTheme"]["palette"]["ink"] = json!("#445566");
     let rethemed = prepare_doc(&SceneDoc::split(retheme), &mut memo).unwrap();
-    assert_eq!(rethemed.drawables.as_ref().unwrap()[0]["fill"], json!("#445566"), "control: a new theme themes anew");
+    assert_eq!(
+        rethemed.drawables.as_ref().unwrap()[0]["fill"],
+        json!("#445566"),
+        "control: a new theme themes anew"
+    );
 }
 
 #[test]
@@ -4789,8 +4972,16 @@ fn a_split_node_with_children_and_no_list_maps_as_the_whole_node() {
     let doc = SceneDoc::split(node.clone());
     assert!(doc.drawables.is_none());
     let prepared = prepare_doc(&doc, &mut ThemeMemo::default()).unwrap();
-    let (split, _) = from_prepared_doc_cached(&prepared, Some((300.0, 200.0)), 0.0, &mut DrawableCache::default()).unwrap();
-    let whole = from_canvas_node_in_viewport_mapped(&node, 300.0, 200.0, 0.0).unwrap().0;
+    let (split, _) = from_prepared_doc_cached(
+        &prepared,
+        Some((300.0, 200.0)),
+        0.0,
+        &mut DrawableCache::default(),
+    )
+    .unwrap();
+    let whole = from_canvas_node_in_viewport_mapped(&node, 300.0, 200.0, 0.0)
+        .unwrap()
+        .0;
     assert_eq!(format!("{split:?}"), format!("{whole:?}"));
 }
 
@@ -4801,32 +4992,60 @@ fn origin_props(drawables: Value, origins: Value) -> Value {
 }
 
 #[test]
-fn a_drawable_in_an_origin_maps_as_it_would_in_a_group_at_that_origin_and_its_region_carries_the_offset() {
+fn a_drawable_in_an_origin_maps_as_it_would_in_a_group_at_that_origin_and_its_region_carries_the_offset(
+) {
     let button = json!({"type": "draw-shape", "shape": "rect", "id": "go", "hit": true, "anchor": "top-left",
         "position": {"x": 20, "y": 40}, "width": 40, "height": 20, "fill": "#000000",
         "semantic": {"role": "button", "name": "Go"}});
     let mut placed = button.clone();
     placed["origin"] = json!("card");
-    let (packet, gathered) =
-        from_props_mapped(&origin_props(json!([placed]), json!({"card": {"x": 100, "y": 30}})), 0.0).unwrap();
-    let group = json!({"type": "draw-group", "position": {"x": 100, "y": 30}, "items": [button.clone()]});
+    let (packet, gathered) = from_props_mapped(
+        &origin_props(json!([placed]), json!({"card": {"x": 100, "y": 30}})),
+        0.0,
+    )
+    .unwrap();
+    let group =
+        json!({"type": "draw-group", "position": {"x": 100, "y": 30}, "items": [button.clone()]});
     let (grouped_packet, grouped) = from_props_mapped(&free_props(json!([group])), 0.0).unwrap();
-    assert_eq!(serde_json::to_value(&packet).unwrap(), serde_json::to_value(&grouped_packet).unwrap());
+    assert_eq!(
+        serde_json::to_value(&packet).unwrap(),
+        serde_json::to_value(&grouped_packet).unwrap()
+    );
     assert_eq!(gathered.regions[0].rect, grouped.regions[0].rect);
     assert_eq!(gathered.semantic[0].rect, grouped.semantic[0].rect);
     assert_eq!(gathered.regions[0].origin, Some((100.0, 30.0, 1.0)));
     let (_, plain) = from_props_mapped(&free_props(json!([button])), 0.0).unwrap();
-    assert_eq!(plain.regions[0].origin, None, "control: a drawable on the page names no origin");
-    assert_eq!(plain.regions[0].rect, Rect { x: 20.0, y: 40.0, w: 40.0, h: 20.0 });
+    assert_eq!(
+        plain.regions[0].origin, None,
+        "control: a drawable on the page names no origin"
+    );
+    assert_eq!(
+        plain.regions[0].rect,
+        Rect {
+            x: 20.0,
+            y: 40.0,
+            w: 40.0,
+            h: 20.0
+        }
+    );
 }
 
 #[test]
 fn a_nested_origin_adds_its_parents_offset() {
     let dot = json!({"type": "draw-shape", "shape": "rect", "id": "dot", "hit": true, "anchor": "top-left", "origin": "inner",
         "position": {"x": 1, "y": 2}, "width": 4, "height": 4, "fill": "#000000"});
-    let origins = json!({"outer": {"x": 100, "y": 10}, "inner": {"x": 20, "y": 5, "origin": "outer"}});
+    let origins =
+        json!({"outer": {"x": 100, "y": 10}, "inner": {"x": 20, "y": 5, "origin": "outer"}});
     let (_, gathered) = from_props_mapped(&origin_props(json!([dot]), origins), 0.0).unwrap();
-    assert_eq!(gathered.regions[0].rect, Rect { x: 121.0, y: 17.0, w: 4.0, h: 4.0 });
+    assert_eq!(
+        gathered.regions[0].rect,
+        Rect {
+            x: 121.0,
+            y: 17.0,
+            w: 4.0,
+            h: 4.0
+        }
+    );
     assert_eq!(gathered.regions[0].origin, Some((120.0, 15.0, 1.0)));
 }
 
@@ -4837,19 +5056,44 @@ fn a_scaled_origin_maps_as_a_scaled_group_at_that_origin_and_its_region_carries_
         "semantic": {"role": "button", "name": "Go"}});
     let mut placed = button.clone();
     placed["origin"] = json!("view");
-    let (packet, gathered) =
-        from_props_mapped(&origin_props(json!([placed]), json!({"view": {"x": 100, "y": 30, "scale": 2}})), 0.0).unwrap();
+    let (packet, gathered) = from_props_mapped(
+        &origin_props(
+            json!([placed]),
+            json!({"view": {"x": 100, "y": 30, "scale": 2}}),
+        ),
+        0.0,
+    )
+    .unwrap();
     let group = json!({"type": "draw-group", "position": {"x": 100, "y": 30}, "scale": 2, "items": [button.clone()]});
     let (grouped_packet, grouped) = from_props_mapped(&free_props(json!([group])), 0.0).unwrap();
-    assert_eq!(serde_json::to_value(&packet).unwrap(), serde_json::to_value(&grouped_packet).unwrap());
+    assert_eq!(
+        serde_json::to_value(&packet).unwrap(),
+        serde_json::to_value(&grouped_packet).unwrap()
+    );
     assert_eq!(gathered.regions[0].rect, grouped.regions[0].rect);
-    assert_eq!(gathered.regions[0].rect, Rect { x: 140.0, y: 110.0, w: 80.0, h: 40.0 });
+    assert_eq!(
+        gathered.regions[0].rect,
+        Rect {
+            x: 140.0,
+            y: 110.0,
+            w: 80.0,
+            h: 40.0
+        }
+    );
     assert_eq!(gathered.semantic[0].rect, grouped.semantic[0].rect);
     assert_eq!(gathered.regions[0].origin, Some((100.0, 30.0, 2.0)));
     let mut unscaled = button.clone();
     unscaled["origin"] = json!("view");
-    let (_, plain) = from_props_mapped(&origin_props(json!([unscaled]), json!({"view": {"x": 100, "y": 30}})), 0.0).unwrap();
-    assert_eq!(plain.regions[0].origin, Some((100.0, 30.0, 1.0)), "control: an origin without a scale is scale 1");
+    let (_, plain) = from_props_mapped(
+        &origin_props(json!([unscaled]), json!({"view": {"x": 100, "y": 30}})),
+        0.0,
+    )
+    .unwrap();
+    assert_eq!(
+        plain.regions[0].origin,
+        Some((100.0, 30.0, 1.0)),
+        "control: an origin without a scale is scale 1"
+    );
 }
 
 #[test]
@@ -4859,9 +5103,23 @@ fn a_nested_scaled_origin_composes_its_parents_offset_and_scale() {
     let origins = json!({"outer": {"x": 100, "y": 10, "scale": 2}, "inner": {"x": 20, "y": 5, "origin": "outer", "scale": 0.5}});
     let (_, gathered) = from_props_mapped(&origin_props(json!([dot]), origins), 0.0).unwrap();
     assert_eq!(gathered.regions[0].origin, Some((140.0, 20.0, 1.0)));
-    assert_eq!(gathered.regions[0].rect, Rect { x: 142.0, y: 24.0, w: 4.0, h: 4.0 });
+    assert_eq!(
+        gathered.regions[0].rect,
+        Rect {
+            x: 142.0,
+            y: 24.0,
+            w: 4.0,
+            h: 4.0
+        }
+    );
     let reported = frame_origins(&origin_props(json!([]), json!({"outer": {"x": 100, "y": 10, "scale": 2}, "inner": {"x": 20, "y": 5, "origin": "outer", "scale": 0.5}}))).unwrap();
-    assert_eq!(reported, vec![("inner".to_string(), 140.0, 20.0, 1.0), ("outer".to_string(), 100.0, 10.0, 2.0)]);
+    assert_eq!(
+        reported,
+        vec![
+            ("inner".to_string(), 140.0, 20.0, 1.0),
+            ("outer".to_string(), 100.0, 10.0, 2.0)
+        ]
+    );
 }
 
 #[test]
@@ -4872,30 +5130,56 @@ fn a_clip_on_an_origin_in_a_scaled_origin_is_scaled_with_its_parent() {
     placed["origin"] = json!("view");
     let origins = json!({"frame": {"x": 10, "y": 5, "scale": 2},
         "view": {"x": 30, "y": 0, "origin": "frame", "clip": {"x": 0, "y": 0, "width": 50, "height": 100}}});
-    let (packet, gathered) = from_props_mapped(&origin_props(json!([placed]), origins), 0.0).unwrap();
-    assert_eq!(gathered.regions[0].rect, Rect { x: 70.0, y: 5.0, w: 40.0, h: 40.0 }, "the clip, 100 wide on the page, cuts the 80 wide button at 110");
+    let (packet, gathered) =
+        from_props_mapped(&origin_props(json!([placed]), origins), 0.0).unwrap();
+    assert_eq!(
+        gathered.regions[0].rect,
+        Rect {
+            x: 70.0,
+            y: 5.0,
+            w: 40.0,
+            h: 40.0
+        },
+        "the clip, 100 wide on the page, cuts the 80 wide button at 110"
+    );
     let group = json!({"type": "draw-group", "position": {"x": 10, "y": 5}, "scale": 2,
         "items": [{"type": "draw-group", "position": {"x": 0, "y": 0}, "clip": {"x": 0, "y": 0, "width": 50, "height": 100},
             "items": [{"type": "draw-group", "position": {"x": 30, "y": 0}, "items": [button]}]}]});
     let (grouped_packet, grouped) = from_props_mapped(&free_props(json!([group])), 0.0).unwrap();
     assert_eq!(gathered.regions[0].rect, grouped.regions[0].rect);
-    let drawn = |p: &GameRenderPacket| p.draw_commands.iter().filter(|c| matches!(c, DrawCommand::ClipGroup { .. })).count();
+    let drawn = |p: &GameRenderPacket| {
+        p.draw_commands
+            .iter()
+            .filter(|c| matches!(c, DrawCommand::ClipGroup { .. }))
+            .count()
+    };
     assert_eq!(drawn(&packet), 1);
-    assert_eq!(drawn(&grouped_packet), 1, "control: the nested groups clip once too");
+    assert_eq!(
+        drawn(&grouped_packet),
+        1,
+        "control: the nested groups clip once too"
+    );
 }
 
 #[test]
 fn a_rescaled_origin_replays_its_drawables_and_maps_as_a_walk_would() {
     let scene = |scale: f32| {
         origin_props(
-            json!([rect_shape(json!({"id": "a", "origin": "view"})), rect_shape(json!({"id": "b"})), rect_shape(json!({"id": "c", "origin": "view"}))]),
+            json!([
+                rect_shape(json!({"id": "a", "origin": "view"})),
+                rect_shape(json!({"id": "b"})),
+                rect_shape(json!({"id": "c", "origin": "view"}))
+            ]),
             json!({"view": {"x": 10, "y": 0, "scale": scale}}),
         )
     };
     let mut cache = DrawableCache::default();
     from_props_cached_at(&scene(1.0), None, 0.0, false, (0, 0), &mut cache).unwrap();
     let zoomed = from_props_cached_at(&scene(1.5), None, 0.0, false, (0, 0), &mut cache).unwrap();
-    assert_eq!(cache.reused, 3, "the two in the rescaled origin are replayed at its new scale, not walked");
+    assert_eq!(
+        cache.reused, 3,
+        "the two in the rescaled origin are replayed at its new scale, not walked"
+    );
     same_mapping(&zoomed, &from_props_mapped(&scene(1.5), 0.0).unwrap());
     let back = from_props_cached_at(&scene(1.0), None, 0.0, false, (0, 0), &mut cache).unwrap();
     same_mapping(&back, &from_props_mapped(&scene(1.0), 0.0).unwrap());
@@ -4905,32 +5189,69 @@ fn a_rescaled_origin_replays_its_drawables_and_maps_as_a_walk_would() {
 fn an_origin_scale_that_is_not_positive_is_refused() {
     let dot = rect_shape(json!({"id": "a", "origin": "view"}));
     for scale in [0.0, -1.0] {
-        assert!(from_props_mapped(&origin_props(json!([dot.clone()]), json!({"view": {"x": 0, "y": 0, "scale": scale}})), 0.0).is_err(), "scale {scale}");
+        assert!(
+            from_props_mapped(
+                &origin_props(
+                    json!([dot.clone()]),
+                    json!({"view": {"x": 0, "y": 0, "scale": scale}})
+                ),
+                0.0
+            )
+            .is_err(),
+            "scale {scale}"
+        );
     }
-    assert!(from_props_mapped(&origin_props(json!([dot]), json!({"view": {"x": 0, "y": 0, "scale": 0.25}})), 0.0).is_ok(), "control: a small scale is fine");
+    assert!(
+        from_props_mapped(
+            &origin_props(
+                json!([dot]),
+                json!({"view": {"x": 0, "y": 0, "scale": 0.25}})
+            ),
+            0.0
+        )
+        .is_ok(),
+        "control: a small scale is fine"
+    );
 }
 
 #[test]
 fn a_moved_origin_replays_its_drawables_moved_and_maps_as_a_walk_would() {
     let scene = |card_x: f32| {
         origin_props(
-            json!([rect_shape(json!({"id": "a", "origin": "card"})), rect_shape(json!({"id": "b"})), rect_shape(json!({"id": "c", "origin": "card"}))]),
+            json!([
+                rect_shape(json!({"id": "a", "origin": "card"})),
+                rect_shape(json!({"id": "b"})),
+                rect_shape(json!({"id": "c", "origin": "card"}))
+            ]),
             json!({"card": {"x": card_x, "y": 0}}),
         )
     };
     let mut cache = DrawableCache::default();
     from_props_cached_at(&scene(10.0), None, 0.0, false, (0, 0), &mut cache).unwrap();
     from_props_cached_at(&scene(10.0), None, 0.0, false, (0, 0), &mut cache).unwrap();
-    assert_eq!(cache.reused, 3, "control: an unmoved origin replays every drawable");
+    assert_eq!(
+        cache.reused, 3,
+        "control: an unmoved origin replays every drawable"
+    );
     let moved = from_props_cached_at(&scene(40.0), None, 0.0, false, (0, 0), &mut cache).unwrap();
-    assert_eq!(cache.reused, 3, "the two in the moved origin are replayed at its new offset, not walked");
+    assert_eq!(
+        cache.reused, 3,
+        "the two in the moved origin are replayed at its new offset, not walked"
+    );
     same_mapping(&moved, &from_props_mapped(&scene(40.0), 0.0).unwrap());
     let changed = origin_props(
-        json!([rect_shape(json!({"id": "a", "origin": "card", "fill": "#00ff00"})), rect_shape(json!({"id": "b"})), rect_shape(json!({"id": "c", "origin": "card"}))]),
+        json!([
+            rect_shape(json!({"id": "a", "origin": "card", "fill": "#00ff00"})),
+            rect_shape(json!({"id": "b"})),
+            rect_shape(json!({"id": "c", "origin": "card"}))
+        ]),
         json!({"card": {"x": 70, "y": 0}}),
     );
     let walked = from_props_cached_at(&changed, None, 0.0, false, (0, 0), &mut cache).unwrap();
-    assert_eq!(cache.reused, 2, "control: a changed drawable in a moved origin is walked");
+    assert_eq!(
+        cache.reused, 2,
+        "control: a changed drawable in a moved origin is walked"
+    );
     same_mapping(&walked, &from_props_mapped(&changed, 0.0).unwrap());
 }
 
@@ -4942,76 +5263,176 @@ fn an_origin_clip_cuts_its_drawables_as_a_clipped_group_in_its_parent_would() {
     placed["origin"] = json!("view");
     let origins = json!({"frame": {"x": 10, "y": 5},
         "view": {"x": 30, "y": 0, "origin": "frame", "clip": {"x": 0, "y": 0, "width": 50, "height": 100}}});
-    let (packet, gathered) = from_props_mapped(&origin_props(json!([placed]), origins), 0.0).unwrap();
+    let (packet, gathered) =
+        from_props_mapped(&origin_props(json!([placed]), origins), 0.0).unwrap();
     let group = json!({"type": "draw-group", "position": {"x": 10, "y": 5}, "clip": {"x": 0, "y": 0, "width": 50, "height": 100},
         "items": [{"type": "draw-group", "position": {"x": 30, "y": 0}, "items": [button.clone()]}]});
     let (grouped_packet, grouped) = from_props_mapped(&free_props(json!([group])), 0.0).unwrap();
-    assert_eq!(serde_json::to_value(&packet).unwrap(), serde_json::to_value(&grouped_packet).unwrap());
-    assert_eq!(gathered.regions[0].rect, Rect { x: 40.0, y: 5.0, w: 20.0, h: 20.0 }, "the region is cut to the clip");
+    assert_eq!(
+        serde_json::to_value(&packet).unwrap(),
+        serde_json::to_value(&grouped_packet).unwrap()
+    );
+    assert_eq!(
+        gathered.regions[0].rect,
+        Rect {
+            x: 40.0,
+            y: 5.0,
+            w: 20.0,
+            h: 20.0
+        },
+        "the region is cut to the clip"
+    );
     assert_eq!(gathered.regions[0].rect, grouped.regions[0].rect);
-    let unclipped = json!({"frame": {"x": 10, "y": 5}, "view": {"x": 30, "y": 0, "origin": "frame"}});
+    let unclipped =
+        json!({"frame": {"x": 10, "y": 5}, "view": {"x": 30, "y": 0, "origin": "frame"}});
     let mut placed = button.clone();
     placed["origin"] = json!("view");
     let (_, plain) = from_props_mapped(&origin_props(json!([placed]), unclipped), 0.0).unwrap();
-    assert_eq!(plain.regions[0].rect, Rect { x: 40.0, y: 5.0, w: 40.0, h: 20.0 }, "control: an origin without a clip cuts nothing");
+    assert_eq!(
+        plain.regions[0].rect,
+        Rect {
+            x: 40.0,
+            y: 5.0,
+            w: 40.0,
+            h: 20.0
+        },
+        "control: an origin without a clip cuts nothing"
+    );
 }
 
 #[test]
 fn a_clipped_origin_moved_inside_its_clip_replays_and_maps_as_a_walk_would() {
     let scene = |view_x: f32| {
         origin_props(
-            json!([rect_shape(json!({"id": "a", "origin": "view"})), rect_shape(json!({"id": "b", "origin": "view"}))]),
+            json!([
+                rect_shape(json!({"id": "a", "origin": "view"})),
+                rect_shape(json!({"id": "b", "origin": "view"}))
+            ]),
             json!({"view": {"x": view_x, "y": 0, "clip": {"x": 0, "y": 0, "width": 60, "height": 60}}}),
         )
     };
     let mut cache = DrawableCache::default();
     from_props_cached_at(&scene(5.0), None, 0.0, false, (0, 0), &mut cache).unwrap();
     let moved = from_props_cached_at(&scene(25.0), None, 0.0, false, (0, 0), &mut cache).unwrap();
-    assert_eq!(cache.reused, 2, "the clip stays put while the origin moves under it");
+    assert_eq!(
+        cache.reused, 2,
+        "the clip stays put while the origin moves under it"
+    );
     same_mapping(&moved, &from_props_mapped(&scene(25.0), 0.0).unwrap());
-    let groups = moved.0.draw_commands.iter().filter(|c| matches!(c, DrawCommand::ClipGroup { .. })).count();
-    assert_eq!(groups, 1, "the replayed run is held in one clipped group too");
+    let groups = moved
+        .0
+        .draw_commands
+        .iter()
+        .filter(|c| matches!(c, DrawCommand::ClipGroup { .. }))
+        .count();
+    assert_eq!(
+        groups, 1,
+        "the replayed run is held in one clipped group too"
+    );
 }
 
 #[test]
-fn consecutive_drawables_in_one_clipped_origin_share_one_clipped_group_as_a_clipped_group_holding_them_would() {
+fn consecutive_drawables_in_one_clipped_origin_share_one_clipped_group_as_a_clipped_group_holding_them_would(
+) {
     let fade = started(json!({"startMs": 5000}));
     let shape = |id: &str| rect_shape(json!({"id": id, "origin": "view"}));
     let mut text = plain_text(5.0, Some(fade.clone()));
     text["origin"] = json!("view");
-    let origins = json!({"view": {"x": 30, "y": 0, "clip": {"x": 0, "y": 0, "width": 50, "height": 100}}});
-    let packet = from_props_at(&origin_props(json!([shape("a"), text.clone(), shape("b")]), origins.clone()), 5500.0).unwrap();
-    let inner = |item: Value| json!({"type": "draw-group", "position": {"x": 30, "y": 0}, "items": [item]});
+    let origins =
+        json!({"view": {"x": 30, "y": 0, "clip": {"x": 0, "y": 0, "width": 50, "height": 100}}});
+    let packet = from_props_at(
+        &origin_props(
+            json!([shape("a"), text.clone(), shape("b")]),
+            origins.clone(),
+        ),
+        5500.0,
+    )
+    .unwrap();
+    let inner =
+        |item: Value| json!({"type": "draw-group", "position": {"x": 30, "y": 0}, "items": [item]});
     let group = json!({"type": "draw-group", "position": {"x": 0, "y": 0}, "clip": {"x": 0, "y": 0, "width": 50, "height": 100},
         "items": [inner(rect_shape(json!({"id": "a"}))), inner(plain_text(5.0, Some(fade))), inner(rect_shape(json!({"id": "b"})))]});
     let grouped = from_props_at(&free_props(json!([group.clone()])), 5500.0).unwrap();
-    let clip_groups = |p: &GameRenderPacket| p.draw_commands.iter().filter(|c| matches!(c, DrawCommand::ClipGroup { .. })).count();
-    assert_eq!(clip_groups(&packet), 1, "one clipped group holds the origin's run");
-    assert_eq!(serde_json::to_value(&packet).unwrap(), serde_json::to_value(&grouped).unwrap());
-    let placed = origin_props(json!([shape("a"), text.clone(), shape("b")]), origins.clone());
+    let clip_groups = |p: &GameRenderPacket| {
+        p.draw_commands
+            .iter()
+            .filter(|c| matches!(c, DrawCommand::ClipGroup { .. }))
+            .count()
+    };
+    assert_eq!(
+        clip_groups(&packet),
+        1,
+        "one clipped group holds the origin's run"
+    );
+    assert_eq!(
+        serde_json::to_value(&packet).unwrap(),
+        serde_json::to_value(&grouped).unwrap()
+    );
+    let placed = origin_props(
+        json!([shape("a"), text.clone(), shape("b")]),
+        origins.clone(),
+    );
     let held = free_props(json!([group]));
     for t in [4000.0, 5500.0, 9000.0] {
-        assert_eq!(all_texts(&drawn_at(&placed, t)), all_texts(&drawn_at(&held, t)), "the faded text plays as in the held group at {t}");
+        assert_eq!(
+            all_texts(&drawn_at(&placed, t)),
+            all_texts(&drawn_at(&held, t)),
+            "the faded text plays as in the held group at {t}"
+        );
     }
-    let split = from_props_at(&origin_props(json!([shape("a"), rect_shape(json!({"id": "page"})), shape("b")]), origins), 0.0).unwrap();
-    assert_eq!(clip_groups(&split), 2, "control: a drawable on the page between them splits the run");
+    let split = from_props_at(
+        &origin_props(
+            json!([shape("a"), rect_shape(json!({"id": "page"})), shape("b")]),
+            origins,
+        ),
+        0.0,
+    )
+    .unwrap();
+    assert_eq!(
+        clip_groups(&split),
+        2,
+        "control: a drawable on the page between them splits the run"
+    );
 }
 
 #[test]
 fn an_origin_clip_without_a_positive_size_is_refused() {
     let shape = rect_shape(json!({"id": "a", "origin": "view"}));
-    let err = from_props_mapped(&origin_props(json!([shape]), json!({"view": {"x": 0, "y": 0, "clip": {"x": 0, "y": 0, "width": 0, "height": 10}}})), 0.0).unwrap_err();
-    assert!(matches!(&err, CanvasSceneError::InvalidProp { field, .. } if field == "clip"), "{err:?}");
+    let err = from_props_mapped(
+        &origin_props(
+            json!([shape]),
+            json!({"view": {"x": 0, "y": 0, "clip": {"x": 0, "y": 0, "width": 0, "height": 10}}}),
+        ),
+        0.0,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&err, CanvasSceneError::InvalidProp { field, .. } if field == "clip"),
+        "{err:?}"
+    );
 }
 
 #[test]
 fn an_unknown_or_circular_origin_is_refused() {
     let shape = rect_shape(json!({"id": "a", "origin": "missing"}));
     let err = from_props_mapped(&origin_props(json!([shape]), json!({})), 0.0).unwrap_err();
-    assert!(matches!(&err, CanvasSceneError::InvalidProp { field, .. } if field == "origin"), "{err:?}");
+    assert!(
+        matches!(&err, CanvasSceneError::InvalidProp { field, .. } if field == "origin"),
+        "{err:?}"
+    );
     let shape = rect_shape(json!({"id": "a", "origin": "x"}));
-    let err = from_props_mapped(&origin_props(json!([shape]), json!({"x": {"x": 0, "y": 0, "origin": "y"}, "y": {"x": 0, "y": 0, "origin": "x"}})), 0.0).unwrap_err();
-    assert!(matches!(&err, CanvasSceneError::InvalidProp { field, .. } if field == "origins"), "{err:?}");
+    let err = from_props_mapped(
+        &origin_props(
+            json!([shape]),
+            json!({"x": {"x": 0, "y": 0, "origin": "y"}, "y": {"x": 0, "y": 0, "origin": "x"}}),
+        ),
+        0.0,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&err, CanvasSceneError::InvalidProp { field, .. } if field == "origins"),
+        "{err:?}"
+    );
 }
 
 #[test]
@@ -5028,7 +5449,12 @@ fn semantic_nodes_read_in_page_order_unless_an_order_overrides() {
     };
     assert_eq!(
         read(json!([
-            node("closing", 0, 300, json!({"role": "heading", "name": "Closing"})),
+            node(
+                "closing",
+                0,
+                300,
+                json!({"role": "heading", "name": "Closing"})
+            ),
             node("right", 200, 0, json!({"role": "link", "name": "Sign in"})),
             node("left", 0, 0, json!({"role": "heading", "name": "Title"})),
         ])),
@@ -5038,7 +5464,12 @@ fn semantic_nodes_read_in_page_order_unless_an_order_overrides() {
     assert_eq!(
         read(json!([
             node("a", 0, 0, json!({"role": "button", "name": "A"})),
-            node("late", 0, 300, json!({"role": "button", "name": "Late", "order": 10})),
+            node(
+                "late",
+                0,
+                300,
+                json!({"role": "button", "name": "Late", "order": 10})
+            ),
             node("b", 0, 100, json!({"role": "button", "name": "B"})),
         ])),
         vec!["a", "late", "b"],
@@ -5046,12 +5477,23 @@ fn semantic_nodes_read_in_page_order_unless_an_order_overrides() {
     );
     assert_eq!(
         read(json!([
-            node("second", 0, 0, json!({"role": "button", "name": "Two", "order": 2})),
-            node("first", 50, 0, json!({"role": "button", "name": "One", "order": 1})),
+            node(
+                "second",
+                0,
+                0,
+                json!({"role": "button", "name": "Two", "order": 2})
+            ),
+            node(
+                "first",
+                50,
+                0,
+                json!({"role": "button", "name": "One", "order": 1})
+            ),
         ])),
         vec!["first", "second"],
         "control: explicit orders on one row keep their authored sequence"
-    );    assert_eq!(
+    );
+    assert_eq!(
         read(json!([
             {"type": "draw-group", "position": {"x": 0, "y": 400}, "items": [
                 node("moved", 0, 0, json!({"role": "heading", "name": "Moved down"}))]},
@@ -5126,14 +5568,27 @@ fn a_groups_items_are_painted_in_ascending_position_z() {
 
 #[test]
 fn an_arc_anchored_at_its_center_centres_on_its_position() {
-    let rect_of = |node: Value| match sdf_commands(&packet_for(free_props(json!([node])))).as_slice() {
-        [DrawCommand::Sdf { rect, .. }] => *rect,
-        other => panic!("one Sdf: {other:?}"),
-    };
-    let arc = rect_of(rect_shape(json!({"shape": "arc", "anchor": "center", "width": 40, "height": 40, "sweep": 3.0, "thickness": 4})));
-    let top_left = rect_of(rect_shape(json!({"shape": "arc", "anchor": "top-left", "width": 40, "height": 40, "sweep": 3.0, "thickness": 4})));
-    assert_eq!((arc.x + arc.w / 2.0, arc.y + arc.h / 2.0), (10.5, 20.5), "a centred arc centres on its cell's centre, as a centred ellipse does");
-    assert_ne!((top_left.x, top_left.y), (arc.x, arc.y), "control: top-left keeps the box at the position");
+    let rect_of =
+        |node: Value| match sdf_commands(&packet_for(free_props(json!([node])))).as_slice() {
+            [DrawCommand::Sdf { rect, .. }] => *rect,
+            other => panic!("one Sdf: {other:?}"),
+        };
+    let arc = rect_of(rect_shape(
+        json!({"shape": "arc", "anchor": "center", "width": 40, "height": 40, "sweep": 3.0, "thickness": 4}),
+    ));
+    let top_left = rect_of(rect_shape(
+        json!({"shape": "arc", "anchor": "top-left", "width": 40, "height": 40, "sweep": 3.0, "thickness": 4}),
+    ));
+    assert_eq!(
+        (arc.x + arc.w / 2.0, arc.y + arc.h / 2.0),
+        (10.5, 20.5),
+        "a centred arc centres on its cell's centre, as a centred ellipse does"
+    );
+    assert_ne!(
+        (top_left.x, top_left.y),
+        (arc.x, arc.y),
+        "control: top-left keeps the box at the position"
+    );
 }
 
 #[test]
@@ -5145,21 +5600,35 @@ fn a_style_run_carries_its_weight_italic_and_family_into_the_text_command() {
     let cmds = text_commands(&p);
     assert_eq!(cmds[0].2.len(), 2);
     let (bold, styled) = (cmds[0].2[0], cmds[0].2[1]);
-    assert_eq!((bold.from, bold.to, bold.weight, bold.italic), (1, 2, Some(700), false));
-    assert_eq!(bold.color, WHITE, "a run without a colour keeps the text's colour");
+    assert_eq!(
+        (bold.from, bold.to, bold.weight, bold.italic),
+        (1, 2, Some(700), false)
+    );
+    assert_eq!(
+        bold.color, WHITE,
+        "a run without a colour keeps the text's colour"
+    );
     assert!(styled.italic);
     assert_eq!(styled.family, Some(TextFamily::Mono));
 }
 
 #[test]
-fn a_bold_run_in_a_face_with_a_real_bold_measures_wider_so_a_paragraph_wraps_where_its_plain_twin_does_not() {
-    let width = orbital_canvas_paint::vector::shape("mmmm mmmm", 20.0, false, TextFamily::Body).width + 1.0;
+fn a_bold_run_in_a_face_with_a_real_bold_measures_wider_so_a_paragraph_wraps_where_its_plain_twin_does_not(
+) {
+    let width =
+        orbital_canvas_paint::vector::shape("mmmm mmmm", 20.0, false, TextFamily::Body).width + 1.0;
     let lines = |runs: Value| {
-        let p = packet_for(editable(json!({ "text": "mmmm mmmm", "font": "20px cairo", "width": width, "runs": runs })));
+        let p = packet_for(editable(
+            json!({ "text": "mmmm mmmm", "font": "20px cairo", "width": width, "runs": runs }),
+        ));
         text_commands(&p).len()
     };
     assert_eq!(lines(json!([])), 1, "control: the plain text fits one line");
-    assert_eq!(lines(json!([{ "from": 0, "to": 9, "weight": 700 }])), 2, "bold is wider and wraps");
+    assert_eq!(
+        lines(json!([{ "from": 0, "to": 9, "weight": 700 }])),
+        2,
+        "bold is wider and wraps"
+    );
 }
 
 #[test]
@@ -5169,18 +5638,34 @@ fn a_run_with_a_hit_is_its_own_region_over_exactly_its_characters() {
         0.0,
     )
     .unwrap();
-    let region = gathered.regions.iter().find(|r| r.id == "link-1").expect("the run's region");
+    let region = gathered
+        .regions
+        .iter()
+        .find(|r| r.id == "link-1")
+        .expect("the run's region");
     let shaped = orbital_canvas_paint::vector::shape("abcdef", 20.0, false, TextFamily::Sans);
     let x2 = shaped.clusters[2].x0;
     let x4 = shaped.clusters[4].x0;
-    assert!((region.rect.x - x2).abs() < 0.5, "{:?} vs {x2}", region.rect);
-    assert!((region.rect.w - (x4 - x2)).abs() < 0.5, "{:?} vs {}", region.rect, x4 - x2);
+    assert!(
+        (region.rect.x - x2).abs() < 0.5,
+        "{:?} vs {x2}",
+        region.rect
+    );
+    assert!(
+        (region.rect.w - (x4 - x2)).abs() < 0.5,
+        "{:?} vs {}",
+        region.rect,
+        x4 - x2
+    );
     let (_, plain) = from_props_mapped(
         &editable(json!({ "text": "abcdef", "runs": [{ "from": 2, "to": 4, "weight": 700 }] })),
         0.0,
     )
     .unwrap();
-    assert!(plain.regions.iter().all(|r| r.id != "link-1"), "control: a run without a hit is no region");
+    assert!(
+        plain.regions.iter().all(|r| r.id != "link-1"),
+        "control: a run without a hit is no region"
+    );
 }
 
 #[test]
@@ -5190,7 +5675,11 @@ fn a_run_with_an_href_is_a_link_node_named_by_its_text() {
         0.0,
     )
     .unwrap();
-    let link = gathered.semantic.iter().find(|n| n.id == "l").expect("a link node");
+    let link = gathered
+        .semantic
+        .iter()
+        .find(|n| n.id == "l")
+        .expect("a link node");
     assert_eq!(link.role, "link");
     assert_eq!(link.name, "docs");
     assert_eq!(link.href.as_deref(), Some("https://docs.test"));
@@ -5199,12 +5688,16 @@ fn a_run_with_an_href_is_a_link_node_named_by_its_text() {
         0.0,
     )
     .unwrap();
-    assert!(nohref.semantic.iter().all(|n| n.id != "l"), "control: a hit without an href is no link node");
+    assert!(
+        nohref.semantic.iter().all(|n| n.id != "l"),
+        "control: a hit without an href is no link node"
+    );
 }
 
 #[test]
 fn a_wrapped_hit_run_has_a_region_on_each_line_it_spans() {
-    let width = orbital_canvas_paint::vector::shape("aaaa", 20.0, false, TextFamily::Sans).width + 1.0;
+    let width =
+        orbital_canvas_paint::vector::shape("aaaa", 20.0, false, TextFamily::Sans).width + 1.0;
     let (_, gathered) = from_props_mapped(
         &editable(json!({ "text": "aaaa bbbb", "width": width, "runs": [{ "from": 2, "to": 7, "hit": "w" }] })),
         0.0,
@@ -5217,7 +5710,10 @@ fn a_wrapped_hit_run_has_a_region_on_each_line_it_spans() {
 
 #[test]
 fn the_retired_color_runs_key_is_an_error_not_silently_ignored() {
-    let err = from_props(&editable(json!({ "text": "abcd", "colorRuns": [{ "from": 0, "to": 1, "color": "#f00" }] }))).unwrap_err();
+    let err = from_props(&editable(
+        json!({ "text": "abcd", "colorRuns": [{ "from": 0, "to": 1, "color": "#f00" }] }),
+    ))
+    .unwrap_err();
     assert!(
         matches!(&err, CanvasSceneError::InvalidProp { field, .. } if field == "colorRuns"),
         "{err:?}"
@@ -5233,7 +5729,10 @@ fn path_dash_at(animation: Value, epoch_ms: f64) -> Vec<f32> {
     p.draw_commands
         .iter()
         .find_map(|cmd| match cmd {
-            DrawCommand::Path { stroke: Some(stroke), .. } => Some(stroke.dash.clone()),
+            DrawCommand::Path {
+                stroke: Some(stroke),
+                ..
+            } => Some(stroke.dash.clone()),
             _ => None,
         })
         .expect("the thread's stroke")
@@ -5261,10 +5760,16 @@ fn morph_props(animation: Value) -> Value {
 
 #[test]
 fn a_morph_with_a_start_instant_plays_on_the_epoch_clock_from_that_instant() {
-    let props = morph_props(json!({ "durationMs": 600, "startMs": 5000, "loop": false, "keyframes": [
-        {"at": 0, "d": "M0 0 L10 0 L10 10 Z"}, {"at": 1, "d": "M0 0 L20 0 L20 20 Z"}] }));
+    let props = morph_props(
+        json!({ "durationMs": 600, "startMs": 5000, "loop": false, "keyframes": [
+        {"at": 0, "d": "M0 0 L10 0 L10 10 Z"}, {"at": 1, "d": "M0 0 L20 0 L20 20 Z"}] }),
+    );
     let p = from_props_at(&props, 5100.0).expect("a morph may start at an event instant");
-    let morph = p.animations.iter().find(|a| !a.morph.is_empty()).expect("a morph animation");
+    let morph = p
+        .animations
+        .iter()
+        .find(|a| !a.morph.is_empty())
+        .expect("a morph animation");
     assert!(
         matches!(morph.clock, orbital_canvas_base::packet::AnimationClock::Epoch { start_ms } if start_ms == 5000.0),
         "{:?}",
@@ -5277,18 +5782,34 @@ fn control_a_morph_without_a_start_instant_keeps_the_paint_clock() {
     let props = morph_props(json!({ "durationMs": 600, "loop": false, "keyframes": [
         {"at": 0, "d": "M0 0 L10 0 L10 10 Z"}, {"at": 1, "d": "M0 0 L20 0 L20 20 Z"}] }));
     let p = from_props_at(&props, 5100.0).unwrap();
-    let morph = p.animations.iter().find(|a| !a.morph.is_empty()).expect("a morph animation");
-    assert!(matches!(morph.clock, orbital_canvas_base::packet::AnimationClock::Time));
+    let morph = p
+        .animations
+        .iter()
+        .find(|a| !a.morph.is_empty())
+        .expect("a morph animation");
+    assert!(matches!(
+        morph.clock,
+        orbital_canvas_base::packet::AnimationClock::Time
+    ));
 }
 
 #[test]
 fn a_hit_scene3d_region_keeps_a_picker_that_names_the_drawable_under_a_point_of_its_rect() {
-    let node = scene3d_canvas(orb(json!({"hit": true, "scene": {"camera": {"mode": "top-down"},
+    let node = scene3d_canvas(orb(
+        json!({"hit": true, "scene": {"camera": {"mode": "top-down"},
         "drawables": [{"type": "draw-mesh", "id": "board3d:hero", "shape": "box",
-            "position": {"x": 0, "y": 0}}]}})));
+            "position": {"x": 0, "y": 0}}]}}),
+    ));
     let (_, gathered) = from_canvas_node_mapped(&node, 0.0).unwrap();
-    let region = gathered.regions.iter().find(|r| r.id == "orb").expect("the scene's region");
-    let picker = region.picker.as_ref().expect("the region keeps the scene's picker");
+    let region = gathered
+        .regions
+        .iter()
+        .find(|r| r.id == "orb")
+        .expect("the scene's region");
+    let picker = region
+        .picker
+        .as_ref()
+        .expect("the region keeps the scene's picker");
     let (w, h) = (region.rect.w, region.rect.h);
     let centre = picker.pick(w, h, w / 2.0, h / 2.0).unwrap();
     assert!(centre.ground.is_some());
@@ -5317,33 +5838,58 @@ fn a_wrapping_text_box_honours_its_declared_baseline() {
     let top = boxed_line_ys("one", Some("top"));
     assert_eq!(top.len(), 1);
     let half_line = top[0] - 100.0;
-    assert!(half_line > 0.0, "top: the box hangs below y, so the line's centre is under it");
+    assert!(
+        half_line > 0.0,
+        "top: the box hangs below y, so the line's centre is under it"
+    );
     let middle = boxed_line_ys("one", Some("middle"));
-    assert!((middle[0] - 100.0).abs() < 0.01, "middle: a one-line box is centred on y, got {}", middle[0]);
+    assert!(
+        (middle[0] - 100.0).abs() < 0.01,
+        "middle: a one-line box is centred on y, got {}",
+        middle[0]
+    );
     let bottom = boxed_line_ys("one", Some("bottom"));
-    assert!((bottom[0] - (100.0 - half_line)).abs() < 0.01, "bottom: the box ends on y, got {}", bottom[0]);
+    assert!(
+        (bottom[0] - (100.0 - half_line)).abs() < 0.01,
+        "bottom: the box ends on y, got {}",
+        bottom[0]
+    );
     let two = boxed_line_ys("one\ntwo", Some("middle"));
     assert_eq!(two.len(), 2);
-    assert!(((two[0] + two[1]) / 2.0 - 100.0).abs() < 0.01, "middle: a two-line box is centred on y, got {:?}", two);
+    assert!(
+        ((two[0] + two[1]) / 2.0 - 100.0).abs() < 0.01,
+        "middle: a two-line box is centred on y, got {:?}",
+        two
+    );
 }
 
 #[test]
 fn control_a_wrapping_text_box_without_a_baseline_keeps_its_top_on_y() {
-    assert_eq!(boxed_line_ys("one", None), boxed_line_ys("one", Some("top")));
+    assert_eq!(
+        boxed_line_ys("one", None),
+        boxed_line_ys("one", Some("top"))
+    );
 }
 
 fn board_scene(gx: f64, inner: Vec<Value>, swapped: bool) -> Value {
     let inner_group = json!({"type": "draw-group", "id": "inner", "position": {"x": 2, "y": 3}, "scale": 0.5,
         "clip": {"x": 0, "y": 0, "width": 100, "height": 100}, "items": inner});
-    let mover = rect_shape(json!({"id": "mover", "position": {"x": 40, "y": 40}, "semantic": {"role": "button", "labelledBy": "tag"}}));
-    let tag = json!({"type": "draw-text", "id": "tag", "text": "Hero", "position": {"x": 5, "y": 5}});
+    let mover = rect_shape(
+        json!({"id": "mover", "position": {"x": 40, "y": 40}, "semantic": {"role": "button", "labelledBy": "tag"}}),
+    );
+    let tag =
+        json!({"type": "draw-text", "id": "tag", "text": "Hero", "position": {"x": 5, "y": 5}});
     let anim = rect_shape(json!({"id": "anim",
         "animation": {"durationMs": 400, "startMs": 0, "loop": true, "keyframes": [{"at": 0, "opacity": 0}, {"at": 1, "opacity": 1}]}}));
     let unnamed = rect_shape(json!({"position": {"x": 1, "y": 1}}));
     let swing = json!({"type": "draw-group", "id": "swing", "position": {"x": 60, "y": 10},
         "animation": {"durationMs": 1000, "startMs": 0, "loop": true, "keyframes": [{"at": 0, "scale": 1}, {"at": 1, "scale": 2}]},
         "items": [rect_shape(json!({"id": "swung"}))]});
-    let items = if swapped { json!([mover, inner_group, tag, anim, unnamed, swing]) } else { json!([inner_group, mover, tag, anim, unnamed, swing]) };
+    let items = if swapped {
+        json!([mover, inner_group, tag, anim, unnamed, swing])
+    } else {
+        json!([inner_group, mover, tag, anim, unnamed, swing])
+    };
     free_props(json!([
         rect_shape(json!({"id": "before"})),
         {"type": "draw-group", "id": "board", "position": {"x": gx, "y": 0}, "opacity": 0.8, "items": items},
@@ -5362,13 +5908,30 @@ fn a_changed_group_replays_its_unchanged_children_and_maps_as_a_walk_would() {
     changed[2].1 = 30.0;
     let mut cache = DrawableCache::default();
     let at = 100.0;
-    let first = from_props_cached_at(&board_scene(0.0, tiles(&six), false), None, at, false, (0, 0), &mut cache).unwrap();
-    same_mapping(&first, &from_props_mapped(&board_scene(0.0, tiles(&six), false), at).unwrap());
-    assert_eq!(cache.reused_children, 0, "control: a first mapping walks every child");
+    let first = from_props_cached_at(
+        &board_scene(0.0, tiles(&six), false),
+        None,
+        at,
+        false,
+        (0, 0),
+        &mut cache,
+    )
+    .unwrap();
+    same_mapping(
+        &first,
+        &from_props_mapped(&board_scene(0.0, tiles(&six), false), at).unwrap(),
+    );
+    assert_eq!(
+        cache.reused_children, 0,
+        "control: a first mapping walks every child"
+    );
     let props = board_scene(0.0, tiles(&changed), false);
     let mapped = from_props_cached_at(&props, None, at, false, (0, 0), &mut cache).unwrap();
     same_mapping(&mapped, &from_props_mapped(&props, at).unwrap());
-    assert_eq!(cache.reused, 2, "the board changed; the drawables around it did not");
+    assert_eq!(
+        cache.reused, 2,
+        "the board changed; the drawables around it did not"
+    );
     assert_eq!(
         cache.reused_children, 10,
         "in the board: mover, tag, the looping shape (its animation plays in the packet) and the unnamed shape; in the inner group: the five unchanged tiles; in the swinging group, walked again as it moves with the clock, its still shape"
@@ -5386,16 +5949,55 @@ fn a_run_of_changed_groups_maps_each_scene_as_a_walk_would() {
     let mut back = shifted.clone();
     back.push((5, 10.0));
     let run: Vec<(Value, f64, Option<usize>, &str)> = vec![
-        (board_scene(0.0, tiles(&six), false), 0.0, Some(0), "the first mapping"),
-        (board_scene(25.0, tiles(&six), false), 50.0, Some(6), "the board moved: every child it holds is replayed under its new transform"),
-        (board_scene(25.0, tiles(&six), true), 50.0, Some(6), "two children swapped places"),
-        (board_scene(25.0, tiles(&grown), true), 150.0, Some(10), "a tile in the nested group changed"),
-        (board_scene(25.0, tiles(&shifted), true), 150.0, Some(10), "a tile gone, another one new"),
-        (board_scene(25.0, tiles(&back), true), 150.0, Some(11), "the gone tile is back: walked, its old output let go"),
-        (board_scene(25.0, tiles(&back), true), 999.0, None, "nothing changed but the clock"),
+        (
+            board_scene(0.0, tiles(&six), false),
+            0.0,
+            Some(0),
+            "the first mapping",
+        ),
+        (
+            board_scene(25.0, tiles(&six), false),
+            50.0,
+            Some(6),
+            "the board moved: every child it holds is replayed under its new transform",
+        ),
+        (
+            board_scene(25.0, tiles(&six), true),
+            50.0,
+            Some(6),
+            "two children swapped places",
+        ),
+        (
+            board_scene(25.0, tiles(&grown), true),
+            150.0,
+            Some(10),
+            "a tile in the nested group changed",
+        ),
+        (
+            board_scene(25.0, tiles(&shifted), true),
+            150.0,
+            Some(10),
+            "a tile gone, another one new",
+        ),
+        (
+            board_scene(25.0, tiles(&back), true),
+            150.0,
+            Some(11),
+            "the gone tile is back: walked, its old output let go",
+        ),
+        (
+            board_scene(25.0, tiles(&back), true),
+            999.0,
+            None,
+            "nothing changed but the clock",
+        ),
     ];
     let at = |ms: f64| serde_json::to_value(&from_props_mapped(&run[1].0, ms).unwrap().0).unwrap();
-    assert_ne!(at(0.0), at(500.0), "control: the swinging group paints differently as the clock moves");
+    assert_ne!(
+        at(0.0),
+        at(500.0),
+        "control: the swinging group paints differently as the clock moves"
+    );
     let mut cache = DrawableCache::default();
     for (props, at, children, what) in &run {
         let mapped = from_props_cached_at(props, None, *at, false, (0, 0), &mut cache).unwrap();
@@ -5414,9 +6016,11 @@ fn sheet_props(keyframes: Value) -> Value {
             .map(|byte| format!("%{byte:02X}"))
             .collect::<String>()
     );
-    free_props(json!([{"type": "draw-sprite", "position": {"x": 0, "y": 0}, "width": 16, "height": 24,
+    free_props(
+        json!([{"type": "draw-sprite", "position": {"x": 0, "y": 0}, "width": 16, "height": 24,
         "asset": {"url": sheet}, "frame": {"x": 0, "y": 12, "w": 8, "h": 12},
-        "animation": {"startMs": 5000, "durationMs": 800, "loop": true, "keyframes": keyframes}}]))
+        "animation": {"startMs": 5000, "durationMs": 800, "loop": true, "keyframes": keyframes}}]),
+    )
 }
 
 fn sprite_src_x(packet: &GameRenderPacket) -> f32 {
@@ -5449,7 +6053,11 @@ fn a_start_ms_sheet_animation_on_a_sprite_is_mapped_once_and_stepped_by_the_pack
     );
     assert_eq!(sprite_src_x(&drawn_at(&props, 5100.0)), 0.0);
     assert_eq!(sprite_src_x(&drawn_at(&props, 5500.0)), 8.0);
-    assert_eq!(sprite_src_x(&drawn_at(&props, 5900.0)), 0.0, "the loop wraps");
+    assert_eq!(
+        sprite_src_x(&drawn_at(&props, 5900.0)),
+        0.0,
+        "the loop wraps"
+    );
 }
 
 #[test]
@@ -5462,18 +6070,30 @@ fn control_a_sheet_animation_that_also_scales_stays_with_the_mapper() {
 
 #[test]
 fn a_material_at_a_fixed_instant_carries_it_and_a_negative_one_is_refused() {
-    const WGSL: &str = "fn shade(px: Pixel) -> vec4<f32> { return vec4<f32>(px.time, 0.0, 0.0, 1.0); }";
+    const WGSL: &str =
+        "fn shade(px: Pixel) -> vec4<f32> { return vec4<f32>(px.time, 0.0, 0.0, 1.0); }";
     let at_of = |material: Value| {
-        let packet = from_props(&free_props(json!([rect_shape(json!({"material": material}))]))).unwrap();
+        let packet = from_props(&free_props(json!([rect_shape(
+            json!({"material": material})
+        )])))
+        .unwrap();
         match sdf_commands(&packet).as_slice() {
-            [DrawCommand::Sdf { material: Some(m), .. }] => m.at,
+            [DrawCommand::Sdf {
+                material: Some(m), ..
+            }] => m.at,
             other => panic!("one material shape, got {other:?}"),
         }
     };
     assert_eq!(at_of(json!({"wgsl": WGSL, "at": 1.5})), Some(1.5));
     assert_eq!(at_of(json!({"wgsl": WGSL})), None, "control: no instant");
-    let bad = from_props(&free_props(json!([rect_shape(json!({"material": {"wgsl": WGSL, "at": -1}}))]))).unwrap_err();
-    assert!(matches!(&bad, CanvasSceneError::InvalidProp { field, .. } if field == "material.at"), "{bad:?}");
+    let bad = from_props(&free_props(json!([rect_shape(
+        json!({"material": {"wgsl": WGSL, "at": -1}})
+    )])))
+    .unwrap_err();
+    assert!(
+        matches!(&bad, CanvasSceneError::InvalidProp { field, .. } if field == "material.at"),
+        "{bad:?}"
+    );
 }
 
 #[test]
@@ -5512,8 +6132,10 @@ fn a_scene3d_model_playing_a_named_clip_is_live_and_moves_at_the_clock() {
     );
 }
 
-
-fn radial_circle_centre_and_radii(scale: f32, group_at: Value) -> ((f32, f32), f32, (f32, f32), f32) {
+fn radial_circle_centre_and_radii(
+    scale: f32,
+    group_at: Value,
+) -> ((f32, f32), f32, (f32, f32), f32) {
     let circle = json!({
         "type": "draw-shape", "shape": "ellipse", "position": {"x": 0, "y": 0},
         "radiusX": 0.5, "radiusY": 0.5,
@@ -5544,8 +6166,10 @@ fn radial_circle_centre_and_radii(scale: f32, group_at: Value) -> ((f32, f32), f
 
 #[test]
 fn radial_gradient_circle_under_scaled_group_shares_the_circle_transform() {
-    let (circle, circle_radius, centre, radius) =
-        radial_circle_centre_and_radii(60.0, json!({"x": 640.0 / TILE_WIDTH, "y": 400.0 / TILE_WIDTH}));
+    let (circle, circle_radius, centre, radius) = radial_circle_centre_and_radii(
+        60.0,
+        json!({"x": 640.0 / TILE_WIDTH, "y": 400.0 / TILE_WIDTH}),
+    );
     assert!((centre.0 - circle.0).abs() < 0.01 && (centre.1 - circle.1).abs() < 0.01);
     assert!((radius - circle_radius).abs() < 0.01);
 }
@@ -5592,7 +6216,14 @@ fn tw_scene(with_fx: bool, start_ms: i64) -> Value {
             "anchor": "top-left", "position": {"x": 0, "y": 0, "z": 4}, "width": 8, "height": 8, "fill": "#8a6a2c"}]});
     let fx = json!({"type": "draw-group", "id": "in:fx", "position": {"x": 0, "y": 0, "z": 7},
         "origin": "board:space", "items": [tw_fx_group(start_ms)]});
-    let mut props = origin_props(if with_fx { json!([terrain, fx]) } else { json!([terrain]) }, tw_origins());
+    let mut props = origin_props(
+        if with_fx {
+            json!([terrain, fx])
+        } else {
+            json!([terrain])
+        },
+        tw_origins(),
+    );
     props["width"] = json!(1280);
     props["height"] = json!(600);
     props
@@ -5605,14 +6236,16 @@ fn tw_fx_emitter_under_board_space_draws_at_its_start() {
     let start = 1_797_810_746_322_i64;
     let at = start as f64 + 100.0;
     let with = from_props_at(&tw_scene(true, start), at).expect("the scene with fx maps");
-    let without = from_props_at(&tw_scene(false, start), at).expect("control: the scene without fx maps");
+    let without =
+        from_props_at(&tw_scene(false, start), at).expect("control: the scene without fx maps");
     assert!(
         painted(&with) > painted(&without),
         "the fx group's particles are missing from the packet at startMs + 100 ms: {} bytes with fx, {} without",
         painted(&with),
         painted(&without)
     );
-    let later = from_props_at(&tw_scene(true, start), start as f64 + 5000.0).expect("control: the scene maps after the fx ended");
+    let later = from_props_at(&tw_scene(true, start), start as f64 + 5000.0)
+        .expect("control: the scene maps after the fx ended");
     assert_eq!(
         painted(&later),
         painted(&without),
