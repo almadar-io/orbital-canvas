@@ -22,30 +22,34 @@ fn find(item: &Value, id: &str, offset: [f64; 3], scale: f64) -> Option<[f64; 3]
     item.get("items")?.as_array()?.iter().find_map(|child| find(child, id, at, inner))
 }
 
-/// Where the scene `shown` puts `id`: a 2D drawable's `[x, y]` on the page before it scrolls, a 3D scene's figure at its
-/// world `[x, y, z]`, or, for the id of a `draw-scene3d`, its camera's eye and target. `None` when nothing has the id.
+/// `id` in the 3D scenes at or under `item`: a scene's own camera (eye, target), or a figure's place in its world.
+fn find_in_scenes(item: &Value, id: &str) -> Option<Vec<f64>> {
+    let Some(scene) = item.get("scene") else {
+        return item.get("items")?.as_array()?.iter().find_map(|child| find_in_scenes(child, id));
+    };
+    if item.get("id").and_then(Value::as_str) == Some(id) {
+        let camera = scene.get("camera")?;
+        return Some([point(camera, "pos")?, point(camera, "target")?].concat());
+    }
+    scene.get("drawables")?.as_array()?.iter().find_map(|d| find(d, id, [0.0; 3], 1.0)).map(Vec::from)
+}
+
+/// Where the scene `shown` puts `id`: a 3D scene's figure at its world `[x, y, z]`, for the id of a `draw-scene3d` its
+/// camera's eye and target (also when a group around it has the same id), or else a 2D drawable's `[x, y]` on the page
+/// before it scrolls. `None` when nothing has the id.
 pub fn drawn_at(shown: &SceneDoc, id: &str) -> Result<Option<Vec<f64>>, CanvasSceneError> {
     let root = shown.root();
-    let origins = resolve_origins(root)?;
     let listed = shown.drawables.iter().flat_map(|list| list.iter().map(|d| &**d));
     let kept = ["drawables", "children"].into_iter().filter_map(|key| root.get(key)?.as_array()).flatten();
-    for item in listed.chain(kept) {
-        let found = match item.get("scene") {
-            Some(scene) if item.get("id").and_then(Value::as_str) == Some(id) => scene
-                .get("camera")
-                .and_then(|camera| Some([point(camera, "pos")?, point(camera, "target")?].concat())),
-            Some(scene) => scene
-                .get("drawables")
-                .and_then(Value::as_array)
-                .and_then(|items| items.iter().find_map(|d| find(d, id, [0.0; 3], 1.0)))
-                .map(Vec::from),
-            None => {
-                let (offset, scale) = placement_of(item, &origins)?.map_or(((0.0, 0.0), 1.0), |p| (p.offset, p.scale));
-                find(item, id, [f64::from(offset.0), f64::from(offset.1), 0.0], f64::from(scale)).map(|at| at[..2].to_vec())
-            }
-        };
-        if found.is_some() {
-            return Ok(found);
+    let items: Vec<&Value> = listed.chain(kept).collect();
+    if let Some(at) = items.iter().find_map(|item| find_in_scenes(item, id)) {
+        return Ok(Some(at));
+    }
+    let origins = resolve_origins(root)?;
+    for item in items {
+        let (offset, scale) = placement_of(item, &origins)?.map_or(((0.0, 0.0), 1.0), |p| (p.offset, p.scale));
+        if let Some(at) = find(item, id, [f64::from(offset.0), f64::from(offset.1), 0.0], f64::from(scale)) {
+            return Ok(Some(at[..2].to_vec()));
         }
     }
     Ok(None)

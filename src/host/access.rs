@@ -160,6 +160,16 @@ mod drawn_tests {
     }
 
     #[test]
+    fn a_scene_inside_a_group_of_its_own_name_is_still_found() {
+        let mut held = page(4.0);
+        let scene = held["drawables"][1].take();
+        held["drawables"][1] = json!({"type": "draw-group", "id": "board3d", "position": {"x": 0, "y": 0}, "items": [scene]});
+        let mut host = SceneHost::new();
+        host.set_scene(held).unwrap();
+        assert_eq!(read(&host, "board3d:hero", "board3d"), json!({"figure": [4.0, 0.0, 2.0], "camera": [4.0, 9.0, 5.0, 4.0, 0.0, 0.0]}));
+    }
+
+    #[test]
     fn nothing_drawn_by_that_name_is_null() {
         let mut host = SceneHost::new();
         assert_eq!(read(&host, "board:a:hero", ""), json!({"figure": null, "camera": null}), "nothing is drawn yet");
