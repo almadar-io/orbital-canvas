@@ -216,6 +216,28 @@ fn with_a_budget_of_one_new_material_a_frame_the_second_appears_the_next_frame()
 }
 
 #[test]
+fn a_material_that_does_not_check_never_holds_the_budget_or_waits() {
+    let Some(mut r) = renderer() else { return };
+    let tinted = |body: &str, x: f32| {
+        let mut command = with_material(body);
+        if let DrawCommand::Sdf { rect, .. } = &mut command {
+            *rect = Rect { x, y: 0.0, w: 32.0, h: 64.0 };
+        }
+        command
+    };
+    let broken = tinted("fn other() -> f32 { return 1.0; }", 0.0);
+    let green = tinted("fn shade(px: Pixel) -> vec4<f32> { return vec4<f32>(0.0, 1.0, 0.0, 1.0); }", 32.0);
+    let frame = packet(vec![broken, green], 0.0, None);
+    r.set_new_materials_per_frame(Some(1));
+    for round in 0..2 {
+        let Some(rgba) = draw(&mut r, &frame, 64) else { return };
+        assert_eq!(px(&rgba, 64, 48, 32), [0, 255, 0, 255], "frame {round}: the good one is drawn");
+        assert!(!r.materials_pending(), "frame {round}: the refused one does not wait");
+        assert!(r.take_material_error().is_some(), "frame {round}: and is still told");
+    }
+}
+
+#[test]
 fn the_renderer_counts_the_material_pipelines_it_makes_and_not_the_ones_it_reuses() {
     let Some(mut r) = renderer() else { return };
     let tinted = |rgb: &str, x: f32| {

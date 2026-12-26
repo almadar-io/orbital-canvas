@@ -190,6 +190,7 @@ pub struct SceneHost {
     pub(crate) modifiers: [bool; 4],
     /// The page scroll of a canvas that declares `scroll`.
     pub(crate) page_scroll: PageScroll,
+    owed: frame::Owed,
 }
 
 impl Default for SceneHost {
@@ -274,17 +275,20 @@ impl SceneHost {
             pointer_kind: PointerKind::Mouse,
             modifiers: [false; 4],
             page_scroll: PageScroll::default(),
+            owed: frame::Owed::default(),
         }
     }
 
     /// Map the scene again when the asset cache moved on since it was mapped (a sprite or atlas
     /// that was in flight has landed). Every host calls this once per frame.
-    pub fn refresh_assets(&mut self) {
+    pub fn refresh_assets(&mut self) -> bool {
         let generation = asset::generation();
-        if generation != self.asset_generation {
+        let landed = generation != self.asset_generation;
+        if landed {
             self.asset_generation = generation;
             self.relayout();
         }
+        landed
     }
 
     /// Scenes read for what keeps them moving so far.
@@ -514,7 +518,10 @@ impl SceneHost {
                 }));
                 view.set_scene(scene);
             }
-            None => self.view3d = None,
+            None => {
+                self.view3d = None;
+                self.view3d_moving = false;
+            }
         }
         retire::retire(self.packet.replace(mapped.packet));
         self.packet_generation += 1;
@@ -614,6 +621,8 @@ mod scroll;
 pub use self::access::*;
 pub use self::audit::*;
 pub use self::canvas::*;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use self::frame::Owed;
 pub(crate) use self::events::queued_event;
 pub use orbital_core_base::canvas_wire::QueuedEvent;
 pub use self::pointer::*;

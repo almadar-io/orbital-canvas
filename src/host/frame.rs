@@ -2,7 +2,56 @@
 
 use super::*;
 
+/// What a web canvas still owes its page between ticks.
+#[derive(Debug, Default)]
+pub(crate) struct Owed {
+    moving: bool,
+    rendered: bool,
+}
+
+impl Owed {
+    /// Whether this tick draws for movement: it moves, or the last tick did and the settled state is not drawn yet
+    /// (an animation can end between two ticks of a hidden tab).
+    pub(crate) fn frame(&mut self, moving: bool) -> bool {
+        let owed = moving || self.moving;
+        self.moving = moving;
+        owed
+    }
+
+    pub(crate) fn rendered(&mut self) {
+        self.rendered = true;
+    }
+
+    /// `wait`, save right after a render: one more tick, since a following camera told the time that same instant has
+    /// not moved yet.
+    pub(crate) fn again(&mut self, wait: Option<f64>) -> Option<f64> {
+        if std::mem::take(&mut self.rendered) {
+            Some(0.0)
+        } else {
+            wait
+        }
+    }
+}
+
 impl SceneHost {
+    /// [`Self::wants_frames`] for a host that may stop ticking: also true once after movement ends.
+    pub fn frame_due(&mut self) -> bool {
+        let moving = self.moving();
+        let owed = self.owed.frame(moving);
+        owed || self.clocked_material_periods().any(|period| self.period_due(period))
+    }
+
+    /// The host drew the current frame.
+    pub fn rendered(&mut self) {
+        self.owed.rendered();
+    }
+
+    /// [`Self::next_frame_ms`] as asked after a tick: 0 once right after [`Self::rendered`].
+    pub fn again_ms(&mut self) -> Option<f64> {
+        let wait = self.next_frame_ms();
+        self.owed.again(wait)
+    }
+
     /// Hand the renderer the host's frame clock (ms, any monotonic origin) before a `render`. The
     /// first value is scene time zero.
     pub fn set_clock(&mut self, ms: f64) {
@@ -63,6 +112,22 @@ impl SceneHost {
     /// Whether the host should keep drawing frames: the scene is animated, or assets it asked for
     /// are still arriving. A static, settled scene needs no loop; a new scene or a resize wakes it.
     pub fn wants_frames(&self) -> bool {
+        self.moving() || self.clocked_material_periods().any(|period| self.period_due(period))
+    }
+
+    /// When a host with nothing written must call again, in ms from the clock last set: 0 the next animation frame,
+    /// more when only a paced material waits for its next period, `None` not until a write.
+    pub fn next_frame_ms(&self) -> Option<f64> {
+        if self.moving() {
+            return Some(0.0);
+        }
+        self.clocked_material_periods()
+            .map(|period| if period <= 0.0 { 0.0 } else { period - self.clock_ms.rem_euclid(period) })
+            .reduce(f64::min)
+    }
+
+    /// What wants a frame now, the clocked materials aside.
+    fn moving(&self) -> bool {
         self.view3d_moving
             || self.page_scroll.velocity != 0.0
             || self.scroll_report_pending()
@@ -73,7 +138,6 @@ impl SceneHost {
                     .as_ref()
                     .is_some_and(|p| p.epoch_live(self.epoch_clock_ms)))
             || (self.motion && (self.springs_moved || !self.springs.settled()))
-            || self.clocked_material_wants_frames()
             || (self.motion && self.epoch_clock_ms > 0.0 && !self.live_scenes3d.is_empty())
             || (self.motion
                 && self.epoch_clock_ms > 0.0
@@ -85,31 +149,28 @@ impl SceneHost {
     /// Whether a material that reads the clock (`live`, a live target, or an `anchor`) is drawn where it shows. On a
     /// canvas that scrolls as a page, a top-level rect is judged by its place against the view; anything the host
     /// cannot place that way (nested, another anchor, animated) counts wherever it is, as on a canvas with no scroll.
-    fn clocked_material_wants_frames(&self) -> bool {
-        if !self.motion {
-            return false;
-        }
-        if self.scene.is_none() {
-            return self.live_material;
-        }
+    fn clocked_material_periods(&self) -> impl Iterator<Item = f64> + '_ {
+        let unread = (self.motion && self.scene.is_none() && self.live_material).then_some(0.0);
+        let read = self.motion && self.scene.is_some();
         let view = self
             .scroll_declared()
             .map(|_| self.packet.as_ref().map_or(0.0, |p| p.height));
-        self.liveness
-            .materials
-            .iter()
-            .any(|&(live, anchored, rows, period)| {
-                let counts = live || (anchored && self.epoch_clock_ms > 0.0);
-                counts
-                    && self.period_due(period)
-                    && match (view, rows) {
+        unread.into_iter().chain(
+            self.liveness
+                .materials
+                .iter()
+                .filter_map(move |&(live, anchored, rows, period)| {
+                    let counts = read && (live || (anchored && self.epoch_clock_ms > 0.0));
+                    let shown = match (view, rows) {
                         (Some(height), Some((top, bottom, fixed))) => {
                             let offset = if fixed { 0.0 } else { self.page_scroll.offset };
                             bottom - offset > 0.0 && top - offset < height
                         }
                         _ => true,
-                    }
-            })
+                    };
+                    (counts && shown).then_some(period)
+                }),
+        )
     }
 
     /// The current packet as it draws at the clock's scene time.
@@ -656,6 +717,8 @@ mod landing_tests {
         assert!(host.springs.settled(), "it has arrived");
         assert!(host.wants_frames(), "the arrival itself is a movement nobody has drawn yet");
         host.set_clock(116.0);
+        // What another test landed meanwhile is not this scene's movement.
+        host.refresh_assets();
         assert!(!host.wants_frames(), "control: at rest it wants none");
     }
 }

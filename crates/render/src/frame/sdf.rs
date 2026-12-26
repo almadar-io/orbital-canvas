@@ -226,6 +226,8 @@ pub(crate) struct SdfPass {
     /// The material pipelines made since the frame began, held to the renderer's budget.
     made_this_frame: usize,
     made: u64,
+    /// Why each material that does not check was refused, so it is checked once and never waits for the budget.
+    refused: std::collections::HashMap<u64, String>,
     #[cfg(test)]
     aux_made: usize,
     #[cfg(test)]
@@ -367,6 +369,7 @@ impl SdfPass {
             frames_used: 0,
             made_this_frame: 0,
             made: 0,
+            refused: std::collections::HashMap::new(),
             #[cfg(test)]
             aux_made: 0,
             #[cfg(test)]
@@ -510,12 +513,18 @@ impl SdfPass {
         if self.pipelines.contains_key(&key) {
             return Ok(true);
         }
+        if let Some(reason) = self.refused.get(&key) {
+            return Err(reason.clone());
+        }
         if budget.is_some_and(|most| self.made_this_frame >= most) {
             return Ok(false);
         }
-        self.made_this_frame += 1;
         let wgsl = wgsl.ok_or_else(|| "sdf pipeline has no WGSL".to_string())?;
-        check_material(wgsl)?;
+        if let Err(reason) = check_material(wgsl) {
+            self.refused.insert(key, reason.clone());
+            return Err(reason);
+        }
+        self.made_this_frame += 1;
         self.made += 1;
         let pipeline = build_pipeline(
             device,

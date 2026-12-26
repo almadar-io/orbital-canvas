@@ -106,8 +106,20 @@ impl WebSceneCanvas {
     pub fn frame(&mut self, now_ms: f64, epoch_ms: f64) -> bool {
         self.host.set_clock(now_ms);
         self.host.set_epoch_clock(epoch_ms);
-        self.host.refresh_assets();
-        self.host.wants_frames() || self.renderer.materials_pending()
+        let landed = self.host.refresh_assets();
+        let due = self.host.frame_due();
+        landed || due || self.renderer.materials_pending()
+    }
+
+    /// When the page must call [`Self::frame`] again with nothing written ([`SceneHost::again_ms`]); asked after
+    /// the frame is drawn, since drawing can leave a pipeline or an asset outstanding.
+    pub fn again(&mut self) -> Option<f64> {
+        let wait = self.host.again_ms();
+        if self.renderer.materials_pending() {
+            Some(0.0)
+        } else {
+            wait
+        }
     }
 
     /// Material pipelines built so far: each is a shader compile on the GPU.
@@ -145,7 +157,8 @@ impl WebSceneCanvas {
             &self.queue,
             &mut self.probe,
         );
-        self.host
+        let drawn = self
+            .host
             .with_frame_packet(|packet| {
                 let start = probe.as_ref().map(|_| page_now());
                 let frame = surface.get_current_texture().map_err(|e| e.to_string())?;
@@ -175,7 +188,9 @@ impl WebSceneCanvas {
                     None => Ok(()),
                 }
             })
-            .unwrap_or(Ok(()))
+            .unwrap_or(Ok(()));
+        self.host.rendered();
+        drawn
     }
 
     /// A pointer event in CSS pixels (`touch-down`, `touch-move`, `touch-up`, `touch-cancel`, `wheel`, …) as

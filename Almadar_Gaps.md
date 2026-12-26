@@ -12,13 +12,31 @@ Every open gap this repo owns lives here. This file is the source of truth; the 
   Evidence: latent.
   Validate-preventable: no.
 
-Next code: `G-ORBITAL-GAME-RENDERER-050`
+Next code: `G-ORBITAL-GAME-RENDERER-053`
+
+- **G-ORBITAL-GAME-RENDERER-051** [mechanical] — An asset fetch that never answers keeps a canvas page asking for frames for ever. Owner: orbital-canvas (`src/host/frame.rs` `wants_frames` reads `asset::pending() > 0`; `crates/paint/src/load/asset.rs` fetch has no deadline). Symptom: the page keeps waking and painting while idle. Reproduction: by reading; serve one image URL that never answers. Prevention rung: (3) verifiers: a host test with a fetch that stays pending.
+  Pillar: none. Severity: medium.
+  Root cause: one-off.
+  Evidence: finding.
+  Validate-preventable: no.
+- **G-ORBITAL-GAME-RENDERER-052** [mechanical] — A canvas whose GPU device is lost is not redrawn until something writes to it. Owner: orbital-canvas (`src/web3d.rs` requests the device; no device-lost handler found by grep in canvas or the web renderer). Symptom: the canvas stays blank on an idle page. Reproduction: by reading; destroy the device on a still scene. Prevention rung: (3) verifiers: a test that drops the device.
+  Pillar: none. Severity: medium.
+  Root cause: one-off.
+  Evidence: finding.
+  Validate-preventable: no.
+
+- **G-ORBITAL-GAME-RENDERER-050** [mechanical] — The 2D text caret does not blink. Owner: orbital-canvas (canvas2d `editing.rs` 198). Reproduction: audit IDLECANVAS, by reading. Prevention rung: none.
+  Pillar: none. Severity: low.
+  Root cause: one-off.
+  Evidence: finding.
+  Validate-preventable: no.
 
 - **G-ORBITAL-GAME-RENDERER-049** [owner-decision] — Focus on a hidden control below the view of a canvas app does not bring it into view. Owner: orbital-canvas (`src/host/access.rs:261-267`: `access_action` only queues `accessEvent`; nothing moves the page offset). Symptom (code read, not measured in a browser): the only reveal is the browser's own scroll of the mirror box (`OrbitalSceneCanvas.tsx:723`, `overflow-hidden`), which drags the canvas with it and shows a shifted or blank picture. Owner call: the host scrolls to the focused node (a new behaviour; the shell's box becomes `overflow-clip`). Reproduce: Tab to a control below the view on a scrolling canvas page. Prevention rung: (3) a host test that focus moves the page offset.
   Pillar: none. Severity: medium.
   Root cause: one-off.
   Evidence: finding.
   Validate-preventable: no.
+  Also (SCROLLAWAY, by reading): focus the program moves itself (Tab handled by a keyMap) sends no accessEvent, so it is not revealed either.
 
 - **G-ORBITAL-GAME-RENDERER-044** [architectural] — A 3D frame's cost grows with everything in the scene, moving or not, seen or not. Owner: orbital-canvas. Occurrences: (1) `mesh_key` (`crates/render/src/scene3d/render/mod.rs`) hashes every point, normal, uv and index of every mesh on every frame to find its buffer: 20 still houses cost 1.5 ms a frame at 9,000 triangles each and 11.8 ms at 115,000; (2) `skin_mesh` (`crates/base/src/scene3d/skin.rs`, called from `paint/src/scene3d/gltf/mod.rs`) bends every body on the processor and each pose becomes a new vertex buffer kept 120 frames: 5 ms per update for 40 people; (3) nothing is skipped off screen, for colour or for shadow: a narrow view with half the houses out of sight costs the same; (4) no instancing: one draw per copy per pass. Symptom: 40 walking people and 60 houses run at 51 frames a second on a fast Mac (12.7 ms a frame plus 10 ms per pose update); a phone was not measured. Reproduction: serve `almadar-behaviors` `wahbo/organisms/wahbo-load.lolo` on port 4832, run `wahbo-load-e2e.lolo`, read the `perf.report` log lines. Status 2026-12-24: (1), (2) and (3) are fixed in the working tree, uncommitted, all six canvas suites green (40 people and 60 houses: processor 11.5 to 1.1 ms a frame, graphics chip 30.9 to 8.0 ms); work left: (4), not needed by today's numbers. Prevention rung: (3) verifiers: a frame-cost check on that load scene.
   Pillar: none. Severity: medium.

@@ -130,6 +130,9 @@ pub struct WebCanvas3D {
     webgpu: bool,
     node: Option<(serde_json::Value, SceneTheme)>,
     props: Option<crate::mappers::canvas3d_props::CanvasProps3D>,
+    /// The asset-cache generation the last frame saw; a later one maps the scene again.
+    asset_generation: u64,
+    owed: crate::host::Owed,
     /// The canvas clock: three's R3F clock starts at the first frame and runs from then on.
     origin_ms: Option<f64>,
     elapsed_ms: f64,
@@ -160,6 +163,8 @@ impl WebCanvas3D {
             webgpu: opened.webgpu,
             node: None,
             props: None,
+            asset_generation: crate::asset::generation(),
+            owed: Default::default(),
             origin_ms: None,
             elapsed_ms: 0.0,
             last_ms: None,
@@ -323,6 +328,7 @@ impl WebCanvas3D {
     }
 
     pub fn render(&mut self) -> Result<(), String> {
+        self.owed.rendered();
         let (Some(scene), Some(camera)) = (self.view.scene(), self.view.camera()) else {
             return Ok(());
         };
@@ -366,10 +372,21 @@ impl WebCanvas3D {
         self.epoch_ms = Some(epoch_ms);
         let animated =
             self.view.scene().is_some_and(|scene| scene.animated) && !self.reduced_motion;
-        if animated {
+        let generation = crate::asset::generation();
+        let landed = generation != self.asset_generation;
+        self.asset_generation = generation;
+        if animated || landed {
             self.remap()?;
         }
-        Ok(self.view.advance(dt) || animated)
+        let moving = self.view.advance(dt) || animated;
+        Ok(self.owed.frame(moving) || landed)
+    }
+
+    /// `Some(0)` right after a render, and while an asset is on its way or has landed unseen: the page must call
+    /// [`Self::frame`] again with nothing written.
+    pub fn again(&mut self) -> Option<f64> {
+        let loading = crate::asset::pending() > 0 || crate::asset::generation() != self.asset_generation;
+        self.owed.again(loading.then_some(0.0))
     }
 
     pub fn pointer_down(&mut self, id: i32, x: f32, y: f32, button: Button, touch: bool) {

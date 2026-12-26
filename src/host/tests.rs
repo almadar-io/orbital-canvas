@@ -1336,6 +1336,97 @@ fn a_live_material_at_a_declared_rate_asks_for_frames_only_at_that_rate() {
 }
 
 #[test]
+fn a_paced_material_names_its_next_frame_and_a_resting_scene_needs_none() {
+    let _assets = hold_assets();
+    let mut paced = SceneHost::new();
+    paced.set_scene(live_at_rate(Some(15.0))).unwrap();
+    paced.set_clock(1010.0);
+    paced.set_clock(1020.0);
+    assert!(!paced.wants_frames(), "edge: between periods nothing is painted");
+    let wait = paced.next_frame_ms().expect("and the clock must go on");
+    assert!((wait - (16.0 * 1000.0 / 15.0 - 1020.0)).abs() < 1e-6, "{wait}");
+    paced.set_clock(1020.0 + wait + 0.001);
+    assert!(paced.wants_frames(), "on time it paints");
+
+    let mut every = SceneHost::new();
+    every.set_scene(live_at_rate(None)).unwrap();
+    every.set_clock(1000.0);
+    assert_eq!(every.next_frame_ms(), Some(0.0), "control: without a rate, the next frame");
+
+    let mut still = SceneHost::new();
+    still.set_scene(serde_json::json!({"type": "canvas", "mode": "2d", "projection": "free", "scale": 1.0,
+        "drawables": [{"type": "draw-shape", "id": "s", "shape": "rect", "position": {"x": 0, "y": 0}, "width": 10, "height": 10}]})).unwrap();
+    still.set_clock(1000.0);
+    assert_eq!(still.next_frame_ms(), None, "control: nothing to wait for");
+    for later in [1016.0, 2000.0, 3_600_000.0] {
+        still.set_clock(later);
+        assert!(!still.wants_frames(), "a host that stopped ticking missed nothing at {later}");
+    }
+}
+
+#[test]
+fn a_clock_that_jumps_past_the_end_still_draws_the_settled_frame_once() {
+    let _assets = hold_assets();
+    use crate::mappers::emitter::fixtures::emitter;
+    let mut burst = SceneHost::new();
+    burst.set_epoch_clock(5400.0);
+    burst
+        .set_scene(serde_json::json!({"type": "canvas", "mode": "2d", "projection": "free", "scale": 1.0,
+            "drawables": [emitter(serde_json::json!({"rate": 0, "burst": 4, "startMs": 5000}))]}))
+        .unwrap();
+    burst.set_clock(1000.0);
+    assert!(burst.frame_due(), "the burst lives");
+    burst.set_clock(60_000.0);
+    burst.set_epoch_clock(64_400.0);
+    assert!(burst.frame_due(), "it ended between the ticks: its settled frame");
+    assert!(!burst.frame_due(), "once");
+
+    let mut still = SceneHost::new();
+    still.set_scene(serde_json::json!({"type": "canvas", "mode": "2d", "projection": "free", "scale": 1.0,
+        "drawables": [{"type": "draw-shape", "id": "s", "shape": "rect", "position": {"x": 0, "y": 0}, "width": 10, "height": 10}]})).unwrap();
+    still.set_clock(1000.0);
+    assert!(!still.frame_due(), "control: a scene that never moved");
+}
+
+#[test]
+fn a_rendered_host_asks_for_one_more_tick() {
+    let _assets = hold_assets();
+    let mut still = SceneHost::new();
+    still.refresh_assets();
+    assert_eq!(still.again_ms(), None, "control: nothing drawn, nothing owed");
+    still.rendered();
+    assert_eq!(still.again_ms(), Some(0.0));
+    assert_eq!(still.again_ms(), None);
+}
+
+#[test]
+fn a_flat_scene_that_replaces_a_moving_3d_view_goes_to_sleep() {
+    let _assets = hold_assets();
+    let mut host = SceneHost::new();
+    host.set_scene(board_3d()).unwrap();
+    host.set_clock(1000.0);
+    host.zoom(0.5, 10.0, 10.0);
+    assert_eq!(host.next_frame_ms(), Some(0.0), "control: the camera moves");
+    host.set_scene(serde_json::json!({"type": "canvas", "mode": "2d", "projection": "free", "scale": 1.0,
+        "drawables": [{"type": "draw-shape", "id": "s", "shape": "rect", "position": {"x": 0, "y": 0}, "width": 10, "height": 10}]})).unwrap();
+    host.refresh_assets();
+    host.set_clock(1016.0);
+    assert_eq!(host.next_frame_ms(), None);
+}
+
+#[test]
+fn an_asset_that_lands_is_answered_once() {
+    let _assets = hold_assets();
+    let mut r = SceneHost::new();
+    r.set_scene(live_at_rate(None)).unwrap();
+    r.refresh_assets();
+    assert!(!r.refresh_assets(), "control: nothing landed");
+    asset::register_asset("test://landed", std::sync::Arc::from(vec![0u8]), None);
+    assert!(r.refresh_assets());
+    assert!(!r.refresh_assets());
+}
+
+#[test]
 fn a_material_rate_that_is_not_a_positive_number_is_refused() {
     for bad in [0.0, -5.0] {
         let err = SceneHost::new().set_scene(live_at_rate(Some(bad))).unwrap_err();
@@ -3853,6 +3944,7 @@ mod embedded_scene3d {
 
     #[test]
     fn a_tinted_icon_paints_in_the_tint_through_the_host() {
+    let _assets = hold_assets();
         let Ok(mut canvas) = Canvas::new_headless() else {
             return;
         };
@@ -4930,6 +5022,7 @@ fn target_and_sprite(host: &SceneHost) -> (serde_json::Value, serde_json::Value)
 #[test]
 fn a_target_in_a_camera_origin_keeps_its_contents_while_the_camera_pans_and_only_its_sprite_moves()
 {
+    let _assets = hold_assets();
     let mut host = SceneHost::new();
     host.set_scene(chunk_in_view(100.0)).unwrap();
     let (before, sprite_before) = target_and_sprite(&host);
@@ -5073,6 +5166,7 @@ fn control_a_scene_without_an_assets_event_reports_no_images() {
 
 #[test]
 fn a_wall_clock_epoch_steps_a_sheet_sprite_in_the_host() {
+    let _assets = hold_assets();
     let Ok(mut canvas) = Canvas::new_headless() else { return };
     canvas.set_motion(true);
     canvas.set_viewport(32, 32);
@@ -5132,6 +5226,7 @@ fn sprite_src_x(commands: &[DrawCommand]) -> Option<f32> {
 
 #[test]
 fn a_kept_scene_plays_a_sheet_sprite_animation() {
+    let _assets = hold_assets();
     use orbital_core_base::value::Value as K;
     let Ok(mut canvas) = Canvas::new_headless() else { return };
     canvas.set_motion(true);
@@ -5180,6 +5275,7 @@ fn a_kept_scene_plays_a_sheet_sprite_animation() {
 
 #[test]
 fn a_lone_sprite_epoch_animation_plays_through_the_host_frame() {
+    let _assets = hold_assets();
     let Ok(mut canvas) = Canvas::new_headless() else { return };
     canvas.set_motion(true);
     canvas.set_viewport(32, 32);
@@ -5214,6 +5310,7 @@ fn a_lone_sprite_epoch_animation_plays_through_the_host_frame() {
 
 #[test]
 fn a_clipped_sheet_sprite_animation_survives_the_scroll_frames_view_cut() {
+    let _assets = hold_assets();
     let Ok(mut canvas) = Canvas::new_headless() else { return };
     canvas.set_motion(true);
     canvas.set_viewport(32, 32);
