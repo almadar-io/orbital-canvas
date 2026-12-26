@@ -361,6 +361,29 @@ pub fn plane(width: f32, height: f32) -> Result<MeshData, GeometryError> {
     })
 }
 
+/// A square cloth of `sides` by `sides` quads facing up (+Y), corners row by row along X, rows along Z, from -0.5 to
+/// 0.5: the shape whose corners a program moves.
+pub fn sheet(sides: usize) -> Result<MeshData, GeometryError> {
+    let n = sides.max(1);
+    let mut mesh = MeshData::default();
+    for z in 0..=n {
+        for x in 0..=n {
+            let (u, v) = (x as f32 / n as f32, z as f32 / n as f32);
+            mesh.positions.push([u - 0.5, 0.0, v - 0.5]);
+            mesh.normals.push([0.0, 1.0, 0.0]);
+            mesh.uvs.push([u, 1.0 - v]);
+        }
+    }
+    let row = n as u32 + 1;
+    for z in 0..n as u32 {
+        for x in 0..n as u32 {
+            let a = z * row + x;
+            mesh.indices.extend([a, a + row, a + 1, a + 1, a + row, a + row + 1]);
+        }
+    }
+    Ok(mesh)
+}
+
 /// three.js `CircleGeometry(radius, segments)`: in XY, facing +Z.
 pub fn circle(radius: f32, segments: usize) -> Result<MeshData, GeometryError> {
     finite_positive(&[(radius, "radius")])?;

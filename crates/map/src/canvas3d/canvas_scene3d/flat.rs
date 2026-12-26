@@ -114,6 +114,8 @@ impl Outline {
             id,
             glow: None,
             bones: None,
+            copies: None,
+            points: None,
         }
     }
 }
@@ -187,6 +189,8 @@ pub(super) fn flat_instance(
         id,
         glow: None,
         bones: None,
+        copies: None,
+        points: None,
     }
 }
 
@@ -370,6 +374,8 @@ impl Walk<'_> {
             id: self.pick_id.clone(),
             glow: None,
             bones: None,
+            copies: None,
+            points: None,
         });
         Ok(())
     }

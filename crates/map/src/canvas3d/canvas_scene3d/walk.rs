@@ -134,6 +134,8 @@ pub(super) const MESH_KEYS: &[&str] = &[
     "receiveShadow",
     "animation",
     "opacity",
+    "copies",
+    "points",
 ];
 
 pub(super) const GROUP_KEYS: &[&str] = &[
@@ -335,6 +337,17 @@ impl Walk<'_> {
         check_keys(f, MESH_KEYS, path)?;
         let outline = outline(f, path, self.theme)?;
         let world = place.world(required_pos(f, path)?);
+        let (copies, points) = (
+            super::models::copy_source(f, path)?,
+            super::models::span(f, path, "points", &[])?,
+        );
+        self.animated |= copies.is_some() || points.is_some();
+        if copies.is_some() && points.is_some() {
+            return Err(bad(&join(path, "points"), "a mesh has either copies or points"));
+        }
+        if (copies.is_some() || points.is_some()) && outline.is_some() {
+            return Err(bad(&join(path, "outline"), "a mesh a program moves has no outline"));
+        }
         let shape = match present(f, "shape") {
             None => "box",
             Some(v) => v
@@ -347,6 +360,7 @@ impl Walk<'_> {
             "capsule" | "cone" => &["radius", "height", "segments"],
             "cylinder" => &["radius", "radiusTop", "radiusBottom", "height", "segments"],
             "torus" => &["radius", "tube", "segments"],
+            "plane" if points.is_some() => &["width", "depth", "segments"],
             "plane" => &["width", "depth"],
             "polyhedron" => &[],
             _ => {
@@ -379,6 +393,12 @@ impl Walk<'_> {
                 format!(
                     "only a polyhedron is skinned; shape is `{shape}` (the three host ignores it)"
                 ),
+            ));
+        }
+        if points.is_some() && !matches!(shape, "polyhedron" | "plane") {
+            return Err(bad(
+                &join(path, "points"),
+                format!("only a polyhedron or a plane has points; shape is `{shape}`"),
             ));
         }
         if shape == "polyhedron" && present(f, "skin").is_some() {
@@ -477,6 +497,15 @@ impl Walk<'_> {
                     Some((r + tube) * 2.0),
                 )
             }
+            // A program places these corners itself, row by row along x and then z, with y up: nothing lays them down.
+            "plane" if points.is_some() => {
+                let sides = js_round(dim("segments", 24.0)?).clamp(1.0, 255.0) as usize;
+                (
+                    geo("sheet", &[sides as f32], &|| geometry::sheet(sides))?,
+                    0.0,
+                    None,
+                )
+            }
             "plane" => (
                 geo("plane", &[w as f32, d as f32], &|| {
                     geometry::plane(w as f32, d as f32)
@@ -509,7 +538,7 @@ impl Walk<'_> {
         let state = animated.as_ref().and_then(|(_, state)| state.as_ref());
         let [ax, ay, az] = state.map_or([0.0; 3], |s| s.rotate);
         // three's GROUND_ROTATION lays plane and circle flat; it adds to the authored Euler angles.
-        let ground = if matches!(shape, "plane" | "circle") {
+        let ground = if matches!(shape, "plane" | "circle") && points.is_none() {
             -FRAC_PI_2
         } else {
             0.0
@@ -628,6 +657,8 @@ impl Walk<'_> {
             id: self.pick_id.clone(),
             glow: None,
             bones: None,
+            copies,
+            points,
         });
         if let (Some(o), Some((mesh, at))) = (outline, hull) {
             self.meshes

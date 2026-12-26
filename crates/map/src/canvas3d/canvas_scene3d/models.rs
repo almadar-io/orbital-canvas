@@ -121,6 +121,8 @@ impl Walk<'_> {
             id: self.pick_id.clone(),
             glow: None,
             bones: None,
+            copies: None,
+            points: None,
         });
         let skinned = self.meshes.len() - 1;
         // three draws no hull on a skinned mesh; ours is the posed surface pushed out along its normals
@@ -303,6 +305,7 @@ impl Walk<'_> {
         };
         let tint = opt_rgb(f, "tint", path)?.unwrap_or([1.0; 3]);
         let bones = bone_source(f, path)?;
+        self.animated |= bones.is_some();
         let at = parent * DMat4::from_translation(place.world(required_pos(f, path)?));
 
         let model = match model_state(url)
@@ -439,6 +442,8 @@ impl Walk<'_> {
             id: self.pick_id.clone(),
             glow: None,
             bones: None,
+            copies: None,
+            points: None,
         });
         Ok(())
     }
@@ -553,6 +558,8 @@ impl Walk<'_> {
                 id: self.pick_id.clone(),
                 glow: None,
                 bones: None,
+                copies: None,
+                points: None,
             });
         }
         Ok(())
@@ -780,23 +787,51 @@ pub(super) fn polyhedron(
 }
 
 /// A model sprite's `bones`: the GPU buffer handle and the byte offset its bone matrices start at.
-fn bone_source(f: &Fields, path: &str) -> Result<Option<orbital_canvas_base::scene3d::BoneSource>, CanvasSceneError> {
-    let field = join(path, "bones");
-    let Some(bones) = opt_object(f, "bones", path)? else {
+fn bone_source(f: &Fields, path: &str) -> Result<Option<BoneSource>, CanvasSceneError> {
+    span(f, path, "bones", &[])
+}
+
+/// A mesh's `copies`: where the copies start and how many there are.
+pub(super) fn copy_source(f: &Fields, path: &str) -> Result<Option<CopySource>, CanvasSceneError> {
+    let Some(at) = span(f, path, "copies", &["count"])? else {
         return Ok(None);
     };
-    check_keys(bones, &["buffer", "offset"], &field)?;
-    let handle = present(bones, "buffer");
+    let field = join(path, "copies");
+    let count_field = join(&field, "count");
+    let count = opt_object(f, "copies", path)?
+        .map(|c| opt_number(c, "count", &field))
+        .transpose()?
+        .flatten()
+        .ok_or_else(|| bad(&count_field, "is required"))?;
+    if count < 0.0 || count.fract() != 0.0 || count > f64::from(u32::MAX) {
+        return Err(bad(&count_field, format!("{count} is not a whole number, 0 or more")));
+    }
+    Ok(Some(CopySource { at, count: count as u32 }))
+}
+
+/// The field `key`, `{ buffer, offset }`: a GPU buffer handle and the byte offset its blocks start at.
+pub(super) fn span(
+    f: &Fields,
+    path: &str,
+    key: &str,
+    more: &[&str],
+) -> Result<Option<BoneSource>, CanvasSceneError> {
+    let field = join(path, key);
+    let Some(source) = opt_object(f, key, path)? else {
+        return Ok(None);
+    };
+    check_keys(source, &[&["buffer", "offset"], more].concat(), &field)?;
+    let handle = present(source, "buffer");
     let word = |key: &str| handle.and_then(|h| h.get(key)).and_then(Value::as_u64);
     let (Some(id), Some(device)) = (word("id"), word("device")) else {
         return Err(bad(&join(&field, "buffer"), "not a GpuBuffer handle"));
     };
     let offset_field = join(&field, "offset");
-    let offset = opt_number(bones, "offset", &field)?.ok_or_else(|| bad(&offset_field, "is required"))?;
+    let offset = opt_number(source, "offset", &field)?.ok_or_else(|| bad(&offset_field, "is required"))?;
     if offset < 0.0 || offset.fract() != 0.0 || offset % 4.0 != 0.0 {
         return Err(bad(&offset_field, format!("{offset} is not a whole number of bytes, 0 or more, divisible by 4")));
     }
-    Ok(Some(orbital_canvas_base::scene3d::BoneSource { id, device, offset: offset as u64 }))
+    Ok(Some(BoneSource { id, device, offset: offset as u64 }))
 }
 
 /// The drawables one bone of a model carries.

@@ -1960,3 +1960,36 @@ fn a_held_drawable_is_walked_once_and_every_scene_naming_it_draws_as_one_carryin
     let refused = draw(&canvas(json!([named(3)]))).unwrap_err().to_string();
     assert!(refused.contains("held drawable 3"), "one the canvas does not hold is refused by name: {refused}");
 }
+
+#[test]
+fn a_mesh_takes_its_copies_or_its_points_from_a_program() {
+    let buffer = json!({"id": 7, "device": 1});
+    let cube = |extra: Value| {
+        let mut mesh = json!({"type": "draw-mesh", "shape": "box", "position": {"x": 0, "y": 0}});
+        mesh.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        scene(json!({"drawables": [mesh]}))
+    };
+    let made = cube(json!({"copies": {"buffer": buffer, "offset": 64, "count": 5000}})).unwrap();
+    let copies = made.meshes[0].copies.unwrap();
+    assert_eq!((copies.at.id, copies.at.offset, copies.count), (7, 64, 5000));
+    assert!(made.animated, "the program moves the copies while the scene stays as declared");
+    assert!(!cube(json!({})).unwrap().animated, "control");
+    let sheet = json!({"shape": "polyhedron", "vertices": [[0, 0, 0], [1, 0, 0], [0, 1, 0]], "faces": [[0, 1, 2]],
+        "points": {"buffer": buffer, "offset": 0}});
+    assert_eq!(cube(sheet).unwrap().meshes[0].points.unwrap().id, 7);
+    let cloth = cube(json!({"shape": "plane", "segments": 127, "points": {"buffer": buffer, "offset": 0}})).unwrap();
+    let (mesh, up) = (&cloth.meshes[0].mesh, &cloth.meshes[0].transform);
+    assert_eq!((mesh.positions.len(), mesh.indices.len()), (128 * 128, 127 * 127 * 6));
+    assert!((up[5] - 1.0).abs() < 1e-6, "the program's y stays up: {up:?}");
+    for (extra, field) in [
+        (json!({"copies": {"buffer": buffer, "offset": 64}}), "copies.count"),
+        (json!({"copies": {"buffer": buffer, "offset": 2, "count": 1}}), "copies.offset"),
+        (json!({"copies": {"buffer": {}, "offset": 0, "count": 1}}), "copies.buffer"),
+        (json!({"points": {"buffer": buffer, "offset": 0}}), "points"),
+        (json!({"shape": "plane", "segments": 8}), "segments"),
+        (json!({"copies": {"buffer": buffer, "offset": 0, "count": 1}, "outline": {"color": "#fff", "width": 0.1}}), "outline"),
+    ] {
+        let refused = cube(extra).unwrap_err();
+        assert!(format!("{refused:?}").contains(field), "{field}: {refused:?}");
+    }
+}

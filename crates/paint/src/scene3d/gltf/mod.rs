@@ -854,6 +854,8 @@ impl Model {
                     id: None,
                     glow: None,
                     bones: None,
+                    copies: None,
+                    points: None,
                 });
             }
         }

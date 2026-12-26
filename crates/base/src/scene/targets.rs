@@ -104,17 +104,22 @@ pub fn reads(commands: &[DrawCommand]) -> BTreeSet<String> {
     ids
 }
 
-/// Whether anything in `commands` reads the clock through a live material.
+/// Whether what `commands` draw follows the clock: through a live material, or through a 3D mesh that a program moves
+/// in its own memory, which the commands never show.
 pub fn has_live_material(commands: &[DrawCommand]) -> bool {
     let mut live = false;
-    visit(commands, false, &mut |command| {
-        if let DrawCommand::Sdf {
+    visit(commands, false, &mut |command| match command {
+        DrawCommand::Sdf {
             material: Some(material),
             ..
-        } = command
-        {
-            live |= material.live;
+        } => live |= material.live,
+        DrawCommand::Scene3D { scene } => {
+            live |= scene
+                .meshes
+                .iter()
+                .any(|m| m.bones.is_some() || m.copies.is_some() || m.points.is_some())
         }
+        _ => {}
     });
     live
 }
@@ -197,13 +202,13 @@ fn hash_scene3d(scene: &crate::scene3d::Scene3D, state: &mut impl Hasher) -> ser
         &mut StreamHash(state, false),
     )?;
     for instance in meshes {
-        let crate::scene3d::MeshInstance { mesh, pose, transform, material, cast_shadow, receive_shadow, id, glow, bones } = instance;
+        let crate::scene3d::MeshInstance { mesh, pose, transform, material, cast_shadow, receive_shadow, id, glow, bones, copies, points } = instance;
         (HASH_LIST, mesh.key(), pose.len()).hash(state);
         for bone in pose {
             state.write(bytemuck::cast_slice(&bone.to_cols_array()));
         }
         serde::Serialize::serialize(
-            &(transform, material, cast_shadow, receive_shadow, id, glow, bones),
+            &(transform, material, cast_shadow, receive_shadow, id, glow, bones, copies, points),
             &mut StreamHash(state, false),
         )?;
     }
@@ -840,6 +845,8 @@ mod tests {
                         id: None,
                         glow: None,
                         bones: None,
+                        copies: None,
+                        points: None,
                     }],
                     grid: None,
                     interaction: Interaction::default(),
@@ -861,6 +868,19 @@ mod tests {
         assert_ne!(key(scene(0, 0.5, 5.0)), key(scene(1, 0.5, 5.0)), "a one-ulp vertex change");
         assert_ne!(key(scene(0, 0.5, 5.0)), key(scene(0, 0.6, 5.0)), "a material change");
         assert_ne!(key(scene(0, 0.5, 5.0)), key(scene(0, 0.5, 6.0)), "control: a camera change");
+        // A program fills the memory while the scene stays as declared: only the clock tells that it moved.
+        let live = |change: fn(&mut MeshInstance)| {
+            let mut command = scene(0, 0.5, 3.0);
+            if let DrawCommand::Scene3D { scene } = &mut command {
+                change(&mut scene.meshes[0]);
+            }
+            has_live_material(&[command])
+        };
+        const AT: BoneSource = BoneSource { id: 7, device: 1, offset: 0 };
+        assert!(live(|m| m.bones = Some(AT)));
+        assert!(live(|m| m.points = Some(AT)));
+        assert!(live(|m| m.copies = Some(CopySource { at: AT, count: 3 })));
+        assert!(!live(|_| {}), "control: a scene no program moves keeps its picture");
     }
 
     #[test]

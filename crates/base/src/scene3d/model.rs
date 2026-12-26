@@ -237,6 +237,22 @@ pub struct MeshInstance {
     /// Bone matrices on the graphics card that replace `pose` when drawn; `pose` still serves bounds and sorting.
     #[serde(default)]
     pub bones: Option<BoneSource>,
+    /// Places on the graphics card the mesh is drawn at, once per copy.
+    #[serde(default)]
+    pub copies: Option<CopySource>,
+    /// Vertices on the graphics card that replace the mesh's own positions and normals: per vertex 32 bytes, position
+    /// xyz and normal xyz, each padded to four floats. The last float may hold a colour that multiplies the material's,
+    /// as 1 + red + 256 green + 65536 blue in whole steps of 255; 0 is no colour.
+    #[serde(default)]
+    pub points: Option<BoneSource>,
+}
+
+/// Where a GPU buffer holds one 64-byte block per copy: three rows of a 3x4 matrix in the mesh's own space, then a
+/// colour (rgba) that multiplies the material's. A copy with a zero matrix is not seen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct CopySource {
+    pub at: BoneSource,
+    pub count: u32,
 }
 
 /// Where a GPU buffer holds one 48-byte block (three rows of a 3x4 matrix) per joint of the skin, from `offset`.

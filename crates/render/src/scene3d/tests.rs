@@ -55,6 +55,8 @@ fn instance(mesh: MeshData, transform: Mat4, material: Material) -> MeshInstance
         id: None,
         glow: None,
         bones: None,
+        copies: None,
+        points: None,
     }
 }
 

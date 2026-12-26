@@ -33,8 +33,8 @@ fn fs_surface(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0)
   px.uv = in.uv;
   px.time = frame.clock.x;
   px.since = object.physical.w;
-  px.color = object.color;
-  px.emissive = object.emissive.rgb;
+  px.color = object.color * in.tint;
+  px.emissive = object.emissive.rgb * in.tint.rgb;
   px.a = object.custom_a;
   px.b = object.custom_b;
   let c = shade(px);

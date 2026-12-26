@@ -3683,6 +3683,34 @@ mod embedded_scene3d {
     }
 
     #[test]
+    fn a_scene_a_program_moves_asks_for_frames_also_after_the_page_is_told_again() {
+        let fed = |count: u32| {
+            let mut tree = node(false);
+            let mesh = &mut tree["drawables"][0]["scene"]["drawables"][0];
+            mesh["pivot"] = serde_json::json!("center");
+            mesh["copies"] = serde_json::json!({"buffer": {"id": 7, "device": 1}, "offset": 0, "count": count});
+            tree
+        };
+        let mut plain = host(false);
+        plain.set_epoch_clock(1000.0);
+        for count in [2, 2, 3] {
+            plain.set_scene(fed(count)).unwrap();
+            plain.refresh_assets();
+            assert!(plain.wants_frames(), "{count} copies move while the page rests");
+        }
+        let mut kernel = host(false);
+        kernel.set_epoch_clock(1000.0);
+        for count in [2, 2, 3] {
+            let mut props = fed(count);
+            props.as_object_mut().unwrap().remove("type");
+            let props = orbital_core_base::json_value::from_json_value(&props).unwrap();
+            kernel.set_scene_kernel("canvas", &props, None).unwrap();
+            kernel.refresh_assets();
+            assert!(kernel.wants_frames(), "{count} copies move, told as kernel values");
+        }
+    }
+
+    #[test]
     fn the_host_paints_the_embedded_scene_inside_its_rect_and_scroll_moves_it() {
         let Ok(mut canvas) = Canvas::new_headless() else {
             return;

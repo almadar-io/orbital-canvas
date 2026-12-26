@@ -59,6 +59,27 @@ struct VertexOut {
   @location(2) uv: vec2<f32>,
   @location(3) shadow_coord: vec4<f32>,
   @location(4) local: vec3<f32>,
+  @location(5) tint: vec4<f32>,
+};
+
+// one copy of a mesh: three rows of its place in the mesh's own space, and its colour
+struct CopyIn {
+  @location(0) position: vec3<f32>,
+  @location(1) normal: vec3<f32>,
+  @location(2) uv: vec2<f32>,
+  @location(5) row_x: vec4<f32>,
+  @location(6) row_y: vec4<f32>,
+  @location(7) row_z: vec4<f32>,
+  @location(8) tint: vec4<f32>,
+};
+
+// a vertex whose place and normal a program wrote
+struct PointIn {
+  @location(0) position: vec3<f32>,
+  @location(1) normal: vec3<f32>,
+  @location(2) uv: vec2<f32>,
+  @location(5) moved: vec4<f32>,
+  @location(6) facing: vec4<f32>,
 };
 
 // drei's Billboard: the camera's rotation with the object's own origin and scale
@@ -110,12 +131,43 @@ fn vs_skinned(in: SkinnedIn) -> VertexOut {
   return placed(bent);
 }
 
+fn copied(in: CopyIn, v: vec4<f32>) -> vec3<f32> {
+  return vec3<f32>(dot(in.row_x, v), dot(in.row_y, v), dot(in.row_z, v));
+}
+
+@vertex
+fn vs_copies(in: CopyIn) -> VertexOut {
+  var one: VertexIn;
+  one.position = copied(in, vec4<f32>(in.position, 1.0));
+  one.normal = copied(in, vec4<f32>(in.normal, 0.0));
+  one.uv = in.uv;
+  var out = placed(one);
+  out.tint = in.tint;
+  return out;
+}
+
+@vertex
+fn vs_points(in: PointIn) -> VertexOut {
+  var one: VertexIn;
+  one.position = in.moved.xyz;
+  one.normal = in.facing.xyz;
+  one.uv = in.uv;
+  var out = placed(one);
+  // a colour travels as one whole number, 1 + red + 256 green + 65536 blue; 0 leaves the material as it is
+  if (in.facing.w >= 1.0) {
+    let c = u32(in.facing.w) - 1u;
+    out.tint = vec4<f32>(vec3<f32>(vec3<u32>(c & 255u, (c >> 8u) & 255u, (c >> 16u) & 255u)) / 255.0, 1.0);
+  }
+  return out;
+}
+
 fn placed(in: VertexIn) -> VertexOut {
   let local = local_position(in.position);
   let world = world_position(local);
   let normal = world_normal(in.normal);
   var out: VertexOut;
   out.local = local;
+  out.tint = vec4<f32>(1.0);
   out.clip = frame.view_proj * world;
   out.world = world.xyz;
   out.normal = normal;
@@ -132,6 +184,16 @@ fn vs_shadow(in: VertexIn) -> @builtin(position) vec4<f32> {
 @vertex
 fn vs_shadow_skinned(in: SkinnedIn) -> @builtin(position) vec4<f32> {
   return frame.light_view_proj * world_position(posed(vec4<f32>(in.position, 1.0), in.joints, in.weights));
+}
+
+@vertex
+fn vs_shadow_copies(in: CopyIn) -> @builtin(position) vec4<f32> {
+  return frame.light_view_proj * world_position(copied(in, vec4<f32>(in.position, 1.0)));
+}
+
+@vertex
+fn vs_shadow_points(in: PointIn) -> @builtin(position) vec4<f32> {
+  return frame.light_view_proj * world_position(in.moved.xyz);
 }
 
 fn shadow_factor(coord: vec4<f32>) -> f32 {
@@ -234,7 +296,7 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
   let normal_texel = textureSample(normal_map, color_sampler, in.uv).xyz;
   let surface_texel = select(vec2<f32>(1.0), textureSample(surface_map, color_sampler, in.uv).gb, (flags & FLAG_SURFACE_MAP) != 0u);
   let roughness = ibl_material_roughness(object.params.y * surface_texel.x, select(normalize(in.normal), normalize(face), flat_shaded));
-  let base = object.color * select(vec4<f32>(1.0), texel, (flags & FLAG_MAP) != 0u);
+  let base = object.color * in.tint * select(vec4<f32>(1.0), texel, (flags & FLAG_MAP) != 0u);
   let kind = u32(object.params.z);
   if (kind == 0u || kind == 4u) {
     if ((flags & FLAG_CUTOUT) != 0u && base.a < ALPHA_TEST) {
@@ -318,5 +380,5 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
     diffuse = mix(diffuse, t.rgb, transmission);
     alpha = base.a * mix(1.0, t.a, transmission);
   }
-  return fogged(finish(diffuse + spec + object.emissive.rgb, alpha), in.world, (flags & FLAG_ADDITIVE) != 0u);
+  return fogged(finish(diffuse + spec + object.emissive.rgb * in.tint.rgb, alpha), in.world, (flags & FLAG_ADDITIVE) != 0u);
 }

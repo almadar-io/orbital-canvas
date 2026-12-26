@@ -271,9 +271,10 @@ fn paint_scene3d(
     Ok(Some(picker))
 }
 
-/// Whether a drawable's `scene` plays by itself: a mesh or group `animation`, a shader material, or an fx layer.
+/// Whether a drawable's `scene` plays by itself: a mesh or group `animation`, a shader material, an fx layer, or
+/// memory that a program fills.
 pub(super) fn scene_moves(scene: &Value) -> bool {
-    crate::canvas_scene3d::drawable_moves(scene)
+    crate::canvas_scene3d::drawable_moves(scene) || crate::canvas_scene3d::program_moves(scene)
 }
 
 /// What rebuilds one embedded 3D scene at another clock: the prepared scene node the 3D mapper reads and the rect

@@ -4234,6 +4234,10 @@ fn only_a_scene3d_that_moves_wants_frames() {
         "position": {"x": 0, "y": 0},
         "material": {"kind": "shader", "wgsl": "px.color"}}]}}));
     assert!(!scene_moves(&painted["scene"]), "control: one that reads no clock is a still surface");
+    for field in ["bones", "copies", "points"] {
+        let fed = json!({"drawables": [{"type": "draw-mesh", field: {"buffer": {"id": 7, "device": 1}, "offset": 0}}]});
+        assert!(scene_moves(&fed), "a program fills {field} while the scene stays as declared");
+    }
     let timed = orb(json!({"animation": {"durationMs": 500,
         "keyframes": [{"at": 0, "rotateZ": 0}, {"at": 1, "rotateZ": 1}]}}));
     assert!(

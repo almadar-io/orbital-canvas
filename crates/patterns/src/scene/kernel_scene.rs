@@ -60,6 +60,7 @@ fn is_type(fields: &KernelValue, wanted: &str) -> bool {
 fn holds_still(json: &Value) -> bool {
     json.get("type").is_some_and(Value::is_string)
         && !orbital_canvas_map::canvas_scene3d::drawable_moves(json)
+        && !orbital_canvas_map::canvas_scene3d::program_moves(json)
         && !orbital_canvas_map::game_canvas_2d::clocked_span(json).0
 }
 

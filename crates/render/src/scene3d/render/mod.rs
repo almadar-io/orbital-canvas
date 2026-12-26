@@ -107,6 +107,59 @@ struct GpuMesh {
     last_used: u64,
 }
 
+/// What moves a mesh's vertices before its transform.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Motion {
+    Still,
+    Bones,
+    Copies,
+    Points,
+}
+
+impl Motion {
+    fn entry(self) -> &'static str {
+        match self {
+            Self::Still => "vs_main",
+            Self::Bones => "vs_skinned",
+            Self::Copies => "vs_copies",
+            Self::Points => "vs_points",
+        }
+    }
+
+    /// The second vertex buffer the motion reads.
+    fn buffer(self) -> Option<wgpu::VertexBufferLayout<'static>> {
+        const COPY: [wgpu::VertexAttribute; 4] =
+            wgpu::vertex_attr_array![5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4];
+        const POINT: [wgpu::VertexAttribute; 2] =
+            wgpu::vertex_attr_array![5 => Float32x4, 6 => Float32x4];
+        match self {
+            Self::Still => None,
+            Self::Bones => Some(bend_layout()),
+            Self::Copies => Some(wgpu::VertexBufferLayout {
+                array_stride: COPY_BYTES,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &COPY,
+            }),
+            Self::Points => Some(wgpu::VertexBufferLayout {
+                array_stride: POINT_BYTES,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &POINT,
+            }),
+        }
+    }
+}
+
+const COPY_BYTES: u64 = 64;
+const POINT_BYTES: u64 = 32;
+
+/// The program buffer a mesh's copies or vertices are read from.
+struct Moved {
+    motion: Motion,
+    buffer: wgpu::Buffer,
+    offset: u64,
+    copies: u32,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct PipelineKey {
     format: wgpu::TextureFormat,
@@ -114,7 +167,7 @@ struct PipelineKey {
     side: Side,
     transparent: bool,
     additive: bool,
-    skinned: bool,
+    motion: Motion,
     /// A shader material's module, by the hash of its WGSL; the lit module without one.
     surface: Option<u64>,
 }
@@ -167,11 +220,22 @@ struct Draw {
     cast_shadow: bool,
     /// Where its bones start in the bone buffer, for a mesh its pose bends.
     bones: Option<u32>,
+    moved: Option<Moved>,
     /// Whether any of it can fall inside the frame.
     seen: bool,
     /// Draws its glow tile: a quad sampling the glow atlas.
     glow: bool,
     surface: Option<u64>,
+}
+
+impl Draw {
+    fn motion(&self) -> Motion {
+        match (&self.moved, self.bones) {
+            (Some(moved), _) => moved.motion,
+            (None, Some(_)) => Motion::Bones,
+            (None, None) => Motion::Still,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -209,6 +273,8 @@ pub struct Renderer3D {
     lit_skinned_layout: wgpu::PipelineLayout,
     shadow_pipeline: wgpu::RenderPipeline,
     shadow_skinned_pipeline: wgpu::RenderPipeline,
+    shadow_copies_pipeline: wgpu::RenderPipeline,
+    shadow_points_pipeline: wgpu::RenderPipeline,
     bones_layout: wgpu::BindGroupLayout,
     bones_buffer: wgpu::Buffer,
     /// Bends for a mesh without a skin that a program's bones carry whole: every vertex on the first matrix.
@@ -471,6 +537,12 @@ impl Renderer3D {
             "vs_shadow_skinned",
             &[vertex_layout(), bend_layout()],
         );
+        let shadow_moved = |entry: &str, motion: Motion| {
+            let buffers: Vec<_> = std::iter::once(vertex_layout()).chain(motion.buffer()).collect();
+            shadow_pipeline_of(&shadow_layout, entry, &buffers)
+        };
+        let shadow_copies_pipeline = shadow_moved("vs_shadow_copies", Motion::Copies);
+        let shadow_points_pipeline = shadow_moved("vs_shadow_points", Motion::Points);
         let bones_buffer = bones_buffer(&device, BONES_WINDOW);
         let grid_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("scene3d grid shader"),
@@ -594,6 +666,8 @@ impl Renderer3D {
             lit_skinned_layout,
             shadow_pipeline,
             shadow_skinned_pipeline,
+            shadow_copies_pipeline,
+            shadow_points_pipeline,
             bones_layout,
             bones_buffer,
             rigid_bends: None,
@@ -654,15 +728,13 @@ impl Renderer3D {
 
     fn pipeline(&mut self, key: PipelineKey) -> &wgpu::RenderPipeline {
         let device = &self.device;
-        let (layout, vertex_entry, buffers) = if key.skinned {
-            (
-                &self.lit_skinned_layout,
-                "vs_skinned",
-                vec![vertex_layout(), bend_layout()],
-            )
-        } else {
-            (&self.lit_layout, "vs_main", vec![vertex_layout()])
+        let layout = match key.motion {
+            Motion::Bones => &self.lit_skinned_layout,
+            _ => &self.lit_layout,
         };
+        let buffers: Vec<_> = std::iter::once(vertex_layout())
+            .chain(key.motion.buffer())
+            .collect();
         let (shader, fragment_entry) = match key.surface {
             Some(surface) => (&self.surfaces[&surface], "fs_surface"),
             None => (&self.shader, "fs_main"),
@@ -678,7 +750,7 @@ impl Renderer3D {
                 layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module: shader,
-                    entry_point: Some(vertex_entry),
+                    entry_point: Some(key.motion.entry()),
                     buffers: &buffers,
                     compilation_options: Default::default(),
                 },
@@ -1171,8 +1243,13 @@ impl Renderer3D {
             pass.set_bind_group(3, bones, &[offset]);
             pass.set_vertex_buffer(1, bends.slice(..));
         }
+        let mut copies = 1;
+        if let Some(moved) = &draw.moved {
+            pass.set_vertex_buffer(1, moved.buffer.slice(moved.offset..));
+            copies = moved.copies;
+        }
         pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-        pass.draw_indexed(0..mesh.count, 0, 0..1);
+        pass.draw_indexed(0..mesh.count, 0, 0..copies);
     }
 
     pub fn encode(
@@ -1480,7 +1557,7 @@ impl Renderer3D {
                         )));
                     }
                     let length = (count * std::mem::size_of::<Bone>()) as u64;
-                    let buffer = bone_buffer_of(i, source, length)?;
+                    let buffer = program_buffer(i, "bones", source, length, BUFFER_COPY)?;
                     let offset = std::mem::size_of_val(&bones[..]) as u32;
                     let end = bones.len() + count;
                     bones.extend(instance.pose.iter().take(count).map(|m| {
@@ -1501,6 +1578,39 @@ impl Renderer3D {
                 }
                 None => bone_offset,
             };
+            let moved = match (instance.copies, instance.points) {
+                _ if glow_tile.is_some() => None,
+                (None, None) => None,
+                (Some(copies), None) if !bends && driven.is_none() => Some(Moved {
+                    motion: Motion::Copies,
+                    buffer: program_buffer(
+                        i,
+                        "copies",
+                        copies.at,
+                        u64::from(copies.count) * COPY_BYTES,
+                        BUFFER_VERTEX,
+                    )?,
+                    offset: copies.at.offset,
+                    copies: copies.count,
+                }),
+                (None, Some(at)) if !bends && driven.is_none() => Some(Moved {
+                    motion: Motion::Points,
+                    buffer: program_buffer(
+                        i,
+                        "points",
+                        at,
+                        instance.mesh.positions.len() as u64 * POINT_BYTES,
+                        BUFFER_VERTEX,
+                    )?,
+                    offset: at.offset,
+                    copies: 1,
+                }),
+                _ => {
+                    return Err(Render3DError::Invalid(format!(
+                        "mesh {i}: a program moves a mesh by one of bones, copies and points"
+                    )))
+                }
+            };
             let mesh = match (&glow_frame, glow_tile) {
                 (Some((_, _, quad, _)), Some(_)) => *quad,
                 // more bones than the shader holds: posed here instead
@@ -1515,11 +1625,11 @@ impl Renderer3D {
             } else {
                 model.transform_point3(instance.mesh.centre(&instance.pose))
             };
-            // a glow reaches past its mesh, so it always counts as in view
+            // a glow reaches past its mesh, and a program's buffer moves one anywhere: both always count as in view
             let corners = instance
                 .mesh
                 .extent(&instance.pose)
-                .filter(|_| glow_tile.is_none())
+                .filter(|_| glow_tile.is_none() && driven.is_none() && moved.is_none())
                 .map(|extent| {
                     let (sx, sy) = (
                         model.x_axis.truncate().length(),
@@ -1556,6 +1666,7 @@ impl Renderer3D {
                     && shadow.is_some()
                     && within(&light_view_proj),
                 bones: bone_offset,
+                moved,
                 seen: within(&view_proj),
                 glow: glow_tile.is_some(),
                 surface: surface.map(|s| self.surface(&s.wgsl)),
@@ -1637,9 +1748,11 @@ impl Renderer3D {
                         continue;
                     }
                     let mesh = &self.meshes[&draw.mesh];
-                    pass.set_pipeline(match draw.bones {
-                        Some(_) => &self.shadow_skinned_pipeline,
-                        None => &self.shadow_pipeline,
+                    pass.set_pipeline(match draw.motion() {
+                        Motion::Still => &self.shadow_pipeline,
+                        Motion::Bones => &self.shadow_skinned_pipeline,
+                        Motion::Copies => &self.shadow_copies_pipeline,
+                        Motion::Points => &self.shadow_points_pipeline,
                     });
                     pass.set_bind_group(
                         1,
@@ -2000,10 +2113,21 @@ impl Renderer3D {
     }
 }
 
-/// The program buffer mesh `i` takes its bones from, checked to hold `length` bytes at the stated offset.
-fn bone_buffer_of(i: usize, source: BoneSource, length: u64) -> Result<wgpu::Buffer, Render3DError> {
+/// A buffer use and the name a program declares it by.
+type BufferUse = (wgpu::BufferUsages, &'static str);
+const BUFFER_COPY: BufferUse = (wgpu::BufferUsages::COPY_SRC, "copy-src");
+const BUFFER_VERTEX: BufferUse = (wgpu::BufferUsages::VERTEX, "vertex");
+
+/// The program buffer mesh `i` takes its `what` from, checked to hold `length` bytes at the stated offset.
+fn program_buffer(
+    i: usize,
+    what: &str,
+    source: BoneSource,
+    length: u64,
+    (needed, named): BufferUse,
+) -> Result<wgpu::Buffer, Render3DError> {
     use crate::gpu::drawable::{resolve, DrawableGpu};
-    let refuse = |why: String| Render3DError::Invalid(format!("mesh {i} bones: {why}"));
+    let refuse = |why: String| Render3DError::Invalid(format!("mesh {i} {what}: {why}"));
     let (buffer, size, usage) = match resolve(source.id, source.device) {
         Ok(DrawableGpu::Buffer {
             buffer,
@@ -2018,9 +2142,9 @@ fn bone_buffer_of(i: usize, source: BoneSource, length: u64) -> Result<wgpu::Buf
         }
         Err(error) => return Err(refuse(error.to_string())),
     };
-    if !usage.contains(wgpu::BufferUsages::COPY_SRC) {
+    if !usage.contains(needed) {
         return Err(refuse(format!(
-            "the gpu buffer {} was not created with `copy-src` usage",
+            "the gpu buffer {} was not created with `{named}` usage",
             source.id
         )));
     }
@@ -2056,7 +2180,7 @@ fn pipeline_key(draw: &Draw, format: wgpu::TextureFormat, samples: u32, side: Si
         format,
         samples,
         side,
-        skinned: draw.bones.is_some(),
+        motion: draw.motion(),
         transparent: draw.transparent,
         additive: draw.additive,
         surface: draw.surface,

@@ -738,6 +738,8 @@ mod tests {
                 id: Some("crate".into()),
                 glow: None,
                 bones: None,
+                copies: None,
+                points: None,
             }],
             grid: None,
             interaction: Interaction {
@@ -987,6 +989,8 @@ mod tests {
                 id: Some("sign".into()),
                 glow: None,
                 bones: None,
+                copies: None,
+                points: None,
             }];
             scene.interaction.cells.clear();
             let mut v = view(true);

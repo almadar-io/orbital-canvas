@@ -54,6 +54,8 @@ fn instance(mesh: MeshData, transform: Mat4, material: Material) -> MeshInstance
         id: None,
         glow: None,
         bones: None,
+        copies: None,
+        points: None,
     }
 }
 
@@ -844,6 +846,16 @@ fn a_mesh_posed_in_the_shader_is_the_mesh_posed_on_the_processor() {
 
 /// A buffer a program made, holding `pose` as bone rows from byte `offset`; the host and handle keep it alive.
 fn program_bones(pose: &[Mat4], offset: u64) -> (GpuHost, Value, BoneSource) {
+    let rows: Vec<f32> = pose.iter().flat_map(|m| rows_of(*m)).collect();
+    program_buffer(&rows, offset, &["copy-src", "copy-dst"])
+}
+
+fn rows_of(m: Mat4) -> [f32; 12] {
+    let rows = m.transpose().to_cols_array();
+    std::array::from_fn(|i| rows[i])
+}
+
+fn program_buffer(words: &[f32], offset: u64, usage: &[&str]) -> (GpuHost, Value, BoneSource) {
     let host = GpuHost::new();
     let device = host
         .answer(OsOp::GpuDeviceOpen, &[crate::gpu::record([])])
@@ -851,18 +863,13 @@ fn program_bones(pose: &[Mat4], offset: u64) -> (GpuHost, Value, BoneSource) {
         .get("device")
         .cloned()
         .expect("device handle");
-    let rows: Vec<[[f32; 4]; 3]> = pose
-        .iter()
-        .map(|m| {
-            let rows = m.transpose().to_cols_array_2d();
-            [rows[0], rows[1], rows[2]]
-        })
-        .collect();
-    let size = offset + std::mem::size_of_val(&rows[..]) as u64;
-    let usage = Value::array(vec![
-        Value::string("copy-src".to_string()),
-        Value::string("copy-dst".to_string()),
-    ]);
+    let size = offset + std::mem::size_of_val(words) as u64;
+    let usage = Value::array(
+        usage
+            .iter()
+            .map(|u| Value::string((*u).to_string()))
+            .collect::<Vec<_>>(),
+    );
     let buffer = host
         .answer(
             OsOp::GpuBufferCreate,
@@ -886,7 +893,7 @@ fn program_bones(pose: &[Mat4], offset: u64) -> (GpuHost, Value, BoneSource) {
     crate::device::shared_device()
         .expect("device")
         .queue
-        .write_buffer(&made, offset, bytemuck::cast_slice(&rows));
+        .write_buffer(&made, offset, bytemuck::cast_slice(words));
     (host, buffer, source)
 }
 
@@ -960,6 +967,129 @@ fn a_mesh_without_a_skin_rides_on_its_first_bone() {
     );
     let still = draw(&mut r, &limb_scene(at(Mat4::IDENTITY)));
     assert!(furthest(&driven, &still) > 60, "control: the shift shows");
+}
+
+fn red() -> Material {
+    Material {
+        kind: MaterialKind::Standard,
+        color: [0.9, 0.3, 0.1],
+        side: Side::Double,
+        ..Material::default()
+    }
+}
+
+#[test]
+fn a_mesh_its_bones_carry_into_view_is_drawn() {
+    let Some(mut r) = renderer() else { return };
+    let (data, _) = limb(0);
+    let away = glam::Vec3::new(60.0, 0.0, 0.0);
+    let (_host, _buffer, source) = program_bones(&[Mat4::from_translation(-away)], 0);
+    let driven = draw(
+        &mut r,
+        &limb_scene(MeshInstance {
+            bones: Some(source),
+            ..instance(data.clone(), Mat4::from_translation(away), red())
+        }),
+    );
+    let here = draw(
+        &mut r,
+        &limb_scene(instance(data.clone(), Mat4::IDENTITY, red())),
+    );
+    assert!(furthest(&driven, &here) <= 3, "{} apart", furthest(&driven, &here));
+    let there = draw(
+        &mut r,
+        &limb_scene(instance(data, Mat4::from_translation(away), red())),
+    );
+    assert!(furthest(&here, &there) > 60, "control: out there nothing shows");
+}
+
+#[test]
+fn a_program_places_and_colours_the_copies_of_a_mesh() {
+    let Some(mut r) = renderer() else { return };
+    let (data, _) = limb(0);
+    let places = [
+        Mat4::from_scale_rotation_translation(
+            glam::Vec3::splat(0.5),
+            glam::Quat::from_rotation_z(0.7),
+            glam::Vec3::new(0.8, 0.4, 0.0),
+        ),
+        Mat4::from_scale_rotation_translation(
+            glam::Vec3::splat(0.4),
+            glam::Quat::IDENTITY,
+            glam::Vec3::new(-0.8, -0.2, 0.0),
+        ),
+        Mat4::from_scale(glam::Vec3::ZERO),
+    ];
+    let words: Vec<f32> = places
+        .iter()
+        .zip([[1.0, 1.0, 1.0, 1.0], [0.0, 2.0, 1.0, 1.0], [1.0; 4]])
+        .flat_map(|(m, tint)| rows_of(*m).into_iter().chain(tint))
+        .collect();
+    let (_host, _buffer, at) = program_buffer(&words, 64, &["vertex", "copy-dst"]);
+    let copies = draw(
+        &mut r,
+        &limb_scene(MeshInstance {
+            copies: Some(CopySource { at, count: 3 }),
+            ..instance(data.clone(), Mat4::IDENTITY, red())
+        }),
+    );
+    let mut each = limb_scene(instance(data.clone(), places[0], red()));
+    each.meshes.push(MeshInstance {
+        cast_shadow: true,
+        ..instance(
+            data.clone(),
+            places[1],
+            Material {
+                color: [0.0, 0.6, 0.1],
+                ..red()
+            },
+        )
+    });
+    let wanted = draw(&mut r, &each);
+    assert!(furthest(&copies, &wanted) <= 3, "{} apart", furthest(&copies, &wanted));
+    let one = draw(&mut r, &limb_scene(instance(data, Mat4::IDENTITY, red())));
+    assert!(furthest(&copies, &one) > 60, "control: the copies show");
+}
+
+#[test]
+fn a_program_moves_the_vertices_of_a_mesh() {
+    let Some(mut r) = renderer() else { return };
+    let (data, _) = limb(0);
+    let turn = Mat4::from_rotation_z(0.6) * Mat4::from_translation(glam::Vec3::new(0.5, 0.0, 0.0));
+    let words = |colour: f32| -> Vec<f32> {
+        data.positions
+            .iter()
+            .zip(&data.normals)
+            .flat_map(|(p, n)| {
+                let p = turn.transform_point3((*p).into());
+                let n = turn.transform_vector3((*n).into());
+                [p.x, p.y, p.z, 1.0, n.x, n.y, n.z, colour]
+            })
+            .collect()
+    };
+    let (_host, _buffer, at) = program_buffer(&words(0.0), 32, &["vertex", "copy-dst"]);
+    let moved = draw(
+        &mut r,
+        &limb_scene(MeshInstance {
+            points: Some(at),
+            ..instance(data.clone(), Mat4::IDENTITY, red())
+        }),
+    );
+    let wanted = draw(&mut r, &limb_scene(instance(data.clone(), turn, red())));
+    assert!(furthest(&moved, &wanted) <= 3, "{} apart", furthest(&moved, &wanted));
+    let still = draw(&mut r, &limb_scene(instance(data.clone(), Mat4::IDENTITY, red())));
+    assert!(furthest(&moved, &still) > 60, "control: the move shows");
+    let plain = |color: [f32; 3]| Material { color, ..red() };
+    let (_host, _buffer, at) = program_buffer(&words(1.0 + 255.0), 32, &["vertex", "copy-dst"]);
+    let coloured = draw(
+        &mut r,
+        &limb_scene(MeshInstance {
+            points: Some(at),
+            ..instance(data.clone(), Mat4::IDENTITY, plain([1.0; 3]))
+        }),
+    );
+    let wanted = draw(&mut r, &limb_scene(instance(data, turn, plain([1.0, 0.0, 0.0]))));
+    assert!(furthest(&coloured, &wanted) <= 3, "a corner's colour multiplies: {}", furthest(&coloured, &wanted));
 }
 
 #[test]

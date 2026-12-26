@@ -168,6 +168,8 @@ mod tests {
             id: Some(id.into()),
             glow: None,
             bones: None,
+            copies: None,
+            points: None,
         };
         Scene3D {
             camera: Camera {

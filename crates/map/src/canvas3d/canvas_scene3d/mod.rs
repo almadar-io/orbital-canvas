@@ -15,7 +15,7 @@ use orbital_canvas_base::scene3d::animation::{
 };
 use orbital_canvas_base::scene3d::geometry;
 use orbital_canvas_base::scene3d::model::{
-    srgb_to_linear, srgb_to_linear_rgb, AmbientLight, Camera, DirectionalLight, Flat, Grid,
+    srgb_to_linear, srgb_to_linear_rgb, AmbientLight, BoneSource, Camera, CopySource, DirectionalLight, Flat, Grid,
     Fog, HemisphereLight, Lights, Material, MaterialKind, MeshData, MeshInstance, PointLight,
     Projection, Scene3D, ShaderBlend, ShadowSettings, Side, Sky, SurfaceShader, ToneMapping,
 };
@@ -207,6 +207,19 @@ impl StillMeshes {
     /// Whether none is kept.
     pub fn is_empty(&self) -> bool {
         self.meshes.is_empty()
+    }
+}
+
+/// Whether a program moves something in a scene: the scene stays as declared, so its meshes are kept, but what it shows
+/// follows the clock.
+pub fn program_moves(value: &Value) -> bool {
+    match value {
+        Value::Array(items) => items.iter().any(program_moves),
+        Value::Object(fields) => {
+            ["bones", "copies", "points"].iter().any(|key| fields.get(*key).is_some_and(|v| v.get("buffer").is_some()))
+                || fields.values().any(program_moves)
+        }
+        _ => false,
     }
 }
 
