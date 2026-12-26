@@ -233,13 +233,13 @@ fn bloom_spreads_a_bright_emissive_past_its_edge() {
     let plain = glowing_square();
     let bloomed = Scene3D {
         post: Some(PostSettings {
-            occlusion: None,
             bloom: Some(BloomSettings {
                 intensity: 1.0,
                 threshold: 0.9,
                 smoothing: 0.3,
             }),
             vignette: None,
+            ..PostSettings::default()
         }),
         ..plain.clone()
     };
@@ -280,12 +280,12 @@ fn a_vignette_alone_darkens_the_corners_and_skips_tone_mapping() {
     };
     let vignetted = Scene3D {
         post: Some(PostSettings {
-            occlusion: None,
             bloom: None,
             vignette: Some(VignetteSettings {
                 offset: 0.3,
                 darkness: 0.6,
             }),
+            ..PostSettings::default()
         }),
         ..plain.clone()
     };
@@ -638,6 +638,29 @@ fn fog_covers_a_far_mesh_and_leaves_the_background() {
     assert_eq!(pixel(&with, center.0, center.1), [255, 255, 255, 255]);
     assert_eq!(pixel(&without, center.0, center.1), [0, 0, 0, 255]);
     assert_eq!(pixel(&with, 1, 1), [0, 0, 0, 255]);
+}
+
+#[test]
+fn a_program_that_keeps_out_of_the_fog_shows_its_own_colour_far_away() {
+    let Some(mut r) = renderer() else { return };
+    let mut far_plane = |fog: bool| {
+        let red = Material {
+            fog,
+            ..shaded(PAINT_A, [1.0, 0.0, 0.0, 1.0], ShaderBlend::Opaque)
+        };
+        let plane = instance(geometry::plane(2.0, 2.0).unwrap(), Mat4::IDENTITY, red);
+        let hazy = Scene3D {
+            fog: Some(Fog {
+                color: [1.0; 3],
+                near: 1.0,
+                far: 2.0,
+            }),
+            ..scene(vec![plane])
+        };
+        pixel(&draw(&mut r, &hazy), SIZE / 2, SIZE / 2)
+    };
+    assert_eq!(far_plane(false), [255, 0, 0, 255]);
+    assert_eq!(far_plane(true), [255, 255, 255, 255]);
 }
 
 #[test]
@@ -1031,7 +1054,11 @@ fn a_program_places_and_colours_the_copies_of_a_mesh() {
     let copies = draw(
         &mut r,
         &limb_scene(MeshInstance {
-            copies: Some(CopySource { at, count: 3 }),
+            copies: Some(Box::new(CopySource {
+                at: CopyRows::Program(at),
+                count: 3,
+                whole: false,
+            })),
             ..instance(data.clone(), Mat4::IDENTITY, red())
         }),
     );
@@ -1051,6 +1078,49 @@ fn a_program_places_and_colours_the_copies_of_a_mesh() {
     assert!(furthest(&copies, &wanted) <= 3, "{} apart", furthest(&copies, &wanted));
     let one = draw(&mut r, &limb_scene(instance(data, Mat4::IDENTITY, red())));
     assert!(furthest(&copies, &one) > 60, "control: the copies show");
+}
+
+#[test]
+fn the_copies_of_a_finished_model_keep_its_own_size_and_turn() {
+    let Some(mut r) = renderer() else { return };
+    let (data, _) = limb(0);
+    let own = Mat4::from_scale_rotation_translation(
+        glam::Vec3::new(0.5, 0.9, 0.5),
+        glam::Quat::from_rotation_z(0.6),
+        glam::Vec3::new(0.0, 0.3, 0.0),
+    );
+    let place = Mat4::from_rotation_translation(glam::Quat::from_rotation_z(-0.9), glam::Vec3::new(0.6, 0.2, 0.0));
+    let words: Vec<f32> = rows_of(place).into_iter().chain([1.0; 4]).collect();
+    let (_host, _buffer, at) = program_buffer(&words, 64, &["vertex", "copy-dst"]);
+    let mut shown = |whole: bool| {
+        draw(
+            &mut r,
+            &limb_scene(MeshInstance {
+                copies: Some(Box::new(CopySource {
+                    at: CopyRows::Program(at),
+                    count: 1,
+                    whole,
+                })),
+                ..instance(data.clone(), own, red())
+            }),
+        )
+    };
+    let (outside, inside) = (shown(true), shown(false));
+    let given = draw(
+        &mut r,
+        &limb_scene(MeshInstance {
+            copies: Some(Box::new(CopySource {
+                at: CopyRows::Given(words.iter().map(|w| w.to_bits()).collect()),
+                count: 1,
+                whole: true,
+            })),
+            ..instance(data.clone(), own, red())
+        }),
+    );
+    assert!(furthest(&given, &outside) == 0, "places given with the scene stand where a program's do");
+    let wanted = draw(&mut r, &limb_scene(instance(data, place * own, red())));
+    assert!(furthest(&outside, &wanted) <= 3, "{} apart", furthest(&outside, &wanted));
+    assert!(furthest(&inside, &wanted) > 60, "control: in the mesh's own space it stands elsewhere");
 }
 
 #[test]
@@ -1552,6 +1622,73 @@ fn a_layer_over_a_material_covers_as_much_of_it_as_it_says() {
 }
 
 #[test]
+fn the_edge_of_a_layer_is_ragged_and_thins_out() {
+    let Some(mut r) = renderer() else { return };
+    let material = Material {
+        color: [0.0, 0.0, 1.0],
+        lay: Some(Lay {
+            tile: 1.0,
+            vary: false,
+        }),
+        over: Some(Over {
+            map: None,
+            normal_map: None,
+            surface_map: None,
+            color: [1.0, 0.0, 0.0],
+            tile: 1.0,
+            cover: 0.5,
+            patch: 1.0,
+            lies: false,
+        }),
+        ..Material::default()
+    };
+    let rgba = draw(&mut r, &lit_plane(material, [0.0, 0.0, 9.0]));
+    let (mut covered, mut edges, mut thin) = (0, 0, 0);
+    for y in 0..SIZE {
+        for x in 1..SIZE {
+            let (p, q) = (pixel(&rgba, x, y), pixel(&rgba, x - 1, y));
+            if p[0].max(p[2]) < 20 {
+                continue;
+            }
+            covered += 1;
+            edges += usize::from((p[0] > p[2]) != (q[0] > q[2]));
+            thin += usize::from(p[0].min(p[2]) > 40);
+        }
+    }
+    assert!(
+        edges * 16 > covered && thin * 5 > covered,
+        "{edges} edges, {thin} thin of {covered}"
+    );
+}
+
+#[test]
+fn meshes_of_one_material_share_its_pictures_on_the_gpu() {
+    let Some(mut r) = renderer() else { return };
+    let map = "test://scene3d/shared-surface.png";
+    register_flat_png(map, [128, 128, 255]);
+    let material = |scale: f32| Material {
+        normal_map: Some(NormalMap {
+            map: map.into(),
+            scale,
+        }),
+        lay: Some(Lay {
+            tile: 1.0,
+            vary: false,
+        }),
+        ..Material::default()
+    };
+    let ball = || geometry::sphere(0.3, 8, 6).unwrap();
+    let s = scene(vec![
+        instance(ball(), Mat4::IDENTITY, material(1.0)),
+        instance(ball(), Mat4::from_translation([1.0, 0.0, 0.0].into()), material(1.0)),
+        instance(ball(), Mat4::from_translation([0.0, 1.0, 0.0].into()), material(0.5)),
+    ]);
+    draw(&mut r, &s);
+    draw(&mut r, &s);
+    assert_eq!(r.made_picture_groups(), 1);
+}
+
+#[test]
 fn a_picture_of_a_sky_lights_a_mirror_from_the_side_it_shows() {
     let Some(mut r) = renderer() else { return };
     let url = "test://scene3d/sky.png";
@@ -1654,4 +1791,112 @@ fn a_corner_is_darker_than_the_open_wall_beside_it() {
     let (plain, same) = wall(&draw(&mut r, &corner(None)));
     assert!(plain.abs_diff(same) <= 3, "control: without it all is even");
     assert!(plain.abs_diff(open) <= 12, "the open wall keeps its light");
+}
+
+/// A lit floor at y = -1 under the camera of [`scene`], with a red lit wall behind it.
+fn floor_and_wall(mirrors: f32) -> Scene3D {
+    let mut s = scene(vec![
+        instance(
+            geometry::cuboid(20.0, 0.2, 20.0).unwrap(),
+            Mat4::from_translation(glam::Vec3::new(0.0, -1.1, 0.0)),
+            Material {
+                color: [0.02; 3],
+                roughness: 0.0,
+                mirrors,
+                ..Material::default()
+            },
+        ),
+        instance(
+            geometry::cuboid(20.0, 6.0, 0.2).unwrap(),
+            Mat4::from_translation(glam::Vec3::new(0.0, 1.0, -3.0)),
+            Material {
+                kind: MaterialKind::Basic,
+                color: [1.0, 0.0, 0.0],
+                ..Material::default()
+            },
+        ),
+    ]);
+    s.camera.eye = [0.0, 0.2, 8.0];
+    s
+}
+
+#[test]
+fn a_wet_floor_mirrors_the_wall_behind_it() {
+    let Some(mut r) = renderer() else { return };
+    let red = |r: &mut Renderer3D, mirrors: f32| {
+        let rgba = draw(r, &floor_and_wall(mirrors));
+        pixel(&rgba, SIZE / 2, SIZE * 5 / 8)
+    };
+    let (dry, wet) = (red(&mut r, 0.0), red(&mut r, 1.0));
+    assert!(dry[0] < 40, "control: a dry floor shows no wall: {dry:?}");
+    assert!(
+        wet[0] > dry[0] + 60 && wet[0] > 2 * wet[1],
+        "a wet one does: {wet:?}"
+    );
+}
+
+#[test]
+fn haze_lies_low_and_grows_with_the_distance() {
+    use orbital_canvas_base::scene3d::model::AirSettings;
+    let Some(mut r) = renderer() else { return };
+    let mut s = floor_and_wall(0.0);
+    s.meshes[1].material.color = [0.0; 3];
+    let clear = draw(&mut r, &s);
+    s.post = Some(PostSettings {
+        air: Some(AirSettings {
+            color: [0.5; 3],
+            dense: 0.08,
+            base: -1.0,
+            height: 0.8,
+            shafts: 0.0,
+            reach: 100.0,
+        }),
+        ..PostSettings::default()
+    });
+    let hazy = draw(&mut r, &s);
+    let gain = |x: u32, y: u32| {
+        luma(pixel(&hazy, x, y)) as i32 - luma(pixel(&clear, x, y)) as i32
+    };
+    let (low, high) = (gain(SIZE / 2, SIZE * 9 / 16), gain(SIZE / 2, SIZE / 8));
+    let near = gain(SIZE / 2, SIZE - 2);
+    assert!(low > high + 25, "low {low} high {high}");
+    assert!(low > near + 25, "far {low} near {near}");
+}
+
+#[test]
+fn a_grade_and_a_lens_change_only_what_they_name() {
+    use orbital_canvas_base::scene3d::model::{FocusSettings, GradeSettings};
+    let Some(mut r) = renderer() else { return };
+    let mut s = floor_and_wall(0.0);
+    let grade = GradeSettings {
+        exposure: 1.0,
+        contrast: 1.0,
+        saturation: 1.0,
+        shade: [1.0; 3],
+        light: [1.0; 3],
+    };
+    let seen = |r: &mut Renderer3D, s: &mut Scene3D, post: PostSettings| {
+        s.post = Some(post);
+        draw(r, s)
+    };
+    let neutral = seen(&mut r, &mut s, PostSettings { grade: Some(grade), ..Default::default() });
+    let grey = seen(
+        &mut r,
+        &mut s,
+        PostSettings { grade: Some(GradeSettings { saturation: 0.0, ..grade }), ..Default::default() },
+    );
+    let (red, faded) = (pixel(&neutral, SIZE / 2, SIZE / 4), pixel(&grey, SIZE / 2, SIZE / 4));
+    assert!(red[0] > 250 && red[1] < 5, "a neutral grade keeps the wall: {red:?}");
+    assert!(faded[0].abs_diff(faded[1]) < 3, "no saturation is grey: {faded:?}");
+
+    // the wall's lower edge, sharp in focus and soft out of it
+    let edge = |rgba: &[u8]| {
+        (0..SIZE).filter(|&y| (12..240).contains(&pixel(rgba, SIZE / 2, y)[0])).count()
+    };
+    let lens = |at: f32| PostSettings {
+        focus: Some(FocusSettings { at, range: 1.5, blur: 60.0 }),
+        ..Default::default()
+    };
+    let (sharp, soft) = (edge(&seen(&mut r, &mut s, lens(11.0))), edge(&seen(&mut r, &mut s, lens(2.0))));
+    assert!(soft > sharp + 2, "sharp {sharp} soft {soft}");
 }

@@ -497,6 +497,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn theme_faces_are_loading_until_every_face_file_has_landed_or_failed() {
+        let _font = crate::vector::FONT_GENERATION_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("orbital-canvas-faces-loading-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let held = dir.join("held.ttf");

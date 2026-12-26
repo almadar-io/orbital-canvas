@@ -207,6 +207,9 @@ impl Walk<'_> {
         let asset = SpriteAsset { fields: asset, url };
         match dimension {
             Some("3d") => self.model_sprite(f, path, parent, place, group_opacity, asset),
+            None | Some("2d") if present(f, "copies").is_some() => {
+                Err(bad(&join(path, "copies"), "a flat sprite is drawn once"))
+            }
             None | Some("2d") if present(f, "bones").is_some() => {
                 Err(bad(&join(path, "bones"), "a flat sprite has no skin for bone matrices to move"))
             }
@@ -305,7 +308,11 @@ impl Walk<'_> {
         };
         let tint = opt_rgb(f, "tint", path)?.unwrap_or([1.0; 3]);
         let bones = bone_source(f, path)?;
-        self.animated |= bones.is_some();
+        let copies = copy_source(f, path)?.map(|c| Box::new(CopySource { whole: true, ..c }));
+        if copies.is_some() && bones.is_some() {
+            return Err(bad(&join(path, "copies"), "a model is either moved by a program or drawn many times"));
+        }
+        self.animated |= bones.is_some() || copies.as_deref().is_some_and(program_places);
         let at = parent * DMat4::from_translation(place.world(required_pos(f, path)?));
 
         let model = match model_state(url)
@@ -405,6 +412,7 @@ impl Walk<'_> {
             }
             instance.id = self.pick_id.clone();
             instance.bones = bones;
+            instance.copies = copies.clone();
             self.meshes.push(instance);
         }
         for Carried { bone, items, path } in carries {
@@ -791,8 +799,42 @@ fn bone_source(f: &Fields, path: &str) -> Result<Option<BoneSource>, CanvasScene
     span(f, path, "bones", &[])
 }
 
-/// A mesh's `copies`: where the copies start and how many there are.
+/// Whether a program places these copies, so that they may move without the scene being declared anew.
+pub(super) fn program_places(copies: &CopySource) -> bool {
+    matches!(copies.at, CopyRows::Program(_))
+}
+
+/// `copies.places`: 16 numbers a copy, the rows of its place and its colour, given with the scene.
+fn given_places(f: &Fields, path: &str) -> Result<Option<CopySource>, CanvasSceneError> {
+    let Some(source) = opt_object(f, "copies", path)?.filter(|c| present(c, "places").is_some()) else {
+        return Ok(None);
+    };
+    let field = join(path, "copies");
+    check_keys(source, &["places"], &field)?;
+    let field = join(&field, "places");
+    let places = present(source, "places")
+        .and_then(Value::as_array)
+        .ok_or_else(|| bad(&field, "must be a list of numbers"))?;
+    if places.len() % 16 != 0 {
+        return Err(bad(&field, format!("{} numbers are not 16 for each copy", places.len())));
+    }
+    let bits = places
+        .iter()
+        .enumerate()
+        .map(|(i, v)| Ok((number(v, &format!("{field}[{i}]"))? as f32).to_bits()))
+        .collect::<Result<Vec<_>, CanvasSceneError>>()?;
+    Ok(Some(CopySource {
+        count: (bits.len() / 16) as u32,
+        at: CopyRows::Given(bits),
+        whole: true,
+    }))
+}
+
+/// A mesh's `copies`: where the copies start and how many there are, or their places themselves.
 pub(super) fn copy_source(f: &Fields, path: &str) -> Result<Option<CopySource>, CanvasSceneError> {
+    if let Some(given) = given_places(f, path)? {
+        return Ok(Some(given));
+    }
     let Some(at) = span(f, path, "copies", &["count"])? else {
         return Ok(None);
     };
@@ -806,7 +848,11 @@ pub(super) fn copy_source(f: &Fields, path: &str) -> Result<Option<CopySource>, 
     if count < 0.0 || count.fract() != 0.0 || count > f64::from(u32::MAX) {
         return Err(bad(&count_field, format!("{count} is not a whole number, 0 or more")));
     }
-    Ok(Some(CopySource { at, count: count as u32 }))
+    Ok(Some(CopySource {
+        at: CopyRows::Program(at),
+        count: count as u32,
+        whole: false,
+    }))
 }
 
 /// The field `key`, `{ buffer, offset }`: a GPU buffer handle and the byte offset its blocks start at.

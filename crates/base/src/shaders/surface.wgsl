@@ -38,5 +38,10 @@ fn fs_surface(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0)
   px.a = object.custom_a;
   px.b = object.custom_b;
   let c = shade(px);
-  return fogged(finish(c.rgb, c.a), in.world, (u32(object.params.w) & FLAG_ADDITIVE) != 0u);
+  let out = finish(c.rgb, c.a);
+  let flags = u32(object.params.w);
+  if ((flags & FLAG_NO_FOG) != 0u) {
+    return out;
+  }
+  return fogged(out, in.world, (flags & FLAG_ADDITIVE) != 0u);
 }

@@ -2,13 +2,14 @@
 //! cached by content, and the frame renders multisampled into any target texture of the renderer's device.
 
 use super::environment::{Environment, Source};
+use super::lens::{self, Lens, Sight};
 use super::occlusion::Occlusion;
 use super::mipmap::{mip_level_count, MipmapError, MipmapGenerator};
 use super::post::{self, PostStack};
 use super::transmission::{self, Transmission};
 use glam::{Mat4, Vec3, Vec4};
 use orbital_canvas_base::scene3d::model::{
-    BoneSource, EnvironmentKind, Flat, MaterialKind, MeshData, MeshInstance, Scene3D, ShaderBlend, Side, Sky,
+    BoneSource, CopyRows, EnvironmentKind, Flat, MaterialKind, MeshData, MeshInstance, Scene3D, ShaderBlend, Side, Sky,
 };
 use orbital_canvas_base::scene3d::view_projection;
 use orbital_canvas_base::scene3d::SharedMesh;
@@ -20,6 +21,9 @@ use std::sync::Arc;
 const OBJECT_STRIDE: u64 = 512;
 const MAX_POINTS: usize = 8;
 const KEEP_FRAMES: u64 = 120;
+
+/// The color, relief and surface pictures of a material and of the layer over it.
+type SurfacePictures = [Option<(String, PictureKind)>; 6];
 /// Three rows of a bone matrix; the shader's `bones` holds [`MAX_BONES`] of them, within WebGL2's 16 KiB uniform.
 type Bone = [[f32; 4]; 3];
 const MAX_BONES: usize = 256;
@@ -105,6 +109,9 @@ const FLAG_OVER_MAP: u32 = 1024;
 const FLAG_OVER_NORMAL: u32 = 2048;
 const FLAG_OVER_SURFACE: u32 = 4096;
 const FLAG_OVER_LIES: u32 = 8192;
+const FLAG_NO_FOG: u32 = 16384;
+const FLAG_MIRRORS: u32 = 32768;
+const FLAG_WHOLE: u32 = 65536;
 
 /// The picture and the bits of its turn; `None` for the room.
 type SurroundingsKey = Option<(String, u32)>;
@@ -222,6 +229,7 @@ struct Draw {
     mesh: u64,
     depth: f32,
     list: List,
+    mirrors: bool,
     transparent: bool,
     additive: bool,
     side: Side,
@@ -318,11 +326,17 @@ pub struct Renderer3D {
     mips: MipmapGenerator,
     /// Keyed by the image and whether it samples nearest.
     maps: HashMap<(String, PictureKind), (wgpu::BindGroup, wgpu::Texture, u64)>,
+    /// The pictures of a surface bound together, by what they show: the meshes of one material share them.
+    surface_groups: HashMap<SurfacePictures, (wgpu::BindGroup, u64)>,
+    /// The places of copies given with a scene, by the hash of their numbers, and when they were last drawn.
+    given: HashMap<u64, (wgpu::Buffer, u64)>,
+    made_picture_groups: usize,
     /// What surrounds a scene, by its picture and turn; the room has none.
     surroundings: HashMap<SurroundingsKey, (Environment, u64)>,
     no_environment: Environment,
     /// Made when a scene first asks for it.
     occlusion: Option<Occlusion>,
+    lens: Option<Lens>,
     /// One white texel: every place is open to the light from all around.
     all_open: wgpu::TextureView,
     /// The frame uniform of the depth the camera sees.
@@ -451,6 +465,7 @@ impl Renderer3D {
                 transmission_texture,
                 transmission_sampler,
                 detail_entry(7),
+                detail_entry(8),
             ],
         });
         let shadow_frame_layout =
@@ -725,8 +740,12 @@ impl Renderer3D {
             white,
             mips,
             maps: HashMap::new(),
+            surface_groups: HashMap::new(),
+            given: HashMap::new(),
+            made_picture_groups: 0,
             surroundings: HashMap::new(),
             occlusion: None,
+            lens: None,
             all_open,
             eye_frame_buffer,
             no_environment,
@@ -739,6 +758,11 @@ impl Renderer3D {
             #[cfg(test)]
             drawn: (0, 0),
         }
+    }
+
+    /// How many times the pictures of a surface were bound together.
+    pub fn made_picture_groups(&self) -> usize {
+        self.made_picture_groups
     }
 
     /// How many distinct meshes are on the GPU.
@@ -1035,22 +1059,54 @@ impl Renderer3D {
         draw: &Draw,
         encoder: &mut wgpu::CommandEncoder,
     ) -> Result<wgpu::BindGroup, Render3DError> {
+        let [normal, surface, over_color, over_normal, over_surface] = draw.detail.clone();
+        let color = draw.map.as_ref().map(|(url, _)| (url.clone(), PictureKind::Color));
+        let wanted = [color, normal, surface, over_color, over_normal, over_surface];
         let mut pictures: [wgpu::Texture; 6] = std::array::from_fn(|_| self.white.clone());
-        let color = draw.map.as_ref().map(|(url, _)| (url, PictureKind::Color));
-        let detail = draw.detail.iter().map(|d| d.as_ref().map(|(url, kind)| (url, *kind)));
-        for (slot, wanted) in pictures.iter_mut().zip(std::iter::once(color).chain(detail)) {
+        let mut all_there = true;
+        for (slot, wanted) in pictures.iter_mut().zip(&wanted) {
             if let Some((url, kind)) = wanted {
-                if let Some((_, texture)) = self.picture(url, kind, encoder)? {
-                    *slot = texture.clone();
+                match self.picture(url, *kind, encoder)? {
+                    Some((_, texture)) => *slot = texture.clone(),
+                    None => all_there = false,
                 }
             }
         }
-        Ok(map_bind_group(
+        if let Some((group, last_used)) = self.surface_groups.get_mut(&wanted) {
+            *last_used = self.clock;
+            return Ok(group.clone());
+        }
+        self.made_picture_groups += 1;
+        let group = map_bind_group(
             &self.device,
             &self.map_layout,
             pictures.each_ref(),
             &self.color_sampler,
-        ))
+        );
+        if all_there {
+            self.surface_groups.insert(wanted, (group.clone(), self.clock));
+        }
+        Ok(group)
+    }
+
+    /// The buffer that holds these places, made once for as long as a scene draws them.
+    fn given_rows(&mut self, rows: &[u32]) -> wgpu::Buffer {
+        use std::hash::{Hash, Hasher};
+        use wgpu::util::DeviceExt;
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        rows.hash(&mut hasher);
+        let (device, clock) = (&self.device, self.clock);
+        let (buffer, last_used) = self.given.entry(hasher.finish()).or_insert_with(|| {
+            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("scene3d places"),
+                // an empty buffer cannot be bound, and no copy is drawn from it
+                contents: if rows.is_empty() { &[0; COPY_BYTES as usize] } else { bytemuck::cast_slice(rows) },
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+            (buffer, clock)
+        });
+        *last_used = clock;
+        buffer.clone()
     }
 
     fn picture(
@@ -1289,6 +1345,7 @@ impl Renderer3D {
         environment: Option<&SurroundingsKey>,
         transmission: &wgpu::TextureView,
         open: &wgpu::TextureView,
+        far: &wgpu::TextureView,
     ) -> Result<wgpu::BindGroup, Render3DError> {
         let environment = match environment {
             Some(key) => self.surroundings.get(key).map(|(e, _)| e).ok_or_else(|| {
@@ -1326,6 +1383,10 @@ impl Renderer3D {
                 wgpu::BindGroupEntry {
                     binding: 7,
                     resource: wgpu::BindingResource::TextureView(open),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(far),
                 },
             ],
         }))
@@ -1389,7 +1450,10 @@ impl Renderer3D {
         // @react-three/postprocessing mounts its composer only around an effect
         let effects = scene
             .post
-            .filter(|p| p.bloom.is_some() || p.vignette.is_some());
+            .filter(|p| p.bloom.is_some() || p.vignette.is_some() || lens::wanted(p));
+        // a WebGL2 device, which runs no compute, cannot read a depth texel by its place either
+        let reads_depth = self.device.limits().max_compute_workgroups_per_dimension > 0;
+        let mut depth_view = None;
         let lit_format = if effects.is_some() {
             post::HDR_FORMAT
         } else {
@@ -1616,6 +1680,16 @@ impl Renderer3D {
                     }
                 }
             }
+            if !m.fog {
+                flags |= FLAG_NO_FOG;
+            }
+            let mirrors = if reads_depth { m.mirrors } else { 0.0 };
+            if mirrors > 0.0 {
+                flags |= FLAG_MIRRORS;
+            }
+            if instance.copies.as_ref().is_some_and(|c| c.whole) {
+                flags |= FLAG_WHOLE;
+            }
             let flat = match m.kind {
                 MaterialKind::Flat(flat) => flat,
                 _ => Flat::default(),
@@ -1665,7 +1739,7 @@ impl Renderer3D {
                 ],
                 quad: glow_tile.map_or([0.0, 0.0, 1.0, 1.0], |(rect, _)| rect),
                 uv_rect: glow_tile.map_or([0.0, 0.0, 1.0, 1.0], |(_, uv)| uv),
-                custom_a: surface.map_or([0.0; 4], |s| s.a),
+                custom_a: surface.map_or([mirrors, 0.0, 0.0, 0.0], |s| s.a),
                 custom_b: surface.map_or([0.0; 4], |s| s.b),
                 lay: [
                     m.lay.map_or(0.0, |l| l.tile),
@@ -1734,20 +1808,28 @@ impl Renderer3D {
                 }
                 None => bone_offset,
             };
-            let moved = match (instance.copies, instance.points) {
+            let moved = match (instance.copies.as_deref(), instance.points) {
                 _ if glow_tile.is_some() => None,
                 (None, None) => None,
-                (Some(copies), None) if !bends && driven.is_none() => Some(Moved {
-                    motion: Motion::Copies,
-                    buffer: program_buffer(
-                        i,
-                        "copies",
-                        copies.at,
-                        u64::from(copies.count) * COPY_BYTES,
-                        BUFFER_VERTEX,
-                    )?,
-                    offset: copies.at.offset,
-                    copies: copies.count,
+                (Some(copies), None) if !bends && driven.is_none() => Some(match &copies.at {
+                    CopyRows::Program(at) => Moved {
+                        motion: Motion::Copies,
+                        buffer: program_buffer(
+                            i,
+                            "copies",
+                            *at,
+                            u64::from(copies.count) * COPY_BYTES,
+                            BUFFER_VERTEX,
+                        )?,
+                        offset: at.offset,
+                        copies: copies.count,
+                    },
+                    CopyRows::Given(rows) => Moved {
+                        motion: Motion::Copies,
+                        buffer: self.given_rows(rows),
+                        offset: 0,
+                        copies: copies.count,
+                    },
                 }),
                 (None, Some(at)) if !bends && driven.is_none() => Some(Moved {
                     motion: Motion::Points,
@@ -1800,7 +1882,9 @@ impl Renderer3D {
                     })
                 });
             let within = |view: &Mat4| corners.as_ref().is_none_or(|c| in_view(view, c));
-            let list = if matches!(m.kind, MaterialKind::Physical) && m.transmission > 0.0 {
+            let list = if mirrors > 0.0
+                || (matches!(m.kind, MaterialKind::Physical) && m.transmission > 0.0)
+            {
                 List::Transmissive
             } else if m.is_transparent() {
                 List::Transparent
@@ -1812,6 +1896,7 @@ impl Renderer3D {
                 mesh,
                 depth: view_proj.project_point3(center).z,
                 list,
+                mirrors: mirrors > 0.0,
                 transparent: m.is_transparent(),
                 additive,
                 side: m.side,
@@ -1892,15 +1977,13 @@ impl Renderer3D {
             None => self.placeholder_shadow.clone(),
         };
 
-        // a WebGL2 device, which runs no compute, cannot read a depth texel by its place either
-        let occlusion = scene
-            .post
-            .and_then(|p| p.occlusion)
-            .filter(|_| self.device.limits().max_compute_workgroups_per_dimension > 0);
-        if occlusion.is_some() {
+        let occlusion = scene.post.and_then(|p| p.occlusion).filter(|_| reads_depth);
+        let seen_through = scene.post.filter(|p| reads_depth && lens::wanted(p));
+        let mirrors = draws.iter().any(|d| d.seen && d.mirrors);
+        if occlusion.is_some() || seen_through.is_some() || mirrors {
             let near: Vec<&Draw> = draws
                 .iter()
-                .filter(|d| d.seen && d.list == List::Opaque)
+                .filter(|d| d.seen && (d.list == List::Opaque || d.mirrors))
                 .collect();
             // the shadow pipelines draw through the light's matrix, which here is the camera's
             let eye_frame = FrameUniform {
@@ -1922,7 +2005,50 @@ impl Renderer3D {
                 &object_group,
                 &bones_group,
             );
+            depth_view = Some(depth);
         }
+        if seen_through.is_some() || mirrors {
+            let behind = self
+                .lens
+                .get_or_insert_with(|| Lens::new(&self.device))
+                .behind(&self.device, (width, height));
+            if mirrors {
+                let without: Vec<&Draw> = draws
+                    .iter()
+                    .filter(|d| d.seen && d.list == List::Opaque)
+                    .collect();
+                self.draw_depth(
+                    encoder,
+                    &behind,
+                    &self.eye_frame_buffer,
+                    &without,
+                    &object_group,
+                    &bones_group,
+                );
+            }
+            if let Some(lens) = &self.lens {
+                lens.see(
+                    &self.queue,
+                    Sight {
+                        view_proj,
+                        light_view_proj: frame.light_view_proj,
+                        camera: scene.camera.eye,
+                        time: scene.time,
+                        to_light: frame.dir_to_light,
+                        sun: frame.dir_color,
+                        shadow: shadow.map(|(_, s)| s.bias),
+                    },
+                    &scene.post.unwrap_or_default(),
+                );
+            }
+        }
+        let sun_shadow = (&shadow_view, &self.shadow_sampler);
+        let far_view = self
+            .lens
+            .as_ref()
+            .filter(|_| mirrors)
+            .and_then(|lens| lens.far(&self.device, encoder, sun_shadow, &self.all_open))
+            .unwrap_or_else(|| self.all_open.clone());
         let open_view = occlusion
             .zip(self.occlusion.as_ref())
             .and_then(|(settings, occlusion)| {
@@ -2086,6 +2212,7 @@ impl Renderer3D {
                 with_environment.as_ref().map(|(key, _)| key),
                 self.transmission.placeholder_view(),
                 &self.all_open,
+                &self.all_open,
             )?;
             let mut pass =
                 self.transmission
@@ -2124,6 +2251,7 @@ impl Renderer3D {
                     with_environment.as_ref().map(|(key, _)| key),
                     &self.transmission.opaque_view()?,
                     &self.all_open,
+                    &self.all_open,
                 )?;
                 let mut pass = self.transmission.begin_back_faces(encoder)?;
                 pass.set_bind_group(0, &back_group, &[]);
@@ -2158,6 +2286,7 @@ impl Renderer3D {
                 .as_ref()
                 .unwrap_or(self.transmission.placeholder_view()),
             &open_view,
+            &far_view,
         )?;
 
         let scene_view = effects.map(|_| self.post_stack(format).scene_target(width, height));
@@ -2249,6 +2378,18 @@ impl Renderer3D {
         }
         drop(pass);
 
+        let scene_view = match (seen_through, &depth_view, &scene_view, &self.lens) {
+            (Some(post), Some(depth), Some(scene_view), Some(lens)) => lens.through(
+                &self.device,
+                encoder,
+                &post,
+                scene_view,
+                depth,
+                (&shadow_view, &self.shadow_sampler),
+                &self.all_open,
+            ),
+            _ => scene_view,
+        };
         if let (Some(settings), Some(scene_view)) = (effects, &scene_view) {
             let bloom = settings.bloom.map(|b| post::Bloom {
                 intensity: b.intensity,
@@ -2273,6 +2414,9 @@ impl Renderer3D {
         self.meshes
             .retain(|_, mesh| clock - mesh.last_used <= KEEP_FRAMES);
         self.maps.retain(|_, entry| clock - entry.2 <= KEEP_FRAMES);
+        self.surface_groups
+            .retain(|_, kept| clock - kept.1 <= KEEP_FRAMES);
+        self.given.retain(|_, kept| clock - kept.1 <= KEEP_FRAMES);
         self.surroundings
             .retain(|_, kept| clock - kept.1 <= KEEP_FRAMES);
         Ok(())

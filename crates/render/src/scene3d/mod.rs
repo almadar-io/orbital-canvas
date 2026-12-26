@@ -3,6 +3,7 @@
 
 pub mod environment;
 pub mod glow;
+pub mod lens;
 pub mod mipmap;
 pub mod occlusion;
 pub mod post;

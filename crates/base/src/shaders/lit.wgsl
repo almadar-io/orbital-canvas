@@ -36,12 +36,17 @@ const FLAG_OVER_MAP: u32 = 1024u;
 const FLAG_OVER_NORMAL: u32 = 2048u;
 const FLAG_OVER_SURFACE: u32 = 4096u;
 const FLAG_OVER_LIES: u32 = 8192u;
+const FLAG_NO_FOG: u32 = 16384u;
+const FLAG_MIRRORS: u32 = 32768u;
+const FLAG_WHOLE: u32 = 65536u;
 const ALPHA_TEST: f32 = 0.1;
 
 @group(0) @binding(1) var shadow_map: texture_depth_2d;
 @group(0) @binding(2) var shadow_sampler: sampler_comparison;
 // how open each place of the view is to the light from all around; one white texel without it
 @group(0) @binding(7) var open_map: texture_2d<f32>;
+// how far from the camera the opaque scene lies, for what mirrors it; one texel without it
+@group(0) @binding(8) var far_map: texture_2d<f32>;
 @group(1) @binding(0) var<uniform> object: Object;
 @group(2) @binding(0) var color_map: texture_2d<f32>;
 @group(2) @binding(1) var color_sampler: sampler;
@@ -153,6 +158,18 @@ fn copied(in: CopyIn, v: vec4<f32>) -> vec3<f32> {
 @vertex
 fn vs_copies(in: CopyIn) -> VertexOut {
   var one: VertexIn;
+  if ((u32(object.params.w) & FLAG_WHOLE) != 0u) {
+    one.position = in.position;
+    one.normal = in.normal;
+    one.uv = in.uv;
+    var whole = placed(one);
+    whole.world = copied(in, vec4<f32>(whole.world, 1.0));
+    whole.normal = normalize(copied(in, vec4<f32>(whole.normal, 0.0)));
+    whole.clip = frame.view_proj * vec4<f32>(whole.world, 1.0);
+    whole.shadow_coord = frame.light_view_proj * vec4<f32>(whole.world + whole.normal * frame.shadow.y, 1.0);
+    whole.tint = in.tint;
+    return whole;
+  }
   one.position = copied(in, vec4<f32>(in.position, 1.0));
   one.normal = copied(in, vec4<f32>(in.normal, 0.0));
   one.uv = in.uv;
@@ -203,6 +220,9 @@ fn vs_shadow_skinned(in: SkinnedIn) -> @builtin(position) vec4<f32> {
 
 @vertex
 fn vs_shadow_copies(in: CopyIn) -> @builtin(position) vec4<f32> {
+  if ((u32(object.params.w) & FLAG_WHOLE) != 0u) {
+    return frame.light_view_proj * vec4<f32>(copied(in, world_position(in.position)), 1.0);
+  }
   return frame.light_view_proj * world_position(copied(in, vec4<f32>(in.position, 1.0)));
 }
 
@@ -305,6 +325,9 @@ struct Laid {
   surface: vec3<f32>,
 };
 
+// over how much of its height the second layer thins out
+const THIN: f32 = 0.5;
+
 fn random_at(cell: vec3<f32>) -> f32 {
   var p = fract(cell * vec3<f32>(0.1031, 0.1030, 0.0973));
   p = p + dot(p, p.yxz + 33.33);
@@ -321,6 +344,18 @@ fn hills(p: vec3<f32>) -> f32 {
   let high = mix(mix(random_at(c + vec3<f32>(0.0, 0.0, 1.0)), random_at(c + vec3<f32>(1.0, 0.0, 1.0)), u.x),
     mix(random_at(c + vec3<f32>(0.0, 1.0, 1.0)), random_at(c + vec3<f32>(1.0)), u.x), u.y);
   return mix(low, high, u.z);
+}
+
+// where the second layer lies thick or thin, from 0 to 1: patches with bent outlines that fray into ever smaller ones.
+// `far` is how many patches one pixel spans: what is finer than a pixel is left out
+fn settled(p: vec3<f32>, far: f32) -> f32 {
+  let bend = vec3<f32>(hills(p * 1.7 + 3.1), hills(p * 1.7 + 11.3), hills(p * 1.7 + 23.9)) - 0.5;
+  let q = p + 0.5 * bend;
+  let fine = 1.0 - smoothstep(vec3<f32>(0.25), vec3<f32>(0.6), far * vec3<f32>(3.1, 8.3, 23.0));
+  let part = vec3<f32>(hills(q * 3.1 + 7.0), hills(q * 8.3 + 13.0), hills(q * 23.0 + 29.0)) - 0.5;
+  let sum = 0.5 + 0.56 * (hills(q) - 0.5) + dot(part * fine, vec3<f32>(0.26, 0.2, 0.16));
+  // the hills are mostly of middling height; spread evenly, a share of them is a share of the surface
+  return smoothstep(0.26, 0.74, sum);
 }
 
 // one picture set seen along one axis: the texels and the lean along u and against v
@@ -376,6 +411,57 @@ fn laid(color: texture_2d<f32>, normal: texture_2d<f32>, surface: texture_2d<f32
   return out;
 }
 
+// What of the opaque scene stands in the mirror at `world`: its colour, and how sure the view is of it.
+fn mirrored(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, roughness: f32) -> vec4<f32> {
+  let away = reflect(-v, n);
+  let size = vec2<f32>(textureDimensions(far_map));
+  var before = 0.0;
+  var t = 0.06 + 0.004 * distance(world, frame.camera_pos.xyz);
+  var at = vec2<f32>(-1.0);
+  var found = 0.0;
+  for (var i = 0; i < 40; i++) {
+    let p = world + away * t;
+    let clip = frame.view_proj * vec4<f32>(p, 1.0);
+    let uv = vec2<f32>(0.5 + 0.5 * clip.x / clip.w, 0.5 - 0.5 * clip.y / clip.w);
+    if (clip.w <= 0.0 || any(uv < vec2<f32>(0.0)) || any(uv >= vec2<f32>(1.0))) {
+      found = 0.0;
+      break;
+    }
+    at = uv;
+    // nothing met yet: the ray leaves into what the view shows there, the sky in the end
+    found = 0.8;
+    let there = textureLoad(far_map, vec2<i32>(uv * size), 0).r;
+    let here = distance(p, frame.camera_pos.xyz);
+    if (here > there) {
+      if (here - there > 0.4 + 2.0 * (t - before)) {
+        found = 0.0;
+        break;
+      }
+      var low = before;
+      var high = t;
+      for (var k = 0; k < 5; k++) {
+        let middle = 0.5 * (low + high);
+        let q = world + away * middle;
+        let c = frame.view_proj * vec4<f32>(q, 1.0);
+        let u = vec2<f32>(0.5 + 0.5 * c.x / c.w, 0.5 - 0.5 * c.y / c.w);
+        at = u;
+        if (distance(q, frame.camera_pos.xyz) > textureLoad(far_map, vec2<i32>(u * size), 0).r) {
+          high = middle;
+        } else {
+          low = middle;
+        }
+      }
+      found = 1.0;
+      break;
+    }
+    before = t;
+    t *= 1.24;
+  }
+  let edge = smoothstep(vec2<f32>(0.0), vec2<f32>(0.08), at) * smoothstep(vec2<f32>(0.0), vec2<f32>(0.08), 1.0 - at);
+  let blur = roughness * f32(textureNumLevels(transmission_map) - 1u) * 0.9;
+  return vec4<f32>(textureSampleLevel(transmission_map, transmission_sampler, clamp(at, vec2<f32>(0.0), vec2<f32>(1.0)), blur).rgb, found * edge.x * edge.y);
+}
+
 @fragment
 fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
   let flags = u32(object.params.w);
@@ -410,12 +496,11 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
     }
     if (object.lay.z > 0.0) {
       let at = place / object.over.w;
-      // the hills are mostly of middling height; spread evenly, a share of them is a share of the surface
-      let height = smoothstep(0.15, 0.85, 0.73 * hills(at) + 0.27 * hills(at * 3.1 + 7.0)) + 0.3 * (1.0 - surface_texel.r);
+      let height = settled(at, max(length(place_across), length(place_down)) / object.over.w) + 0.3 * (1.0 - surface_texel.r);
       let up = select(1.0, smoothstep(0.35, 0.8, (axes * side).y), (flags & FLAG_OVER_LIES) != 0u);
       let cover = object.lay.z * up;
-      let edge = mix(1.0, -0.08, cover);
-      let share = select(smoothstep(edge, edge + 0.08, height), 1.0, cover >= 1.0) * step(0.001, up);
+      let edge = mix(1.0, -THIN, cover);
+      let share = select(smoothstep(edge, edge + THIN, height), 1.0, cover >= 1.0) * step(0.001, up);
       if (share > 0.0) {
         let j = 1.0 / object.lay.w;
         let top = laid(over_color_map, over_normal_map, over_surface_map, place * j, place_across * j, place_down * j, side, turned);
@@ -483,6 +568,11 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
     let share = open * frame.options.w;
     diffuse = diffuse + share * ibl.diffuse;
     spec = spec + share * ibl.specular;
+  }
+  if ((flags & FLAG_MIRRORS) != 0u) {
+    let seen = mirrored(in.world, n, v, s.roughness);
+    let glance = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0);
+    spec = mix(spec, seen.rgb * (specular.rgb + (1.0 - specular.rgb) * glance * (1.0 - s.roughness)), seen.a * object.custom_a.x);
   }
 
   if (frame.dir_to_light.w > 0.5) {

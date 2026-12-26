@@ -90,6 +90,8 @@ pub struct SceneHost {
     /// The asset-cache generation the current scene was mapped at; a later one re-maps the scene
     /// (sprites skipped while their sheet was in flight now resolve).
     pub(crate) asset_generation: u64,
+    /// Why the scene could not be laid out again when an asset arrived or the view changed; the frame before it stays.
+    layout_fault: Option<String>,
     /// Draggable regions of the current scene, in logical points.
     pub(crate) drags: Vec<mappers::scene::Drag>,
     /// Double-tap regions of the current scene, and whether a background drag pans it.
@@ -210,6 +212,7 @@ impl SceneHost {
             scene: None,
             hits: Vec::new(),
             asset_generation: 0,
+            layout_fault: None,
             drags: Vec::new(),
             double_hits: Vec::new(),
             pannable: false,
@@ -436,6 +439,7 @@ impl SceneHost {
             }
         };
         self.asset_generation = generation;
+        self.layout_fault = None;
         self.settle_due = true;
         self.liveness = self.read_liveness(&node);
         self.live_material = self.liveness.materials.iter().any(|&(live, ..)| live);
@@ -555,10 +559,25 @@ impl SceneHost {
         Ok(())
     }
 
+    /// Why the last layout of an unchanged scene failed, while it does.
+    pub fn layout_fault(&self) -> Option<&str> {
+        self.layout_fault.as_deref()
+    }
+
     fn relayout(&mut self) {
         if let Some(node) = self.scene.clone() {
-            if let Ok(mapped) = self.map_scene(&node) {
-                self.install(mapped);
+            match self.map_scene(&node) {
+                Ok(mapped) => {
+                    self.layout_fault = None;
+                    self.install(mapped);
+                }
+                Err(err) => {
+                    let fault = err.to_string();
+                    if self.layout_fault.as_ref() != Some(&fault) {
+                        tracing::error!(error = %fault, "the scene could not be laid out again; the frame before it stays");
+                        self.layout_fault = Some(fault);
+                    }
+                }
             }
         }
     }

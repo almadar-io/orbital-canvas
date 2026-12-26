@@ -1213,6 +1213,8 @@ fn read_material(
         lay: None,
         over: None,
         shader: None,
+        fog: true,
+        mirrors: 0.0,
     })
 }
 

@@ -818,7 +818,8 @@ fn control_a_covered_script_is_never_reported() {
     assert!(
         !missing
             .iter()
-            .any(|m| m.script == "Latn" || m.script == "Grek"),
+            // the list is the process's: other tests ask for letters of their own
+            .any(|m| "Hello \u{03b8}".contains(m.sample.as_str())),
         "{missing:?}"
     );
 }

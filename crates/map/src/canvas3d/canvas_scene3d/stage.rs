@@ -3,14 +3,85 @@
 use super::*;
 
 /// `post`: Effects3D mounts bloom and vignette with these defaults when the key is present.
+/// `post.air`, `post.focus` and `post.grade`: what lies between the scene and the eye.
+fn seen_through(
+    post: &Fields,
+    cell: f64,
+) -> Result<
+    (
+        Option<orbital_canvas_base::scene3d::model::AirSettings>,
+        Option<orbital_canvas_base::scene3d::model::FocusSettings>,
+        Option<orbital_canvas_base::scene3d::model::GradeSettings>,
+    ),
+    CanvasSceneError,
+> {
+    use orbital_canvas_base::scene3d::model::{AirSettings, FocusSettings, GradeSettings};
+    let least = |f: &Fields, key: &str, path: &str, unset: Option<f64>, above: bool| {
+        let value = match (opt_number(f, key, path)?, unset) {
+            (Some(value), _) | (None, Some(value)) => value,
+            (None, None) => return Err(bad(&join(path, key), "is required")),
+        };
+        if value < 0.0 || (above && value == 0.0) {
+            return Err(bad(
+                &join(path, key),
+                if above { "must be above 0" } else { "must not be below 0" },
+            ));
+        }
+        Ok(value)
+    };
+    let air = match opt_object(post, "air", "canvas.post")? {
+        Some(a) => {
+            let path = "canvas.post.air";
+            check_keys(a, &["color", "dense", "base", "height", "shafts", "reach"], path)?;
+            Some(AirSettings {
+                color: opt_rgb(a, "color", path)?.ok_or_else(|| bad(&join(path, "color"), "is required"))?,
+                dense: (least(a, "dense", path, None, false)? / cell) as f32,
+                base: (opt_number(a, "base", path)?.unwrap_or(0.0) * cell) as f32,
+                height: (least(a, "height", path, None, true)? * cell) as f32,
+                shafts: least(a, "shafts", path, Some(0.0), false)? as f32,
+                reach: (least(a, "reach", path, Some(120.0), true)? * cell) as f32,
+            })
+        }
+        None => None,
+    };
+    let focus = match opt_object(post, "focus", "canvas.post")? {
+        Some(f) => {
+            let path = "canvas.post.focus";
+            check_keys(f, &["at", "range", "blur"], path)?;
+            Some(FocusSettings {
+                at: (least(f, "at", path, None, true)? * cell) as f32,
+                range: (least(f, "range", path, Some(0.0), false)? * cell) as f32,
+                blur: least(f, "blur", path, None, false)? as f32,
+            })
+        }
+        None => None,
+    };
+    let grade = match opt_object(post, "grade", "canvas.post")? {
+        Some(g) => {
+            let path = "canvas.post.grade";
+            check_keys(g, &["exposure", "contrast", "saturation", "shade", "light"], path)?;
+            Some(GradeSettings {
+                exposure: least(g, "exposure", path, Some(1.0), true)? as f32,
+                contrast: least(g, "contrast", path, Some(1.0), true)? as f32,
+                saturation: least(g, "saturation", path, Some(1.0), false)? as f32,
+                shade: opt_rgb(g, "shade", path)?.unwrap_or([1.0; 3]),
+                light: opt_rgb(g, "light", path)?.unwrap_or([1.0; 3]),
+            })
+        }
+        None => None,
+    };
+    Ok((air, focus, grade))
+}
+
 pub(super) fn post_settings(
     post: Option<&Fields>,
+    cell: f64,
 ) -> Result<Option<orbital_canvas_base::scene3d::model::PostSettings>, CanvasSceneError> {
     use orbital_canvas_base::scene3d::model::{
         BloomSettings, OcclusionSettings, PostSettings, VignetteSettings,
     };
     let Some(post) = post else { return Ok(None) };
-    check_keys(post, &["bloom", "vignette", "occlusion"], "canvas.post")?;
+    check_keys(post, &["bloom", "vignette", "occlusion", "air", "focus", "grade"], "canvas.post")?;
     let bloom = match opt_object(post, "bloom", "canvas.post")? {
         Some(b) => {
             check_keys(
@@ -55,13 +126,9 @@ pub(super) fn post_settings(
         }
         None => None,
     };
-    Ok(
-        (bloom.is_some() || vignette.is_some() || occlusion.is_some()).then_some(PostSettings {
-            bloom,
-            vignette,
-            occlusion,
-        }),
-    )
+    let (air, focus, grade) = seen_through(post, cell)?;
+    let settings = PostSettings { bloom, vignette, occlusion, air, focus, grade };
+    Ok((settings != PostSettings::default()).then_some(settings))
 }
 
 /// OrbitControls are on unless `camera.controls` is false or the camera follows; the cell index is the host's

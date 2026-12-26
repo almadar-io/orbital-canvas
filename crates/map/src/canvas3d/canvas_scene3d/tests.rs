@@ -347,6 +347,8 @@ fn a_material_with_every_field_maps_each_one() {
             lay: None,
             over: None,
             shader: None,
+            fog: true,
+            mirrors: 0.0,
         }
     );
     assert!(!mesh.cast_shadow);
@@ -444,6 +446,9 @@ fn a_shader_material_carries_its_wgsl_its_two_vectors_and_its_blend() {
         })
     );
     assert!(!mapped.animated, "control: a surface that reads no clock asks for no more frames");
+    let fog = |material: Value| scene(shader_mesh(material)).expect("a scene").meshes[0].material.fog;
+    assert!(fog(json!({"kind": "shader", "wgsl": SHADE})));
+    assert!(!fog(json!({"kind": "shader", "wgsl": SHADE, "fog": false})));
     let clocked = scene(shader_mesh(json!({"kind": "shader", "wgsl": CLOCKED}))).expect("a scene");
     assert!(clocked.animated, "one that reads the clock keeps the canvas drawing");
 }
@@ -830,6 +835,25 @@ fn a_tint_colours_one_copy_of_a_model_and_leaves_the_others_and_their_mesh_alone
     assert_eq!(tinted.mesh.key(), plain.mesh.key(), "one mesh on the device");
     let refused = scene(model_sprite(url, json!({"tint": "nope"})));
     assert!(message(refused).starts_with("drawables[0].tint"));
+}
+
+#[test]
+fn a_model_is_drawn_at_every_place_a_program_gives_it() {
+    use orbital_canvas_paint::scene3d::gltf::fixtures::{rig, rig_material};
+    let url = "test://canvas-scene3d/stone.glb";
+    register_model(url, rig(rig_material()));
+    let buffer = json!({"id": 7, "device": 1});
+    let made = scene(model_sprite(url, json!({"copies": {"buffer": buffer, "offset": 64, "count": 300}}))).unwrap();
+    let copies = made.meshes[0].copies.as_deref().unwrap();
+    let CopyRows::Program(at) = &copies.at else { panic!("{copies:?}") };
+    assert_eq!((at.id, at.offset, copies.count), (7, 64, 300));
+    assert!(copies.whole, "the finished model is placed, not each of its parts in its own space");
+    assert!(scene(model_sprite(url, json!({}))).unwrap().meshes[0].copies.is_none(), "control");
+    let both = json!({"copies": {"buffer": buffer, "offset": 0, "count": 1}, "bones": {"buffer": buffer, "offset": 0}});
+    assert!(message(scene(model_sprite(url, both))).contains("copies"));
+    let flat = message(scene(json!({"drawables": [{"type": "draw-sprite", "id": "s", "position": {"x": 0, "y": 0},
+        "asset": {"url": "test://sheet.png"}, "width": 1, "copies": {"buffer": buffer, "offset": 0, "count": 1}}]})));
+    assert!(flat.contains("copies"), "{flat}");
 }
 
 #[test]
@@ -1973,8 +1997,9 @@ fn a_mesh_takes_its_copies_or_its_points_from_a_program() {
         scene(json!({"drawables": [mesh]}))
     };
     let made = cube(json!({"copies": {"buffer": buffer, "offset": 64, "count": 5000}})).unwrap();
-    let copies = made.meshes[0].copies.unwrap();
-    assert_eq!((copies.at.id, copies.at.offset, copies.count), (7, 64, 5000));
+    let copies = made.meshes[0].copies.as_deref().unwrap();
+    let CopyRows::Program(at) = &copies.at else { panic!("{copies:?}") };
+    assert_eq!((at.id, at.offset, copies.count), (7, 64, 5000));
     assert!(made.animated, "the program moves the copies while the scene stays as declared");
     assert!(!cube(json!({})).unwrap().animated, "control");
     let sheet = json!({"shape": "polyhedron", "vertices": [[0, 0, 0], [1, 0, 0], [0, 1, 0]], "faces": [[0, 1, 2]],
@@ -1994,6 +2019,28 @@ fn a_mesh_takes_its_copies_or_its_points_from_a_program() {
     ] {
         let refused = cube(extra).unwrap_err();
         assert!(format!("{refused:?}").contains(field), "{field}: {refused:?}");
+    }
+}
+
+#[test]
+fn a_mesh_takes_the_places_of_its_copies_from_the_scene_itself() {
+    let cube = |copies: Value| {
+        scene(json!({"drawables": [{"type": "draw-mesh", "shape": "box", "position": {"x": 0, "y": 0}, "copies": copies}]}))
+    };
+    let two: Vec<f64> = (0..32).map(|i| f64::from(i) * 0.5).collect();
+    let made = cube(json!({ "places": two })).unwrap();
+    let copies = made.meshes[0].copies.as_deref().unwrap();
+    let CopyRows::Given(bits) = &copies.at else { panic!("{copies:?}") };
+    assert_eq!((copies.count, copies.whole), (2, true));
+    assert_eq!(f32::from_bits(bits[31]), 15.5);
+    assert!(!made.animated, "copies that stay need no new frame");
+    for (copies, field) in [
+        (json!({"places": [1, 2, 3]}), "copies.places"),
+        (json!({"places": "many"}), "copies.places"),
+        (json!({"places": [], "count": 3}), "copies"),
+    ] {
+        let refused = message(cube(copies));
+        assert!(refused.contains(field), "{field}: {refused}");
     }
 }
 
@@ -2085,6 +2132,38 @@ fn the_light_around_a_scene_may_come_from_a_picture() {
     ] {
         let said = message(lit(bad));
         assert!(said.starts_with(&format!("canvas.lighting.{field}: ")), "{said}");
+    }
+}
+
+#[test]
+fn air_focus_and_grade_come_with_the_post_settings() {
+    use orbital_canvas_base::scene3d::model::{AirSettings, FocusSettings, GradeSettings};
+    let post = |post: Value| scene(json!({"drawables": [], "post": post}));
+    let set = post(json!({
+        "air": {"color": "#ffffff", "dense": 0.02, "height": 3, "shafts": 1.5},
+        "focus": {"at": 6, "range": 2, "blur": 8},
+        "grade": {"contrast": 1.1, "shade": "#ffffff"}
+    }))
+    .unwrap()
+    .post
+    .unwrap();
+    assert_eq!(
+        set.air,
+        Some(AirSettings { color: [1.0; 3], dense: 0.02, base: 0.0, height: 3.0, shafts: 1.5, reach: 120.0 })
+    );
+    assert_eq!(set.focus, Some(FocusSettings { at: 6.0, range: 2.0, blur: 8.0 }));
+    assert_eq!(
+        set.grade,
+        Some(GradeSettings { exposure: 1.0, contrast: 1.1, saturation: 1.0, shade: [1.0; 3], light: [1.0; 3] })
+    );
+    for (bad, field) in [
+        (json!({"air": {"color": "#ffffff", "height": 3}}), "air.dense"),
+        (json!({"air": {"color": "#ffffff", "dense": 1, "height": 0}}), "air.height"),
+        (json!({"focus": {"at": 0, "blur": 1}}), "focus.at"),
+        (json!({"grade": {"contrast": 0}}), "grade.contrast"),
+    ] {
+        let said = message(post(bad));
+        assert!(said.starts_with(&format!("canvas.post.{field}: ")), "{said}");
     }
 }
 

@@ -86,6 +86,43 @@ pub struct PostSettings {
     pub vignette: Option<VignetteSettings>,
     #[serde(default)]
     pub occlusion: Option<OcclusionSettings>,
+    #[serde(default)]
+    pub air: Option<AirSettings>,
+    #[serde(default)]
+    pub focus: Option<FocusSettings>,
+    #[serde(default)]
+    pub grade: Option<GradeSettings>,
+}
+
+/// Haze that lies near the ground: `dense` is the share one world unit takes at the height `base`, falling off with
+/// `height`; `color` is its own linear light, `shafts` how much of the sun it scatters where the sun reaches it, and
+/// `reach` how far from the camera it is gathered.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct AirSettings {
+    pub color: [f32; 3],
+    pub dense: f32,
+    pub base: f32,
+    pub height: f32,
+    pub shafts: f32,
+    pub reach: f32,
+}
+
+/// A lens: sharp from `at - range` to `at + range` world units, at most `blur` thousandths of the view's height wide beyond.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct FocusSettings {
+    pub at: f32,
+    pub range: f32,
+    pub blur: f32,
+}
+
+/// The colour of a place, on linear light: 1 and white change nothing. `shade` tints the dark, `light` the bright.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct GradeSettings {
+    pub exposure: f32,
+    pub contrast: f32,
+    pub saturation: f32,
+    pub shade: [f32; 3],
+    pub light: [f32; 3],
 }
 
 /// Where surfaces come close to each other less light from all around reaches them: `radius` world units is how near
@@ -265,7 +302,7 @@ pub struct MeshInstance {
     pub bones: Option<BoneSource>,
     /// Places on the graphics card the mesh is drawn at, once per copy.
     #[serde(default)]
-    pub copies: Option<CopySource>,
+    pub copies: Option<Box<CopySource>>,
     /// Vertices on the graphics card that replace the mesh's own positions and normals: per vertex 32 bytes, position
     /// xyz and normal xyz, each padded to four floats. The last float may hold a colour that multiplies the material's,
     /// as 1 + red + 256 green + 65536 blue in whole steps of 255; 0 is no colour.
@@ -273,12 +310,23 @@ pub struct MeshInstance {
     pub points: Option<BoneSource>,
 }
 
-/// Where a GPU buffer holds one 64-byte block per copy: three rows of a 3x4 matrix in the mesh's own space, then a
+/// Where one 64-byte block per copy lies: three rows of a 3x4 matrix in the mesh's own space, then a
 /// colour (rgba) that multiplies the material's. A copy with a zero matrix is not seen.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CopySource {
-    pub at: BoneSource,
+    pub at: CopyRows,
     pub count: u32,
+    /// The copies place the finished instance, its own transform included, in the scene, not its vertices in their own
+    /// space: what a model of several parts needs.
+    #[serde(default)]
+    pub whole: bool,
+}
+
+/// The blocks of a mesh's copies: in a program's buffer, or given with the scene as the bits of 16 floats a copy.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CopyRows {
+    Program(BoneSource),
+    Given(Vec<u32>),
 }
 
 /// Where a GPU buffer holds one 48-byte block (three rows of a 3x4 matrix) per joint of the skin, from `offset`.
@@ -450,6 +498,16 @@ pub struct Material {
     /// The WGSL of a [`MaterialKind::Shader`] surface.
     #[serde(default)]
     pub shader: Option<SurfaceShader>,
+    /// Whether a [`MaterialKind::Shader`] surface fades into the scene's fog (three's `material.fog`).
+    #[serde(default = "in_the_fog")]
+    pub fog: bool,
+    /// How much of the opaque scene a [`MaterialKind::Standard`] surface mirrors where the view shows it, 0 none.
+    #[serde(default)]
+    pub mirrors: f32,
+}
+
+fn in_the_fog() -> bool {
+    true
 }
 
 impl Default for Material {
@@ -473,6 +531,8 @@ impl Default for Material {
             lay: None,
             over: None,
             shader: None,
+            fog: true,
+            mirrors: 0.0,
         }
     }
 }

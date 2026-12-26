@@ -66,6 +66,7 @@ pub(super) fn material(
             "tile",
             "vary",
             "over",
+            "mirrors",
         ],
         MaterialKind::Shader => &[
             "kind",
@@ -78,6 +79,7 @@ pub(super) fn material(
             "uniforms",
             "anchor",
             "blend",
+            "fog",
         ],
         MaterialKind::Physical | MaterialKind::Flat(_) => &[
             "kind",
@@ -207,6 +209,8 @@ pub(super) fn material(
         lay: detail.lay,
         over: detail.over,
         shader,
+        fog: opt_bool(m, "fog", path)?.unwrap_or(true),
+        mirrors: share(m, "mirrors", path)?.unwrap_or(0.0),
     })
 }
 

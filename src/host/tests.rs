@@ -3,7 +3,7 @@ use super::*;
 /// Tests that load an image (moving the asset generation) and tests that need `wants_frames()` false take turns.
 static ASSET_GENERATION_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn hold_assets() -> std::sync::MutexGuard<'static, ()> {
+pub(super) fn hold_assets() -> std::sync::MutexGuard<'static, ()> {
     ASSET_GENERATION_TEST_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -2031,6 +2031,29 @@ fn an_animated_scene_asks_for_frames_and_reduced_motion_stops_them() {
     assert!(!r.is_animated(), "the host forbids motion");
     r.set_motion(true);
     assert!(r.is_animated(), "control: allowed again");
+}
+
+#[test]
+fn a_model_that_arrives_and_cannot_be_drawn_says_so() {
+    use orbital_canvas_paint::scene3d::gltf::fixtures;
+    let _assets = hold_assets();
+    let shown = |url: &str, model: Vec<u8>| {
+        let tree: orbital_core_base::value::Value = orbital_core_base::json_value::from_json_value(&serde_json::json!({
+            "type": "draw-sprite", "id": "tree", "position": {"x": 3, "y": 2}, "width": 2,
+            "asset": {"url": url, "role": "decoration", "category": "nature", "dimension": "3d"}}))
+        .unwrap();
+        let mut host = SceneHost::new();
+        let props = kernel_scene3d_props(&[tree], 1.0, false);
+        host.set_scene(mappers::scene::host_node("canvas", serde_json::to_value(&props).unwrap(), None)).unwrap();
+        assert_eq!(host.layout_fault(), None, "control: a model still on its way is no fault");
+        asset::register_asset(url, model.into(), Some("model/gltf-binary"));
+        host.refresh_assets();
+        host.layout_fault().map(str::to_string)
+    };
+    let refused = fixtures::glb(&serde_json::json!({"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": []}], "extensionsUsed": ["KHR_materials_ior"]}), &[]);
+    let fault = shown("data:model/gltf-binary;base64,!late-refused", refused).expect("the refusal is told");
+    assert!(fault.contains("KHR_materials_ior"), "{fault}");
+    assert_eq!(shown("data:model/gltf-binary;base64,!late-plain", fixtures::rig(fixtures::rig_material())), None, "control: one it can draw");
 }
 
 #[test]

@@ -68,6 +68,7 @@ pub(super) struct PendingSkin {
 }
 
 pub(super) const SPRITE_KEYS: &[&str] = &[
+    "copies",
     "type",
     "id",
     "position",
@@ -173,10 +174,12 @@ pub(super) const MATERIAL_KEYS: &[&str] = &[
     "tile",
     "vary",
     "over",
+    "mirrors",
     "wgsl",
     "uniforms",
     "anchor",
     "blend",
+    "fog",
 ];
 
 impl Walk<'_> {
@@ -345,10 +348,10 @@ impl Walk<'_> {
         let outline = outline(f, path, self.theme)?;
         let world = place.world(required_pos(f, path)?);
         let (copies, points) = (
-            super::models::copy_source(f, path)?,
+            super::models::copy_source(f, path)?.map(Box::new),
             super::models::span(f, path, "points", &[])?,
         );
-        self.animated |= copies.is_some() || points.is_some();
+        self.animated |= copies.as_deref().is_some_and(super::models::program_places) || points.is_some();
         if copies.is_some() && points.is_some() {
             return Err(bad(&join(path, "points"), "a mesh has either copies or points"));
         }

@@ -879,7 +879,7 @@ mod tests {
         const AT: BoneSource = BoneSource { id: 7, device: 1, offset: 0 };
         assert!(live(|m| m.bones = Some(AT)));
         assert!(live(|m| m.points = Some(AT)));
-        assert!(live(|m| m.copies = Some(CopySource { at: AT, count: 3 })));
+        assert!(live(|m| m.copies = Some(Box::new(CopySource { at: CopyRows::Program(AT), count: 3, whole: false }))));
         assert!(!live(|_| {}), "control: a scene no program moves keeps its picture");
     }
 

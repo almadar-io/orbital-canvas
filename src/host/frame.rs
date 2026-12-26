@@ -645,6 +645,7 @@ mod landing_tests {
 
     #[test]
     fn the_frame_that_lands_a_glide_is_still_drawn() {
+        let _assets = crate::host::tests::hold_assets();
         let mut host = SceneHost::new();
         host.set_clock(0.0);
         host.set_scene(page(0.0)).unwrap();
