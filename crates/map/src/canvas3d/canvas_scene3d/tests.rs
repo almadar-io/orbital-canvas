@@ -898,6 +898,41 @@ fn a_model_plays_a_clip_from_the_instant_its_play_names() {
 }
 
 #[test]
+fn a_model_carries_drawables_on_a_bone_through_its_clip() {
+    use orbital_canvas_paint::scene3d::gltf::fixtures::{rig, rig_material};
+    let url = "test://canvas-scene3d/bearer.glb";
+    register_model(url, rig(rig_material()));
+    let blade = json!({"type": "draw-mesh", "id": "blade", "shape": "box", "pivot": "center",
+        "position": {"x": 1, "y": 0}, "width": 1, "height": 1, "depth": 1});
+    let carries = |bone: &str| json!({"carries": [{"bone": bone, "items": [blade]}]});
+    let held = |s: &Scene3D| {
+        let t = s.meshes[1].transform;
+        ([t[0], t[1], t[2]], [t[12], t[13], t[14]])
+    };
+    // the hand stands one unit out and the sprite draws the model at twice its size
+    let rest = scene(model_sprite(url, carries("hand"))).unwrap();
+    assert_eq!(rest.meshes.len(), 2);
+    let (side, place) = held(&rest);
+    close(place, [3.0, 0.0, 0.0]);
+    close(side, [1.0, 0.0, 0.0]);
+    // halfway through the clip the hand has turned by 45 degrees, and what it carries with it, at its own size
+    let s = std::f32::consts::FRAC_1_SQRT_2;
+    let swung = scene_at(model_sprite(url, carries("hand")), 500.0).unwrap();
+    let (side, place) = held(&swung);
+    close(place, [2.0 + s, s, 0.0]);
+    close(side, [s, s, 0.0]);
+    let still = scene_at(model_sprite(url, carries("arm")), 500.0).unwrap();
+    close(held(&still).1, [1.0, 0.0, 0.0]);
+    let empty = scene(model_sprite(url, json!({}))).unwrap();
+    assert_eq!(empty.meshes.len(), 1, "control: nothing carried draws the model alone");
+    assert_eq!(empty.meshes[0].transform, rest.meshes[0].transform);
+    let nobody = message(scene(model_sprite(url, carries("tail"))));
+    assert_eq!(nobody, format!("drawables[0].carries[0].bone: {url} has no bone `tail`"));
+    let bare = message(scene(model_sprite(url, json!({"carries": [{"bone": "hand"}]}))));
+    assert!(bare.starts_with("drawables[0].carries[0].items: "), "{bare}");
+}
+
+#[test]
 fn a_model_wears_the_face_shapes_its_sprite_names() {
     use orbital_canvas_paint::scene3d::gltf::fixtures::{face_rig, rig, rig_material};
     let (url, plain) = ("test://canvas-scene3d/face.glb", "test://canvas-scene3d/faceless.glb");

@@ -326,6 +326,8 @@ impl Walk<'_> {
         if clip.is_some() {
             self.animated = true;
         }
+        let carries = carried(f, path)?;
+        let nodes;
         let mut posed = match (self.elapsed_ms, play, clip) {
             (Some(_), Some(play), Some(clip)) => {
                 let path = join(path, "play");
@@ -340,10 +342,14 @@ impl Walk<'_> {
                         }
                     }
                 };
+                nodes = (!carries.is_empty()).then(|| model.nodes_playing(&taking, from.as_ref()));
                 model.pose_playing(&taking, from.as_ref())
             }
-            (Some(ms), ..) => model.pose(clip, ms / 1000.0),
-            (None, ..) => model.pose(None, 0.0),
+            (elapsed, ..) => {
+                let (clip, seconds) = elapsed.map_or((None, 0.0), |ms| (clip, ms / 1000.0));
+                nodes = (!carries.is_empty()).then(|| model.nodes_posed(clip, seconds));
+                model.pose(clip, seconds)
+            }
         }
         .map_err(|e| bad(&join(&asset_path, "url"), format!("{url}: {e}")))?;
         model
@@ -391,6 +397,19 @@ impl Walk<'_> {
             }
             instance.id = self.pick_id.clone();
             self.meshes.push(instance);
+        }
+        for Carried { bone, items, path } in carries {
+            let at = nodes
+                .as_ref()
+                .and_then(|nodes| model.node_at(nodes, bone))
+                .ok_or_else(|| bad(&join(&path, "bone"), format!("{url} has no bone `{bone}`")))?;
+            // The bone places and turns what it carries; its size stays its own, so a thing let go keeps it.
+            let (_, turn, stand) = (world * at.as_dmat4()).to_scale_rotation_translation();
+            let hold = DMat4::from_rotation_translation(turn.normalize(), stand);
+            let items_path = join(&path, "items");
+            for (i, item) in drawable_nodes(items, &items_path)?.iter().enumerate() {
+                self.drawable(item, &format!("{items_path}[{i}]"), hold, place.inner(), 1.0)?;
+            }
         }
         Ok(())
     }
@@ -750,4 +769,31 @@ pub(super) fn polyhedron(
     })
     .map_err(|e| bad(path, format!("polyhedron geometry: {}", e.0)))?;
     Ok(((*mesh).clone(), -min_z * cell))
+}
+
+/// The drawables one bone of a model carries.
+struct Carried<'a> {
+    bone: &'a str,
+    items: &'a Value,
+    path: String,
+}
+
+/// A model sprite's `carries`: each entry names a bone and the drawables that move with it.
+fn carried<'a>(f: &'a Fields, path: &str) -> Result<Vec<Carried<'a>>, CanvasSceneError> {
+    let path = join(path, "carries");
+    let Some(list) = present(f, "carries") else {
+        return Ok(Vec::new());
+    };
+    let list = list.as_array().ok_or_else(|| bad(&path, "must be an array"))?;
+    list.iter()
+        .enumerate()
+        .map(|(i, entry)| {
+            let path = format!("{path}[{i}]");
+            let entry = entry.as_object().ok_or_else(|| bad(&path, "must be an object"))?;
+            check_keys(entry, &["bone", "items"], &path)?;
+            let bone = opt_str(entry, "bone", &path)?.ok_or_else(|| bad(&join(&path, "bone"), "is required"))?;
+            let items = present(entry, "items").ok_or_else(|| bad(&join(&path, "items"), "is required"))?;
+            Ok(Carried { bone, items, path })
+        })
+        .collect()
 }

@@ -59,11 +59,16 @@ impl Trs {
 
 #[derive(Debug, Clone)]
 struct Node {
+    name: Option<String>,
     rest: Trs,
     children: Vec<usize>,
     mesh: Option<usize>,
     skin: Option<usize>,
 }
+
+/// Where every node of a model stands in one pose, in model space; `None` for a node outside the scene.
+#[derive(Debug, Clone)]
+pub struct PosedNodes(Vec<Option<Mat4>>);
 
 /// One vertex a face shape moves, and how far at full weight.
 #[derive(Debug, Clone, Copy)]
@@ -416,6 +421,7 @@ impl Model {
             .map(|n| {
                 let (t, r, s) = n.transform().decomposed();
                 Node {
+                    name: n.name().map(str::to_string),
                     rest: Trs {
                         translation: Vec3::from(t),
                         rotation: Quat::from_array(r),
@@ -716,6 +722,22 @@ impl Model {
     /// The model's meshes while `play` takes over from `from`.
     pub fn pose_playing(&self, play: &Play, from: Option<&Play>) -> Result<Vec<MeshInstance>, GltfError> {
         self.instances(&self.world(&self.played_pose(play, from)))
+    }
+
+    /// Where the nodes stand in the pose [`Self::pose_playing`] draws.
+    pub fn nodes_playing(&self, play: &Play, from: Option<&Play>) -> PosedNodes {
+        PosedNodes(self.world(&self.played_pose(play, from)))
+    }
+
+    /// Where the nodes stand in the pose [`Self::pose`] draws.
+    pub fn nodes_posed(&self, clip: Option<usize>, elapsed: f64) -> PosedNodes {
+        PosedNodes(self.world(&self.animated_pose(clip, elapsed)))
+    }
+
+    /// The model-space transform of the node called `name`; `None` when the scene has no such node.
+    pub fn node_at(&self, nodes: &PosedNodes, name: &str) -> Option<Mat4> {
+        let node = self.nodes.iter().position(|n| n.name.as_deref() == Some(name))?;
+        nodes.0.get(node).copied().flatten()
     }
 
     /// The local transforms after `clip` has played for `elapsed` seconds: the mixer samples the clip at its looped
@@ -1351,8 +1373,8 @@ pub mod fixtures {
             "scenes": [{"nodes": [0, 1]}],
             "nodes": [
                 {"mesh": 0, "skin": 0},
-                {"children": [2]},
-                {"translation": [1.0, 0.0, 0.0]}
+                {"name": "arm", "children": [2]},
+                {"name": "hand", "translation": [1.0, 0.0, 0.0]}
             ],
             "meshes": [{"primitives": [{
                 "attributes": {"POSITION": 0, "NORMAL": 1, "JOINTS_0": 2, "WEIGHTS_0": 3, "TEXCOORD_0": 8},
