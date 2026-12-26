@@ -57,17 +57,43 @@ pub struct Sky {
     pub bottom: [f32; 4],
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "kebab-case")]
 pub enum EnvironmentKind {
     /// three's `RoomEnvironment` through `PMREMGenerator`.
     Room,
+    /// A picture of all directions, twice as wide as high: straight up along its top edge, +X in its middle. `turn`
+    /// radians turn it about the vertical axis; `strength` scales its light.
+    Picture {
+        map: String,
+        strength: f32,
+        turn: f32,
+    },
+}
+
+impl EnvironmentKind {
+    pub fn strength(&self) -> f32 {
+        match self {
+            Self::Room => 1.0,
+            Self::Picture { strength, .. } => *strength,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
 pub struct PostSettings {
     pub bloom: Option<BloomSettings>,
     pub vignette: Option<VignetteSettings>,
+    #[serde(default)]
+    pub occlusion: Option<OcclusionSettings>,
+}
+
+/// Where surfaces come close to each other less light from all around reaches them: `radius` world units is how near
+/// counts, `strength` how much is taken. Lamps and the sun are not dimmed.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct OcclusionSettings {
+    pub radius: f32,
+    pub strength: f32,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -365,6 +391,31 @@ pub struct NormalMap {
     pub scale: f32,
 }
 
+/// Pictures laid on a mesh from its three sides, one repeat every `tile` world units, so nothing stretches and no
+/// UVs are needed. `vary` turns the picture a quarter in some places, so its repeat does not show; not for a pattern
+/// such as bricks.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct Lay {
+    pub tile: f32,
+    pub vary: bool,
+}
+
+/// A second layer: `cover` is how much of the material lies under it, 0 none, 1 all; its patches are about `patch`
+/// world units wide and settle first where the material below is low (dark in the red of its surface map).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Over {
+    pub map: Option<String>,
+    pub normal_map: Option<String>,
+    pub surface_map: Option<String>,
+    /// Linear RGB.
+    pub color: [f32; 3],
+    pub tile: f32,
+    pub cover: f32,
+    pub patch: f32,
+    /// It lies like dust and sand: only where the surface faces up.
+    pub lies: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Material {
     pub kind: MaterialKind,
@@ -387,6 +438,15 @@ pub struct Material {
     /// A picture whose green scales `roughness` and blue scales `metalness` (glTF's `metallicRoughnessTexture`).
     #[serde(default)]
     pub surface_map: Option<String>,
+    /// How much of the light from all around the red of `surface_map` takes away, 0 none (glTF's `occlusionTexture`).
+    #[serde(default)]
+    pub occlusion: f32,
+    /// Lays the pictures by size instead of by the mesh's UVs.
+    #[serde(default)]
+    pub lay: Option<Lay>,
+    /// A second material lying over this one in patches; it needs `lay`.
+    #[serde(default)]
+    pub over: Option<Over>,
     /// The WGSL of a [`MaterialKind::Shader`] surface.
     #[serde(default)]
     pub shader: Option<SurfaceShader>,
@@ -409,6 +469,9 @@ impl Default for Material {
             map: None,
             normal_map: None,
             surface_map: None,
+            occlusion: 0.0,
+            lay: None,
+            over: None,
             shader: None,
         }
     }

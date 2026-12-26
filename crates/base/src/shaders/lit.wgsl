@@ -15,6 +15,11 @@ struct Object {
   // a shader material's two parameter vectors
   custom_a: vec4<f32>,
   custom_b: vec4<f32>,
+  // x: world units a repeat of the pictures spans (0: they follow the UVs), y: how much the surface map's red dims
+  // the light from all around, z: how much lies under the second layer, w: a repeat of the second layer
+  lay: vec4<f32>,
+  // rgb: the second layer's colour, w: how wide its patches are
+  over: vec4<f32>,
 };
 
 const FLAG_FLAT: u32 = 1u;
@@ -26,15 +31,25 @@ const FLAG_QUAD: u32 = 32u;
 const FLAG_ADDITIVE: u32 = 64u;
 const FLAG_NORMAL_MAP: u32 = 128u;
 const FLAG_SURFACE_MAP: u32 = 256u;
+const FLAG_VARY: u32 = 512u;
+const FLAG_OVER_MAP: u32 = 1024u;
+const FLAG_OVER_NORMAL: u32 = 2048u;
+const FLAG_OVER_SURFACE: u32 = 4096u;
+const FLAG_OVER_LIES: u32 = 8192u;
 const ALPHA_TEST: f32 = 0.1;
 
 @group(0) @binding(1) var shadow_map: texture_depth_2d;
 @group(0) @binding(2) var shadow_sampler: sampler_comparison;
+// how open each place of the view is to the light from all around; one white texel without it
+@group(0) @binding(7) var open_map: texture_2d<f32>;
 @group(1) @binding(0) var<uniform> object: Object;
 @group(2) @binding(0) var color_map: texture_2d<f32>;
 @group(2) @binding(1) var color_sampler: sampler;
 @group(2) @binding(2) var normal_map: texture_2d<f32>;
 @group(2) @binding(3) var surface_map: texture_2d<f32>;
+@group(2) @binding(4) var over_color_map: texture_2d<f32>;
+@group(2) @binding(5) var over_normal_map: texture_2d<f32>;
+@group(2) @binding(6) var over_surface_map: texture_2d<f32>;
 // a skinned mesh's bones: the first three rows of each, the fourth being (0, 0, 0, 1)
 @group(3) @binding(0) var<uniform> bones: array<vec4<f32>, 768>;
 
@@ -282,11 +297,90 @@ fn detailed_normal(n: vec3<f32>, lean: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, 
   return normalize(t * (lean.x * k) + b * (lean.y * k) + n * lean.z);
 }
 
+struct Laid {
+  color: vec4<f32>,
+  // which way the surface leans, in the mesh's own axes, and how much of its normal stays
+  lean: vec4<f32>,
+  // red: how open, green: how rough, blue: how metallic
+  surface: vec3<f32>,
+};
+
+fn random_at(cell: vec3<f32>) -> f32 {
+  var p = fract(cell * vec3<f32>(0.1031, 0.1030, 0.0973));
+  p = p + dot(p, p.yxz + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+
+// smooth noise from 0 to 1, one hill about every unit
+fn hills(p: vec3<f32>) -> f32 {
+  let c = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  let low = mix(mix(random_at(c), random_at(c + vec3<f32>(1.0, 0.0, 0.0)), u.x),
+    mix(random_at(c + vec3<f32>(0.0, 1.0, 0.0)), random_at(c + vec3<f32>(1.0, 1.0, 0.0)), u.x), u.y);
+  let high = mix(mix(random_at(c + vec3<f32>(0.0, 0.0, 1.0)), random_at(c + vec3<f32>(1.0, 0.0, 1.0)), u.x),
+    mix(random_at(c + vec3<f32>(0.0, 1.0, 1.0)), random_at(c + vec3<f32>(1.0)), u.x), u.y);
+  return mix(low, high, u.z);
+}
+
+// one picture set seen along one axis: the texels and the lean along u and against v
+fn laid_once(color: texture_2d<f32>, normal: texture_2d<f32>, surface: texture_2d<f32>, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> Laid {
+  var out: Laid;
+  out.color = textureSampleGrad(color, color_sampler, uv, dx, dy);
+  out.lean = vec4<f32>(textureSampleGrad(normal, color_sampler, uv, dx, dy).xyz * 2.0 - 1.0, 0.0);
+  out.surface = textureSampleGrad(surface, color_sampler, uv, dx, dy).rgb;
+  return out;
+}
+
+// the same, turned a quarter where `turned` says so
+fn laid_side(color: texture_2d<f32>, normal: texture_2d<f32>, surface: texture_2d<f32>, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, turned: f32) -> Laid {
+  var out: Laid;
+  if (turned < 1.0) {
+    out = laid_once(color, normal, surface, uv, dx, dy);
+  }
+  if (turned > 0.0) {
+    var other = laid_once(color, normal, surface, vec2<f32>(-uv.y, uv.x) + 0.37, vec2<f32>(-dx.y, dx.x), vec2<f32>(-dy.y, dy.x));
+    other.lean = vec4<f32>(-other.lean.y, other.lean.x, other.lean.z, 0.0);
+    out.color = mix(out.color, other.color, turned);
+    out.lean = mix(out.lean, other.lean, turned);
+    out.surface = mix(out.surface, other.surface, turned);
+  }
+  return out;
+}
+
+// a picture set laid from the mesh's three sides: `p` in repeats, `n` the surface normal in the mesh's axes
+fn laid(color: texture_2d<f32>, normal: texture_2d<f32>, surface: texture_2d<f32>, p: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, n: vec3<f32>, turned: f32) -> Laid {
+  var weight = pow(abs(n), vec3<f32>(8.0));
+  weight = weight / (weight.x + weight.y + weight.z);
+  weight = max(weight - 0.02, vec3<f32>(0.0));
+  weight = weight / (weight.x + weight.y + weight.z);
+  var out: Laid;
+  if (weight.x > 0.0) {
+    let s = laid_side(color, normal, surface, vec2<f32>(p.z, -p.y), vec2<f32>(dx.z, -dx.y), vec2<f32>(dy.z, -dy.y), turned);
+    out.color += s.color * weight.x;
+    out.lean += vec4<f32>(0.0, s.lean.y, s.lean.x, s.lean.z) * weight.x;
+    out.surface += s.surface * weight.x;
+  }
+  if (weight.y > 0.0) {
+    let s = laid_side(color, normal, surface, p.xz, dx.xz, dy.xz, turned);
+    out.color += s.color * weight.y;
+    out.lean += vec4<f32>(s.lean.x, 0.0, -s.lean.y, s.lean.z) * weight.y;
+    out.surface += s.surface * weight.y;
+  }
+  if (weight.z > 0.0) {
+    let s = laid_side(color, normal, surface, vec2<f32>(p.x, -p.y), vec2<f32>(dx.x, -dx.y), vec2<f32>(dy.x, -dy.y), turned);
+    out.color += s.color * weight.z;
+    out.lean += vec4<f32>(s.lean.x, s.lean.y, 0.0, s.lean.z) * weight.z;
+    out.surface += s.surface * weight.z;
+  }
+  return out;
+}
+
 @fragment
 fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
   let flags = u32(object.params.w);
   let flat_shaded = (flags & FLAG_FLAT) != 0u;
-  let texel = textureSample(color_map, color_sampler, in.uv);
+  var texel = textureSample(color_map, color_sampler, in.uv);
   // derivatives before the cutout's discard, which leaves the rest of the shader in non-uniform control flow
   let face = cross(dpdx(in.world), dpdy(in.world));
   let across = dpdx(in.world);
@@ -294,9 +388,49 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
   let uv_across = dpdx(in.uv);
   let uv_down = dpdy(in.uv);
   let normal_texel = textureSample(normal_map, color_sampler, in.uv).xyz;
-  let surface_texel = select(vec2<f32>(1.0), textureSample(surface_map, color_sampler, in.uv).gb, (flags & FLAG_SURFACE_MAP) != 0u);
-  let roughness = ibl_material_roughness(object.params.y * surface_texel.x, select(normalize(in.normal), normalize(face), flat_shaded));
-  let base = object.color * in.tint * select(vec4<f32>(1.0), texel, (flags & FLAG_MAP) != 0u);
+  var surface_texel = select(vec3<f32>(1.0), textureSample(surface_map, color_sampler, in.uv).rgb, (flags & FLAG_SURFACE_MAP) != 0u);
+  let size = vec3<f32>(length(object.model[0].xyz), length(object.model[1].xyz), length(object.model[2].xyz));
+  let place = in.local * size;
+  let place_across = dpdx(place);
+  let place_down = dpdy(place);
+  let axes = mat3x3<f32>(object.model[0].xyz / size.x, object.model[1].xyz / size.y, object.model[2].xyz / size.z);
+  var paint = object.color;
+  let level = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+  var lean = level;
+  if (object.lay.x > 0.0) {
+    let side = transpose(axes) * select(normalize(in.normal), normalize(face), flat_shaded);
+    let turned = select(0.0, smoothstep(0.42, 0.58, hills(place / (object.lay.x * 1.7))), (flags & FLAG_VARY) != 0u);
+    let k = 1.0 / object.lay.x;
+    let under = laid(color_map, normal_map, surface_map, place * k, place_across * k, place_down * k, side, turned);
+    texel = under.color;
+    lean = select(level, under.lean, (flags & FLAG_NORMAL_MAP) != 0u);
+    surface_texel = select(vec3<f32>(1.0), under.surface, (flags & FLAG_SURFACE_MAP) != 0u);
+    if ((flags & FLAG_MAP) == 0u) {
+      texel = vec4<f32>(1.0);
+    }
+    if (object.lay.z > 0.0) {
+      let at = place / object.over.w;
+      // the hills are mostly of middling height; spread evenly, a share of them is a share of the surface
+      let height = smoothstep(0.15, 0.85, 0.73 * hills(at) + 0.27 * hills(at * 3.1 + 7.0)) + 0.3 * (1.0 - surface_texel.r);
+      let up = select(1.0, smoothstep(0.35, 0.8, (axes * side).y), (flags & FLAG_OVER_LIES) != 0u);
+      let cover = object.lay.z * up;
+      let edge = mix(1.0, -0.08, cover);
+      let share = select(smoothstep(edge, edge + 0.08, height), 1.0, cover >= 1.0) * step(0.001, up);
+      if (share > 0.0) {
+        let j = 1.0 / object.lay.w;
+        let top = laid(over_color_map, over_normal_map, over_surface_map, place * j, place_across * j, place_down * j, side, turned);
+        let top_color = object.over.rgb * select(vec3<f32>(1.0), top.color.rgb, (flags & FLAG_OVER_MAP) != 0u);
+        texel = vec4<f32>(mix(paint.rgb * texel.rgb, top_color, share), texel.a);
+        paint = vec4<f32>(1.0, 1.0, 1.0, paint.a);
+        lean = mix(lean, select(level, top.lean, (flags & FLAG_OVER_NORMAL) != 0u), share);
+        surface_texel = mix(surface_texel, select(vec3<f32>(1.0, 1.0, 0.0), top.surface, (flags & FLAG_OVER_SURFACE) != 0u), share);
+      }
+    }
+  } else if ((flags & FLAG_MAP) == 0u) {
+    texel = vec4<f32>(1.0);
+  }
+  let roughness = ibl_material_roughness(object.params.y * surface_texel.g, select(normalize(in.normal), normalize(face), flat_shaded));
+  let base = paint * in.tint * texel;
   let kind = u32(object.params.z);
   if (kind == 0u || kind == 4u) {
     if ((flags & FLAG_CUTOUT) != 0u && base.a < ALPHA_TEST) {
@@ -314,11 +448,13 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
   } else if (!front) {
     n = -n;
   }
-  if ((flags & FLAG_NORMAL_MAP) != 0u) {
+  if (object.lay.x > 0.0) {
+    n = normalize(n * lean.w + axes * (lean.xyz * object.physical.z));
+  } else if ((flags & FLAG_NORMAL_MAP) != 0u) {
     let lean = normal_texel * 2.0 - 1.0;
     n = detailed_normal(n, vec3<f32>(lean.xy * object.physical.z, lean.z), across, down, uv_across, uv_down);
   }
-  let metalness = clamp(object.params.x * surface_texel.y, 0.0, 1.0);
+  let metalness = clamp(object.params.x * surface_texel.b, 0.0, 1.0);
   let physical = kind == 2u;
   let specular = ibl_specular(base.rgb, metalness, object.physical.y, physical);
   var s: Surface;
@@ -338,12 +474,15 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
     let weight = 0.5 * n.y + 0.5;
     indirect = indirect + mix(frame.hemi_ground.rgb, frame.hemi_sky.rgb, weight);
   }
-  diffuse = diffuse + indirect * s.diffuse / PI;
+  let open = mix(1.0, surface_texel.r, object.lay.y)
+    * textureSampleLevel(open_map, cube_uv_sampler, in.clip.xy / (vec2<f32>(textureDimensions(open_map)) * 2.0), 0.0).r;
+  diffuse = diffuse + open * indirect * s.diffuse / PI;
   // three gives scene.environment to MeshStandardMaterial and its subclass alone
-  if ((kind == 1u || physical) && frame.options.w > 0.5) {
+  if ((kind == 1u || physical) && frame.options.w > 0.0) {
     let ibl = ibl_indirect(n, v, s.diffuse, specular.rgb, specular.w, s.roughness);
-    diffuse = diffuse + ibl.diffuse;
-    spec = spec + ibl.specular;
+    let share = open * frame.options.w;
+    diffuse = diffuse + share * ibl.diffuse;
+    spec = spec + share * ibl.specular;
   }
 
   if (frame.dir_to_light.w > 0.5) {

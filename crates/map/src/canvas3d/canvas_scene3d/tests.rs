@@ -343,6 +343,9 @@ fn a_material_with_every_field_maps_each_one() {
             map: Some("textures/rock.png".into()),
             normal_map: None,
             surface_map: None,
+            occlusion: 0.0,
+            lay: None,
+            over: None,
             shader: None,
         }
     );
@@ -1992,4 +1995,106 @@ fn a_mesh_takes_its_copies_or_its_points_from_a_program() {
         let refused = cube(extra).unwrap_err();
         assert!(format!("{refused:?}").contains(field), "{field}: {refused:?}");
     }
+}
+
+fn laid(material: Value) -> Result<Scene3D, CanvasSceneError> {
+    scene(json!({"drawables": [{"type": "draw-mesh", "position": {"x": 0, "y": 0}, "material": material}]}))
+}
+
+#[test]
+fn a_material_lays_its_pictures_by_size_with_a_second_layer_over_it() {
+    let s = laid(json!({
+        "map": "rock.jpg", "normalMap": "rock-n.jpg", "normalScale": 0.8, "surfaceMap": "rock-s.jpg",
+        "occlusion": 0.9, "tile": 2.5, "vary": true,
+        "over": {"map": "sand.jpg", "normalMap": "sand-n.jpg", "surfaceMap": "sand-s.jpg",
+            "color": "#ff0000", "tile": 1.5, "cover": 0.4, "patch": 3, "lies": true}
+    }))
+    .unwrap();
+    let m = &s.meshes[0].material;
+    assert_eq!(
+        (&m.normal_map, m.surface_map.as_deref(), m.occlusion, m.lay),
+        (
+            &Some(NormalMap { map: "rock-n.jpg".into(), scale: 0.8 }),
+            Some("rock-s.jpg"),
+            0.9,
+            Some(Lay { tile: 2.5, vary: true })
+        )
+    );
+    assert_eq!(
+        m.over,
+        Some(Over {
+            map: Some("sand.jpg".into()),
+            normal_map: Some("sand-n.jpg".into()),
+            surface_map: Some("sand-s.jpg".into()),
+            color: [1.0, 0.0, 0.0],
+            tile: 1.5,
+            cover: 0.4,
+            patch: 3.0,
+            lies: true,
+        })
+    );
+    let plain = laid(json!({"map": "rock.jpg"})).unwrap();
+    let m = &plain.meshes[0].material;
+    assert_eq!(
+        (&m.normal_map, &m.surface_map, m.occlusion, m.lay, &m.over),
+        (&None, &None, 0.0, None, &None),
+        "control: nothing unless asked for"
+    );
+}
+
+#[test]
+fn a_picture_field_that_would_do_nothing_is_refused_by_name() {
+    let over = json!({"tile": 1, "cover": 0.5, "patch": 2});
+    for (material, field) in [
+        (json!({"normalScale": 1}), "normalScale"),
+        (json!({"occlusion": 1}), "occlusion"),
+        (json!({"vary": true}), "vary"),
+        (json!({"over": over.clone()}), "over"),
+        (json!({"tile": 0}), "tile"),
+        (json!({"surfaceMap": "s.jpg", "occlusion": 1.5}), "occlusion"),
+        (json!({"tile": 1, "over": {"tile": 1, "cover": 0.5}}), "over.patch"),
+        (json!({"tile": 1, "over": {"tile": 1, "patch": 1, "cover": 2}}), "over.cover"),
+        (json!({"kind": "basic", "map": "a.jpg", "tile": 1}), "tile"),
+    ] {
+        let said = message(laid(material.clone()));
+        assert!(
+            said.starts_with(&format!("drawables[0].material.{field}: ")),
+            "{material}: {said}"
+        );
+    }
+}
+
+#[test]
+fn the_light_around_a_scene_may_come_from_a_picture() {
+    let lit = |environment: Value| {
+        scene(json!({"drawables": [], "lighting": {"environment": environment}}))
+    };
+    assert_eq!(
+        lit(json!({"map": "noon.jpg", "strength": 1.4, "turn": 0.5}))
+            .unwrap()
+            .environment,
+        Some(EnvironmentKind::Picture { map: "noon.jpg".into(), strength: 1.4, turn: 0.5 })
+    );
+    assert_eq!(lit(json!("room")).unwrap().environment, Some(EnvironmentKind::Room));
+    assert_eq!(lit(json!("none")).unwrap().environment, None);
+    for (bad, field) in [
+        (json!({}), "environment.map"),
+        (json!({"map": "a.jpg", "strength": 0}), "environment.strength"),
+        (json!({"map": "a.jpg", "wide": 1}), "environment.wide"),
+        (json!("beach"), "environment"),
+    ] {
+        let said = message(lit(bad));
+        assert!(said.starts_with(&format!("canvas.lighting.{field}: ")), "{said}");
+    }
+}
+
+#[test]
+fn corner_shadows_come_with_the_post_settings() {
+    use orbital_canvas_base::scene3d::model::OcclusionSettings;
+    let post = |occlusion: Value| scene(json!({"drawables": [], "post": {"occlusion": occlusion}}));
+    assert_eq!(
+        post(json!({"radius": 0.8, "strength": 1.2})).unwrap().post.unwrap().occlusion,
+        Some(OcclusionSettings { radius: 0.8, strength: 1.2 })
+    );
+    assert!(message(post(json!({"radius": 0}))).starts_with("canvas.post.occlusion.radius: "));
 }

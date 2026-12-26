@@ -233,6 +233,7 @@ fn bloom_spreads_a_bright_emissive_past_its_edge() {
     let plain = glowing_square();
     let bloomed = Scene3D {
         post: Some(PostSettings {
+            occlusion: None,
             bloom: Some(BloomSettings {
                 intensity: 1.0,
                 threshold: 0.9,
@@ -279,6 +280,7 @@ fn a_vignette_alone_darkens_the_corners_and_skips_tone_mapping() {
     };
     let vignetted = Scene3D {
         post: Some(PostSettings {
+            occlusion: None,
             bloom: None,
             vignette: Some(VignetteSettings {
                 offset: 0.3,
@@ -1380,4 +1382,276 @@ fn a_surface_map_sets_how_rough_and_how_metallic_each_texel_is() {
         same(at(Some(rough), 1.0, 1.0), rough_m),
         "a texel without metal is none"
     );
+}
+
+/// Black left half, white right half.
+fn register_split_png(url: &str) {
+    let image = image::RgbaImage::from_fn(64, 64, |x, _| {
+        let v = if x < 32 { 0 } else { 255 };
+        image::Rgba([v, v, v, 255])
+    });
+    let mut bytes = Vec::new();
+    image
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .expect("png");
+    orbital_canvas_paint::asset::register_asset(url, bytes.into(), Some("image/png"));
+}
+
+/// How often the middle of the middle row changes between dark and bright.
+fn stripes(rgba: &[u8]) -> usize {
+    // the columns a wall four units wide fills
+    let row: Vec<bool> = (14..50)
+        .map(|x| luma(pixel(rgba, x, SIZE / 2)) > 150)
+        .collect();
+    row.windows(2).filter(|w| w[0] != w[1]).count()
+}
+
+#[test]
+fn a_tiled_picture_repeats_by_metres_whatever_the_size_of_the_mesh() {
+    let Some(mut r) = renderer() else { return };
+    let url = "test://scene3d/split.png";
+    register_split_png(url);
+    let wall = |tile: Option<f32>, wide: f32| {
+        let material = Material {
+            map: Some(url.into()),
+            lay: tile.map(|tile| Lay { tile, vary: false }),
+            ..Material::default()
+        };
+        let mut s = lit_plane(material, [0.0, 0.0, 9.0]);
+        s.meshes[0].transform = Mat4::from_scale(glam::Vec3::new(wide, 1.0, 1.0)).to_cols_array();
+        s
+    };
+    let mut count = |tile, wide| stripes(&draw(&mut r, &wall(tile, wide)));
+    let (one, half) = (count(Some(1.0), 1.0), count(Some(0.5), 1.0));
+    assert!(one >= 4, "a repeat every metre: {one} changes");
+    assert!(
+        half >= one * 2 - 2,
+        "twice as many at half the size: {half}, {one}"
+    );
+    assert_eq!(
+        count(Some(1.0), 2.0),
+        one,
+        "a mesh stretched to twice its width keeps the size of the repeat"
+    );
+    assert!(
+        count(None, 1.0) <= 2,
+        "control: without a size the picture spans the mesh once"
+    );
+}
+
+#[test]
+fn a_tiled_normal_map_leans_as_an_unwrapped_one_does() {
+    let Some(mut r) = renderer() else { return };
+    let (right, up) = (
+        "test://scene3d/tiled-right.png",
+        "test://scene3d/tiled-up.png",
+    );
+    register_flat_png(right, [218, 128, 218]);
+    register_flat_png(up, [128, 218, 218]);
+    let mut at = |url: &str, tile: Option<f32>, vary: bool, light: [f32; 3]| {
+        let material = Material {
+            normal_map: Some(NormalMap {
+                map: url.into(),
+                scale: 1.0,
+            }),
+            lay: tile.map(|tile| Lay { tile, vary }),
+            ..Material::default()
+        };
+        luma(pixel(
+            &draw(&mut r, &lit_plane(material, light)),
+            SIZE / 2,
+            SIZE / 2,
+        ))
+    };
+    for (url, light) in [
+        (right, [5.0, 0.0, 5.0]),
+        (right, [-5.0, 0.0, 5.0]),
+        (up, [0.0, 5.0, 5.0]),
+        (up, [0.0, -5.0, 5.0]),
+    ] {
+        let (unwrapped, tiled) = (at(url, None, false, light), at(url, Some(0.7), false, light));
+        assert!(
+            unwrapped.abs_diff(tiled) <= 6,
+            "{url} lit from {light:?}: {tiled}, unwrapped {unwrapped}"
+        );
+    }
+}
+
+#[test]
+fn the_cracks_of_a_surface_map_dim_only_the_light_from_all_around() {
+    let Some(mut r) = renderer() else { return };
+    let cracked = "test://scene3d/cracked.png";
+    register_flat_png(cracked, [0, 255, 0]);
+    let mut at = |occlusion: f32, sun: bool| {
+        let mut s = lit_plane(
+            Material {
+                surface_map: Some(cracked.into()),
+                occlusion,
+                ..Material::default()
+            },
+            [0.0, 0.0, 6.0],
+        );
+        if !sun {
+            s.lights.points.clear();
+            s.lights.ambient = Some(AmbientLight {
+                color: [1.0; 3],
+                intensity: 1.5,
+            });
+        }
+        luma(pixel(&draw(&mut r, &s), SIZE / 2, SIZE / 2))
+    };
+    let (open, half, dark) = (at(0.0, false), at(0.5, false), at(1.0, false));
+    assert!(open > half + 20 && half > dark + 20, "{open}, {half}, {dark}");
+    assert!(
+        at(0.0, true).abs_diff(at(1.0, true)) <= 2,
+        "control: a lamp shines into a crack"
+    );
+}
+
+#[test]
+fn a_layer_over_a_material_covers_as_much_of_it_as_it_says() {
+    let Some(mut r) = renderer() else { return };
+    let mut share = |cover: f32, lies: bool| {
+        let material = Material {
+            color: [0.0, 0.0, 1.0],
+            lay: Some(Lay {
+                tile: 1.0,
+                vary: false,
+            }),
+            over: Some(Over {
+                map: None,
+                normal_map: None,
+                surface_map: None,
+                color: [1.0, 0.0, 0.0],
+                tile: 1.0,
+                cover,
+                patch: 0.6,
+                lies,
+            }),
+            ..Material::default()
+        };
+        let rgba = draw(&mut r, &lit_plane(material, [0.0, 0.0, 9.0]));
+        let red = (0..SIZE * SIZE)
+            .filter(|i| {
+                let p = pixel(&rgba, i % SIZE, i / SIZE);
+                p[0] > p[2]
+            })
+            .count();
+        red as f32 / (SIZE * SIZE) as f32
+    };
+    let (none, half, all) = (share(0.0, false), share(0.5, false), share(1.0, false));
+    assert!(none == 0.0 && all > 0.3, "{none}, {all}");
+    assert!(
+        half > all * 0.25 && half < all * 0.75,
+        "half of it lies under the layer: {half} of {all}"
+    );
+    assert_eq!(share(1.0, true), 0.0, "what lies does not stay on an upright wall");
+}
+
+#[test]
+fn a_picture_of_a_sky_lights_a_mirror_from_the_side_it_shows() {
+    let Some(mut r) = renderer() else { return };
+    let url = "test://scene3d/sky.png";
+    // u 0.5 looks along +x, v 0 is up: green overhead, red to +x, blue to -x
+    let image = image::RgbaImage::from_fn(256, 128, |x, y| {
+        if y < 32 {
+            image::Rgba([0, 255, 0, 255])
+        } else if (64..192).contains(&x) {
+            image::Rgba([255, 0, 0, 255])
+        } else {
+            image::Rgba([0, 0, 255, 255])
+        }
+    });
+    let mut bytes = Vec::new();
+    image
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .expect("png");
+    orbital_canvas_paint::asset::register_asset(url, bytes.into(), Some("image/png"));
+    let ball = |turn: f32, strength: f32| Scene3D {
+        environment: Some(EnvironmentKind::Picture {
+            map: url.into(),
+            strength,
+            turn,
+        }),
+        ..scene(vec![instance(
+            geometry::sphere(1.5, 32, 24).unwrap(),
+            Mat4::IDENTITY,
+            Material {
+                metalness: 1.0,
+                roughness: 0.1,
+                ..Material::default()
+            },
+        )])
+    };
+    let lit = draw(&mut r, &ball(0.0, 1.0));
+    let (right, left, top) = (
+        pixel(&lit, SIZE * 5 / 8, SIZE / 2),
+        pixel(&lit, SIZE * 3 / 8, SIZE / 2),
+        pixel(&lit, SIZE / 2, SIZE * 5 / 16),
+    );
+    assert!(right[0] > right[2] + 40, "red from the right: {right:?}");
+    assert!(left[2] > left[0] + 40, "blue from the left: {left:?}");
+    assert!(top[1] > top[0].max(top[2]), "green from above: {top:?}");
+    let turned = pixel(
+        &draw(&mut r, &ball(std::f32::consts::PI, 1.0)),
+        SIZE * 5 / 8,
+        SIZE / 2,
+    );
+    assert!(
+        turned[2] > turned[0] + 40,
+        "half a turn swaps the sides: {turned:?}"
+    );
+    let dim = pixel(&draw(&mut r, &ball(0.0, 0.2)), SIZE * 5 / 8, SIZE / 2);
+    assert!(dim[0] + 30 < right[0], "weaker: {dim:?}, {right:?}");
+}
+
+#[test]
+fn a_corner_is_darker_than_the_open_wall_beside_it() {
+    let Some(mut r) = renderer() else { return };
+    let corner = |strength: Option<f32>| {
+        let mut s = scene(vec![
+            instance(
+                geometry::plane(8.0, 8.0).unwrap(),
+                Mat4::IDENTITY,
+                Material::default(),
+            ),
+            instance(
+                geometry::cuboid(1.0, 8.0, 1.0).unwrap(),
+                Mat4::from_translation(glam::Vec3::new(1.0, 0.0, 0.5)),
+                Material::default(),
+            ),
+        ]);
+        s.lights.ambient = Some(AmbientLight {
+            color: [1.0; 3],
+            intensity: 1.5,
+        });
+        s.post = Some(PostSettings {
+            occlusion: strength.map(|strength| OcclusionSettings {
+                radius: 1.5,
+                strength,
+            }),
+            ..PostSettings::default()
+        });
+        s
+    };
+    let wall = |rgba: &[u8]| {
+        let row: Vec<u32> = (0..SIZE / 2 + 8)
+            .map(|x| luma(pixel(rgba, x, SIZE / 2)))
+            .collect();
+        (row[4], *row.iter().min().unwrap())
+    };
+    let (open, darkest) = wall(&draw(&mut r, &corner(Some(1.0))));
+    assert!(
+        open > darkest + 60,
+        "the foot of the pillar is darker: {darkest}, open wall {open}"
+    );
+    let (plain, same) = wall(&draw(&mut r, &corner(None)));
+    assert!(plain.abs_diff(same) <= 3, "control: without it all is even");
+    assert!(plain.abs_diff(open) <= 12, "the open wall keeps its light");
 }

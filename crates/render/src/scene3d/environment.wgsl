@@ -190,3 +190,13 @@ fn fs_blur(in: BlurOut) -> @location(0) vec4<f32> {
   }
   return vec4<f32>(color, 1.0);
 }
+
+// A picture of all directions, straight up along its top edge and +x in its middle: pole_axis.x turns it about the
+// vertical, pole_axis.y is the level that is read.
+@fragment
+fn fs_picture(in: BlurOut) -> @location(0) vec4<f32> {
+  let d = normalize(in.direction);
+  let around = atan2(d.z, d.x) - blur.pole_axis.x;
+  let uv = vec2<f32>(around / (2.0 * PI) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / PI);
+  return vec4<f32>(textureSampleLevel(cube_uv_map, cube_uv_sampler, uv, blur.pole_axis.y).rgb, 1.0);
+}

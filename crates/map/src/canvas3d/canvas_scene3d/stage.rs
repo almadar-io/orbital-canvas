@@ -6,9 +6,11 @@ use super::*;
 pub(super) fn post_settings(
     post: Option<&Fields>,
 ) -> Result<Option<orbital_canvas_base::scene3d::model::PostSettings>, CanvasSceneError> {
-    use orbital_canvas_base::scene3d::model::{BloomSettings, PostSettings, VignetteSettings};
+    use orbital_canvas_base::scene3d::model::{
+        BloomSettings, OcclusionSettings, PostSettings, VignetteSettings,
+    };
     let Some(post) = post else { return Ok(None) };
-    check_keys(post, &["bloom", "vignette"], "canvas.post")?;
+    check_keys(post, &["bloom", "vignette", "occlusion"], "canvas.post")?;
     let bloom = match opt_object(post, "bloom", "canvas.post")? {
         Some(b) => {
             check_keys(
@@ -34,7 +36,32 @@ pub(super) fn post_settings(
         }
         None => None,
     };
-    Ok((bloom.is_some() || vignette.is_some()).then_some(PostSettings { bloom, vignette }))
+    let occlusion = match opt_object(post, "occlusion", "canvas.post")? {
+        Some(o) => {
+            let path = "canvas.post.occlusion";
+            check_keys(o, &["radius", "strength"], path)?;
+            let radius = opt_number(o, "radius", path)?.unwrap_or(0.5);
+            let strength = opt_number(o, "strength", path)?.unwrap_or(1.0);
+            if radius <= 0.0 {
+                return Err(bad(&join(path, "radius"), "must be above 0"));
+            }
+            if strength < 0.0 {
+                return Err(bad(&join(path, "strength"), "must not be below 0"));
+            }
+            Some(OcclusionSettings {
+                radius: radius as f32,
+                strength: strength as f32,
+            })
+        }
+        None => None,
+    };
+    Ok(
+        (bloom.is_some() || vignette.is_some() || occlusion.is_some()).then_some(PostSettings {
+            bloom,
+            vignette,
+            occlusion,
+        }),
+    )
 }
 
 /// OrbitControls are on unless `camera.controls` is false or the camera follows; the cell index is the host's
@@ -379,6 +406,32 @@ pub(super) fn fog(fields: Option<&Fields>, cell: f64) -> Result<Option<Fog>, Can
     }))
 }
 
+/// `lighting.environment`: "room", "none", or a picture of all directions.
+pub(super) fn environment(lighting: &Fields) -> Result<Option<EnvironmentKind>, CanvasSceneError> {
+    let path = "canvas.lighting.environment";
+    if let Some(Value::Object(e)) = present(lighting, "environment") {
+        check_keys(e, &["map", "strength", "turn"], path)?;
+        let map = match opt_str(e, "map", path)? {
+            Some(url) if !url.is_empty() => url.to_owned(),
+            _ => return Err(bad(&join(path, "map"), "is required")),
+        };
+        let strength = opt_number(e, "strength", path)?.unwrap_or(1.0);
+        if strength <= 0.0 {
+            return Err(bad(&join(path, "strength"), "must be above 0"));
+        }
+        return Ok(Some(EnvironmentKind::Picture {
+            map,
+            strength: strength as f32,
+            turn: opt_number(e, "turn", path)?.unwrap_or(0.0) as f32,
+        }));
+    }
+    match opt_str(lighting, "environment", "canvas.lighting")? {
+        None | Some("none") => Ok(None),
+        Some("room") => Ok(Some(EnvironmentKind::Room)),
+        Some(_) => Err(bad(path, "must be room, none or a picture { map, strength, turn }")),
+    }
+}
+
 pub(super) fn sky(fields: Option<&Fields>) -> Result<Option<Sky>, CanvasSceneError> {
     let Some(f) = fields else { return Ok(None) };
     let path = "canvas.background";
@@ -414,11 +467,6 @@ pub(super) fn lights(
         ],
         path,
     )?;
-    match opt_str(l, "environment", path)? {
-        None | Some("none") => {}
-        Some("room") => {}
-        Some(_) => return Err(bad("canvas.lighting.environment", "must be room or none")),
-    }
     let tone_mapping = match opt_str(l, "toneMapping", path)? {
         None | Some("aces") => ToneMapping::Aces,
         Some("none") => ToneMapping::None,

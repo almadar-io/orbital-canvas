@@ -1,7 +1,8 @@
 //! Draws a [`Scene3D`] on the GPU: vertex transforms, lighting and shadows run in shaders, meshes upload once and are
 //! cached by content, and the frame renders multisampled into any target texture of the renderer's device.
 
-use super::environment::Environment;
+use super::environment::{Environment, Source};
+use super::occlusion::Occlusion;
 use super::mipmap::{mip_level_count, MipmapError, MipmapGenerator};
 use super::post::{self, PostStack};
 use super::transmission::{self, Transmission};
@@ -16,7 +17,7 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::sync::Arc;
 
-const OBJECT_STRIDE: u64 = 256;
+const OBJECT_STRIDE: u64 = 512;
 const MAX_POINTS: usize = 8;
 const KEEP_FRAMES: u64 = 120;
 /// Three rows of a bone matrix; the shader's `bones` holds [`MAX_BONES`] of them, within WebGL2's 16 KiB uniform.
@@ -59,6 +60,8 @@ struct ObjectUniform {
     uv_rect: [f32; 4],
     custom_a: [f32; 4],
     custom_b: [f32; 4],
+    lay: [f32; 4],
+    over: [f32; 4],
 }
 
 #[repr(C)]
@@ -97,6 +100,14 @@ const FLAG_QUAD: u32 = 32;
 const FLAG_ADDITIVE: u32 = 64;
 const FLAG_NORMAL_MAP: u32 = 128;
 const FLAG_SURFACE_MAP: u32 = 256;
+const FLAG_VARY: u32 = 512;
+const FLAG_OVER_MAP: u32 = 1024;
+const FLAG_OVER_NORMAL: u32 = 2048;
+const FLAG_OVER_SURFACE: u32 = 4096;
+const FLAG_OVER_LIES: u32 = 8192;
+
+/// The picture and the bits of its turn; `None` for the room.
+type SurroundingsKey = Option<(String, u32)>;
 
 struct GpuMesh {
     vertices: wgpu::Buffer,
@@ -215,8 +226,9 @@ struct Draw {
     additive: bool,
     side: Side,
     map: Option<(String, bool)>,
-    /// The pictures of its surface detail and of its roughness, read as they are stored.
-    detail: [Option<String>; 2],
+    /// The pictures beside its colour, each with how it is stored: surface detail, roughness, and the second layer's
+    /// colour, detail and roughness.
+    detail: [Option<(String, PictureKind)>; 5],
     cast_shadow: bool,
     /// Where its bones start in the bone buffer, for a mesh its pose bends.
     bones: Option<u32>,
@@ -306,8 +318,15 @@ pub struct Renderer3D {
     mips: MipmapGenerator,
     /// Keyed by the image and whether it samples nearest.
     maps: HashMap<(String, PictureKind), (wgpu::BindGroup, wgpu::Texture, u64)>,
-    room: Option<Environment>,
+    /// What surrounds a scene, by its picture and turn; the room has none.
+    surroundings: HashMap<SurroundingsKey, (Environment, u64)>,
     no_environment: Environment,
+    /// Made when a scene first asks for it.
+    occlusion: Option<Occlusion>,
+    /// One white texel: every place is open to the light from all around.
+    all_open: wgpu::TextureView,
+    /// The frame uniform of the depth the camera sees.
+    eye_frame_buffer: wgpu::Buffer,
     transmission: Transmission,
     post: Option<PostStack>,
     meshes: HashMap<u64, GpuMesh>,
@@ -431,6 +450,7 @@ impl Renderer3D {
                 environment_sampler,
                 transmission_texture,
                 transmission_sampler,
+                detail_entry(7),
             ],
         });
         let shadow_frame_layout =
@@ -463,6 +483,9 @@ impl Renderer3D {
                 },
                 detail_entry(2),
                 detail_entry(3),
+                detail_entry(4),
+                detail_entry(5),
+                detail_entry(6),
             ],
         });
         let lit_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -647,11 +670,18 @@ impl Renderer3D {
         let white_map = map_bind_group(
             &device,
             &map_layout,
-            [&white, &white, &white],
+            alone(&white, &white),
             &color_sampler,
         );
         let mips = MipmapGenerator::new(device.clone());
         let no_environment = Environment::placeholder(&device);
+        let all_open = white.create_view(&Default::default());
+        let eye_frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("scene3d eye frame"),
+            size: frame_size,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let transmission = Transmission::new(device.clone());
         let glow = super::glow::GlowPass::new(&device, vertex_layout());
         Self {
@@ -695,7 +725,10 @@ impl Renderer3D {
             white,
             mips,
             maps: HashMap::new(),
-            room: None,
+            surroundings: HashMap::new(),
+            occlusion: None,
+            all_open,
+            eye_frame_buffer,
             no_environment,
             transmission,
             post: None,
@@ -1002,25 +1035,20 @@ impl Renderer3D {
         draw: &Draw,
         encoder: &mut wgpu::CommandEncoder,
     ) -> Result<wgpu::BindGroup, Render3DError> {
-        let mut pictures = [self.white.clone(), self.white.clone(), self.white.clone()];
-        let color = draw.map.as_ref().map(|(url, _)| url);
-        let wanted = [
-            (color, PictureKind::Color),
-            (draw.detail[0].as_ref(), PictureKind::Data),
-            (draw.detail[1].as_ref(), PictureKind::Data),
-        ];
-        for (slot, (url, kind)) in pictures.iter_mut().zip(wanted) {
-            if let Some(url) = url {
+        let mut pictures: [wgpu::Texture; 6] = std::array::from_fn(|_| self.white.clone());
+        let color = draw.map.as_ref().map(|(url, _)| (url, PictureKind::Color));
+        let detail = draw.detail.iter().map(|d| d.as_ref().map(|(url, kind)| (url, *kind)));
+        for (slot, wanted) in pictures.iter_mut().zip(std::iter::once(color).chain(detail)) {
+            if let Some((url, kind)) = wanted {
                 if let Some((_, texture)) = self.picture(url, kind, encoder)? {
                     *slot = texture.clone();
                 }
             }
         }
-        let [color, normal, surface] = &pictures;
         Ok(map_bind_group(
             &self.device,
             &self.map_layout,
-            [color, normal, surface],
+            pictures.each_ref(),
             &self.color_sampler,
         ))
     }
@@ -1064,7 +1092,7 @@ impl Renderer3D {
         let group = map_bind_group(
             &self.device,
             &self.map_layout,
-            [&texture, &self.white, &self.white],
+            alone(&texture, &self.white),
             sampler,
         );
         self.maps.insert(key.clone(), (group, texture, clock));
@@ -1168,19 +1196,105 @@ impl Renderer3D {
             .get_or_insert_with(|| PostStack::new(device, queue, format))
     }
 
+    /// Builds what surrounds the scene on first use; `None` while its picture is loading.
+    fn surroundings(
+        &mut self,
+        kind: &EnvironmentKind,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> Result<Option<SurroundingsKey>, Render3DError> {
+        let clock = self.clock;
+        let (key, built) = match kind {
+            EnvironmentKind::Room => {
+                if let Some(kept) = self.surroundings.get_mut(&None) {
+                    kept.1 = clock;
+                    return Ok(Some(None));
+                }
+                (None, Environment::room(&self.device, &self.queue)?)
+            }
+            EnvironmentKind::Picture { map, turn, .. } => {
+                let key = Some((map.clone(), turn.to_bits()));
+                if let Some(kept) = self.surroundings.get_mut(&key) {
+                    kept.1 = clock;
+                    return Ok(Some(key));
+                }
+                let Some((_, picture)) = self.picture(map, PictureKind::Color, encoder)? else {
+                    return Ok(None);
+                };
+                let picture = picture.clone();
+                let source = Source::Picture {
+                    picture: &picture,
+                    turn: *turn,
+                };
+                (
+                    key,
+                    Environment::encode(&self.device, &self.queue, encoder, source)?,
+                )
+            }
+        };
+        self.surroundings.insert(key.clone(), (built, clock));
+        Ok(Some(key))
+    }
+
+    /// The depth of `draws` seen through the light matrix of `frame`.
+    fn draw_depth(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        frame: &wgpu::Buffer,
+        draws: &[&Draw],
+        objects: &wgpu::BindGroup,
+        bones: &wgpu::BindGroup,
+    ) {
+        let frame_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("scene3d shadow frame"),
+            layout: &self.shadow_frame_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: frame.as_entire_binding(),
+            }],
+        });
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("scene3d shadow"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_bind_group(0, &frame_group, &[]);
+        pass.set_bind_group(2, &self.white_map, &[]);
+        for draw in draws {
+            let mesh = &self.meshes[&draw.mesh];
+            pass.set_pipeline(match draw.motion() {
+                Motion::Still => &self.shadow_pipeline,
+                Motion::Bones => &self.shadow_skinned_pipeline,
+                Motion::Copies => &self.shadow_copies_pipeline,
+                Motion::Points => &self.shadow_points_pipeline,
+            });
+            pass.set_bind_group(1, objects, &[(draw.slot as u64 * OBJECT_STRIDE) as u32]);
+            self.draw_geometry(&mut pass, mesh, draw, bones);
+        }
+    }
+
     fn frame_group(
         &self,
         uniform: &wgpu::Buffer,
         shadow: &wgpu::TextureView,
-        with_environment: bool,
+        environment: Option<&SurroundingsKey>,
         transmission: &wgpu::TextureView,
+        open: &wgpu::TextureView,
     ) -> Result<wgpu::BindGroup, Render3DError> {
-        let environment = if with_environment {
-            self.room.as_ref().ok_or_else(|| {
+        let environment = match environment {
+            Some(key) => self.surroundings.get(key).map(|(e, _)| e).ok_or_else(|| {
                 Render3DError::Invalid("the environment was not built before the frame".into())
-            })?
-        } else {
-            &self.no_environment
+            })?,
+            None => &self.no_environment,
         };
         let [environment_texture, environment_sampler] = environment.bind_entries(3);
         Ok(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1208,6 +1322,10 @@ impl Renderer3D {
                 wgpu::BindGroupEntry {
                     binding: 6,
                     resource: wgpu::BindingResource::Sampler(self.transmission.sampler()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(open),
                 },
             ],
         }))
@@ -1277,7 +1395,10 @@ impl Renderer3D {
         } else {
             format
         };
-        let with_environment = scene.environment == Some(EnvironmentKind::Room);
+        let with_environment = match &scene.environment {
+            None => None,
+            Some(kind) => self.surroundings(kind, encoder)?.map(|key| (key, kind.strength())),
+        };
         let aspect = width as f32 / height.max(1) as f32;
         let view_proj = view_projection(scene, aspect);
         let view = Mat4::look_at_rh(
@@ -1335,7 +1456,7 @@ impl Renderer3D {
                     && scene.tone_mapping == orbital_canvas_base::scene3d::model::ToneMapping::Aces)
                     as u32 as f32,
                 (effects.is_none() && !format.is_srgb()) as u32 as f32,
-                with_environment as u32 as f32,
+                with_environment.as_ref().map_or(0.0, |(_, strength)| *strength),
             ],
             camera_right: [right.x, right.y, right.z, 0.0],
             camera_up: [up.x, up.y, up.z, 0.0],
@@ -1417,7 +1538,7 @@ impl Renderer3D {
             let group = map_bind_group(
                 &self.device,
                 &self.map_layout,
-                [atlas, &self.white, &self.white],
+                alone(atlas, &self.white),
                 &self.color_sampler,
             );
             let atlas_size = self.glow.atlas_size().ok_or_else(|| {
@@ -1460,12 +1581,37 @@ impl Renderer3D {
                 flags |= FLAG_MAP;
             }
             let detail = [
-                m.normal_map.as_ref().map(|n| n.map.clone()),
-                m.surface_map.clone(),
-            ];
-            for (url, flag) in detail.iter().zip([FLAG_NORMAL_MAP, FLAG_SURFACE_MAP]) {
-                if let Some(url) = url {
-                    if self.picture(url, PictureKind::Data, encoder)?.is_some() {
+                (m.normal_map.as_ref().map(|n| &n.map), PictureKind::Data),
+                (m.surface_map.as_ref(), PictureKind::Data),
+                (
+                    m.over.as_ref().and_then(|o| o.map.as_ref()),
+                    PictureKind::Color,
+                ),
+                (
+                    m.over.as_ref().and_then(|o| o.normal_map.as_ref()),
+                    PictureKind::Data,
+                ),
+                (
+                    m.over.as_ref().and_then(|o| o.surface_map.as_ref()),
+                    PictureKind::Data,
+                ),
+            ]
+            .map(|(url, kind)| url.map(|url| (url.clone(), kind)));
+            if m.lay.is_some_and(|l| l.vary) {
+                flags |= FLAG_VARY;
+            }
+            if m.over.as_ref().is_some_and(|o| o.lies) {
+                flags |= FLAG_OVER_LIES;
+            }
+            for (picture, flag) in detail.iter().zip([
+                FLAG_NORMAL_MAP,
+                FLAG_SURFACE_MAP,
+                FLAG_OVER_MAP,
+                FLAG_OVER_NORMAL,
+                FLAG_OVER_SURFACE,
+            ]) {
+                if let Some((url, kind)) = picture {
+                    if self.picture(url, *kind, encoder)?.is_some() {
                         flags |= flag;
                     }
                 }
@@ -1521,6 +1667,16 @@ impl Renderer3D {
                 uv_rect: glow_tile.map_or([0.0, 0.0, 1.0, 1.0], |(_, uv)| uv),
                 custom_a: surface.map_or([0.0; 4], |s| s.a),
                 custom_b: surface.map_or([0.0; 4], |s| s.b),
+                lay: [
+                    m.lay.map_or(0.0, |l| l.tile),
+                    m.occlusion,
+                    m.over.as_ref().map_or(0.0, |o| o.cover),
+                    m.over.as_ref().map_or(1.0, |o| o.tile),
+                ],
+                over: m
+                    .over
+                    .as_ref()
+                    .map_or([0.0; 4], |o| color3(o.color, 1.0, o.patch)),
             };
             let offset = i * OBJECT_STRIDE as usize;
             objects[offset..offset + std::mem::size_of::<ObjectUniform>()]
@@ -1719,57 +1875,69 @@ impl Renderer3D {
         let shadow_view = match shadow {
             Some((_, s)) => {
                 let view = self.shadow_view(s.map_size.max(1));
-                let frame_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("scene3d shadow frame"),
-                    layout: &self.shadow_frame_layout,
-                    entries: &[wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: self.frame_buffer.as_entire_binding(),
-                    }],
-                });
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("scene3d shadow"),
-                    color_attachments: &[],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &view,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(1.0),
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                });
-                pass.set_bind_group(0, &frame_group, &[]);
-                pass.set_bind_group(2, &self.white_map, &[]);
-                for draw in &draws {
-                    if !draw.cast_shadow || draw.transparent {
-                        continue;
-                    }
-                    let mesh = &self.meshes[&draw.mesh];
-                    pass.set_pipeline(match draw.motion() {
-                        Motion::Still => &self.shadow_pipeline,
-                        Motion::Bones => &self.shadow_skinned_pipeline,
-                        Motion::Copies => &self.shadow_copies_pipeline,
-                        Motion::Points => &self.shadow_points_pipeline,
-                    });
-                    pass.set_bind_group(
-                        1,
-                        &object_group,
-                        &[(draw.slot as u64 * OBJECT_STRIDE) as u32],
-                    );
-                    self.draw_geometry(&mut pass, mesh, draw, &bones_group);
-                }
-                drop(pass);
+                let casts: Vec<&Draw> = draws
+                    .iter()
+                    .filter(|d| d.cast_shadow && !d.transparent)
+                    .collect();
+                self.draw_depth(
+                    encoder,
+                    &view,
+                    &self.frame_buffer,
+                    &casts,
+                    &object_group,
+                    &bones_group,
+                );
                 view
             }
             None => self.placeholder_shadow.clone(),
         };
 
-        if with_environment && self.room.is_none() {
-            self.room = Some(Environment::room(&self.device, &self.queue)?);
+        // a WebGL2 device, which runs no compute, cannot read a depth texel by its place either
+        let occlusion = scene
+            .post
+            .and_then(|p| p.occlusion)
+            .filter(|_| self.device.limits().max_compute_workgroups_per_dimension > 0);
+        if occlusion.is_some() {
+            let near: Vec<&Draw> = draws
+                .iter()
+                .filter(|d| d.seen && d.list == List::Opaque)
+                .collect();
+            // the shadow pipelines draw through the light's matrix, which here is the camera's
+            let eye_frame = FrameUniform {
+                light_view_proj: frame.view_proj,
+                ..frame
+            };
+            self.queue
+                .write_buffer(&self.eye_frame_buffer, 0, bytemuck::bytes_of(&eye_frame));
+            let depth = self
+                .occlusion
+                .get_or_insert_with(|| Occlusion::new(&self.device))
+                .depth(&self.device, width, height)
+                .clone();
+            self.draw_depth(
+                encoder,
+                &depth,
+                &self.eye_frame_buffer,
+                &near,
+                &object_group,
+                &bones_group,
+            );
         }
+        let open_view = occlusion
+            .zip(self.occlusion.as_ref())
+            .and_then(|(settings, occlusion)| {
+                occlusion.encode(
+                    &self.device,
+                    &self.queue,
+                    encoder,
+                    view_proj,
+                    scene.camera.eye,
+                    settings,
+                    &self.all_open,
+                )
+            })
+            .unwrap_or(&self.all_open)
+            .clone();
 
         // Opaque front to back, transmissive front to back, then transparent back to front.
         let mut order: Vec<usize> = (0..draws.len()).filter(|&d| draws[d].seen).collect();
@@ -1915,8 +2083,9 @@ impl Renderer3D {
             let opaque_group = self.frame_group(
                 &self.linear_frame_buffer,
                 &shadow_view,
-                with_environment,
+                with_environment.as_ref().map(|(key, _)| key),
                 self.transmission.placeholder_view(),
+                &self.all_open,
             )?;
             let mut pass =
                 self.transmission
@@ -1952,8 +2121,9 @@ impl Renderer3D {
                 let back_group = self.frame_group(
                     &self.linear_frame_buffer,
                     &shadow_view,
-                    with_environment,
+                    with_environment.as_ref().map(|(key, _)| key),
                     &self.transmission.opaque_view()?,
+                    &self.all_open,
                 )?;
                 let mut pass = self.transmission.begin_back_faces(encoder)?;
                 pass.set_bind_group(0, &back_group, &[]);
@@ -1983,10 +2153,11 @@ impl Renderer3D {
         let frame_group = self.frame_group(
             &self.frame_buffer,
             &shadow_view,
-            with_environment,
+            with_environment.as_ref().map(|(key, _)| key),
             transmission_view
                 .as_ref()
                 .unwrap_or(self.transmission.placeholder_view()),
+            &open_view,
         )?;
 
         let scene_view = effects.map(|_| self.post_stack(format).scene_target(width, height));
@@ -2102,6 +2273,8 @@ impl Renderer3D {
         self.meshes
             .retain(|_, mesh| clock - mesh.last_used <= KEEP_FRAMES);
         self.maps.retain(|_, entry| clock - entry.2 <= KEEP_FRAMES);
+        self.surroundings
+            .retain(|_, kept| clock - kept.1 <= KEEP_FRAMES);
         Ok(())
     }
 
@@ -2292,13 +2465,19 @@ fn detail_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
+/// A color picture without any other.
+fn alone<'a>(color: &'a wgpu::Texture, white: &'a wgpu::Texture) -> [&'a wgpu::Texture; 6] {
+    [color, white, white, white, white, white]
+}
+
 fn map_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
-    pictures: [&wgpu::Texture; 3],
+    pictures: [&wgpu::Texture; 6],
     sampler: &wgpu::Sampler,
 ) -> wgpu::BindGroup {
-    let [color, normal, surface] = pictures.map(|t| t.create_view(&Default::default()));
+    let [color, normal, surface, over_color, over_normal, over_surface] =
+        pictures.map(|t| t.create_view(&Default::default()));
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("scene3d map"),
         layout,
@@ -2318,6 +2497,18 @@ fn map_bind_group(
             wgpu::BindGroupEntry {
                 binding: 3,
                 resource: wgpu::BindingResource::TextureView(&surface),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(&over_color),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::TextureView(&over_normal),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::TextureView(&over_surface),
             },
         ],
     })

@@ -4,6 +4,7 @@
 pub mod environment;
 pub mod glow;
 pub mod mipmap;
+pub mod occlusion;
 pub mod post;
 pub mod render;
 pub mod transmission;

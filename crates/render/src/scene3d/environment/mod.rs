@@ -3,7 +3,7 @@
 //! MeshStandardMaterial and MeshPhysicalMaterial sample as `scene.environment`.
 //!
 //! Integration in `render.rs`:
-//! 1. Generate once and keep it: [`Environment::room`] (or [`Environment::encode_room`] on an encoder submitted
+//! 1. Generate once and keep it: [`Environment::room`] (or [`Environment::encode`] on an encoder submitted
 //!    later); bind [`Environment::placeholder`] when the scene has no environment.
 //! 2. Append [`orbital_canvas_base::shaders::IBL`] to the lit shader source and add [`Environment::layout_entries`]`(3)` to the frame bind
 //!    group layout, [`Environment::bind_entries`]`(3)` to the frame bind group (bindings 3 and 4 of group 0).
@@ -353,22 +353,29 @@ impl Slots {
     }
 }
 
+/// What surrounds the scene: three's room, or a picture of all directions with its smaller levels.
+pub enum Source<'a> {
+    Room,
+    Picture { picture: &'a wgpu::Texture, turn: f32 },
+}
+
 impl Environment {
     /// Generates the room environment and submits the work on `queue`.
     pub fn room(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Self, Render3DError> {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("scene3d room environment"),
         });
-        let environment = Self::encode_room(device, queue, &mut encoder)?;
+        let environment = Self::encode(device, queue, &mut encoder, Source::Room)?;
         queue.submit([encoder.finish()]);
         Ok(environment)
     }
 
     /// Records the generation on `encoder`; its uniforms are written through `queue`, so submit `encoder` on it.
-    pub fn encode_room(
+    pub fn encode(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
+        source: Source<'_>,
     ) -> Result<Self, Render3DError> {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("scene3d pmrem"),
@@ -397,7 +404,12 @@ impl Environment {
         let ping_pong_view = ping_pong.create_view(&Default::default());
         let sampler = linear_clamp(device);
 
-        Self::encode_scene(device, queue, encoder, &shader, &target_view)?;
+        match source {
+            Source::Room => Self::encode_scene(device, queue, encoder, &shader, &target_view)?,
+            Source::Picture { picture, turn } => {
+                Self::encode_picture(device, queue, encoder, &shader, &target_view, picture, turn)
+            }
+        }
 
         let (sizes, sigmas) = lods();
         // (lod in, lod out, sigma, pole axis): fromScene's blur, then _applyPMREM's
@@ -545,6 +557,105 @@ impl Environment {
             view: target_view,
             sampler,
         })
+    }
+
+    /// The picture seen in the directions of the six faces, into the top 3 x 2 block.
+    fn encode_picture(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        shader: &wgpu::ShaderModule,
+        target: &wgpu::TextureView,
+        picture: &wgpu::Texture,
+        turn: f32,
+    ) {
+        // the level whose texels are as wide as a face's
+        let level = (picture.width() as f32 / (4 * CUBE_SIZE) as f32).log2().max(0.0);
+        let slots = Slots::new(
+            device,
+            queue,
+            &[BlurUniform {
+                weights: [[0.0; 4]; 5],
+                pole_axis: [turn, level, 0.0, 0.0],
+                params: [0.0; 4],
+                plane: [CUBE_SIZE as f32, 0.0, 0.0, 0.0],
+            }],
+            "scene3d sky picture",
+        );
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("scene3d sky picture"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_blur"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs_picture"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: FORMAT,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview: None,
+            cache: None,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("scene3d sky picture"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("scene3d sky picture"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(
+                        &picture.create_view(&Default::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: slots.binding::<BlurUniform>(),
+                },
+            ],
+        });
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("scene3d sky picture"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        let (w, h) = (3 * CUBE_SIZE, 2 * CUBE_SIZE);
+        pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
+        pass.set_scissor_rect(0, 0, w, h);
+        pass.draw(0..36, 0..1);
     }
 
     /// `_sceneToCubeUV`: the six faces into the top 3 x 2 block. RoomEnvironment's room box surrounds the camera in

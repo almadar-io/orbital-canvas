@@ -130,7 +130,7 @@ fn generate() -> Option<Vec<[f32; 4]>> {
     let shared = crate::device::shared_device().ok()?;
     let (device, queue) = (&shared.device, &shared.queue);
     let mut encoder = device.create_command_encoder(&Default::default());
-    let environment = Environment::encode_room(device, queue, &mut encoder).expect("room");
+    let environment = Environment::encode(device, queue, &mut encoder, Source::Room).expect("room");
     Some(read_rgba16f(
         device,
         queue,

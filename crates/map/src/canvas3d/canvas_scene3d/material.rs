@@ -59,6 +59,13 @@ pub(super) fn material(
             "metalness",
             "roughness",
             "flatShading",
+            "normalMap",
+            "normalScale",
+            "surfaceMap",
+            "occlusion",
+            "tile",
+            "vary",
+            "over",
         ],
         MaterialKind::Shader => &[
             "kind",
@@ -85,6 +92,13 @@ pub(super) fn material(
             "flatShading",
             "side",
             "map",
+            "normalMap",
+            "normalScale",
+            "surfaceMap",
+            "occlusion",
+            "tile",
+            "vary",
+            "over",
         ],
     };
     for (key, value) in m {
@@ -112,16 +126,8 @@ pub(super) fn material(
         Some("double") => Side::Double,
         Some(_) => return Err(bad(&join(path, "side"), "must be front, back or double")),
     };
-    let map = match opt_str(m, "map", path)? {
-        None => None,
-        Some("") => {
-            return Err(bad(
-                &join(path, "map"),
-                "is empty (the three host drops it)",
-            ))
-        }
-        Some(url) => Some(url.to_owned()),
-    };
+    let map = picture(m, "map", path)?;
+    let detail = detail(m, path)?;
     let shader = if matches!(kind, MaterialKind::Shader) {
         let wgsl = match opt_str(m, "wgsl", path)? {
             Some(code) if !code.trim().is_empty() => code,
@@ -195,9 +201,122 @@ pub(super) fn material(
         flat_shading: pbr && opt_bool(m, "flatShading", path)?.unwrap_or(theme.flat),
         side,
         map,
-        normal_map: None,
-        surface_map: None,
+        normal_map: detail.normal_map,
+        surface_map: detail.surface_map,
+        occlusion: detail.occlusion,
+        lay: detail.lay,
+        over: detail.over,
         shader,
+    })
+}
+
+/// The address of a picture; an empty one is refused.
+fn picture(m: &Fields, key: &str, path: &str) -> Result<Option<String>, CanvasSceneError> {
+    match opt_str(m, key, path)? {
+        None => Ok(None),
+        Some("") => Err(bad(&join(path, key), "is empty (the three host drops it)")),
+        Some(url) => Ok(Some(url.to_owned())),
+    }
+}
+
+fn above_zero(m: &Fields, key: &str, path: &str) -> Result<Option<f32>, CanvasSceneError> {
+    match opt_number(m, key, path)? {
+        Some(v) if v <= 0.0 => Err(bad(&join(path, key), "must be above 0")),
+        v => Ok(v.map(|v| v as f32)),
+    }
+}
+
+fn share(m: &Fields, key: &str, path: &str) -> Result<Option<f32>, CanvasSceneError> {
+    match opt_number(m, key, path)? {
+        Some(v) if !(0.0..=1.0).contains(&v) => Err(bad(&join(path, key), "must be from 0 to 1")),
+        v => Ok(v.map(|v| v as f32)),
+    }
+}
+
+/// What a material's pictures say beside its colour, and how they lie.
+struct Detail {
+    normal_map: Option<NormalMap>,
+    surface_map: Option<String>,
+    occlusion: f32,
+    lay: Option<Lay>,
+    over: Option<Over>,
+}
+
+fn detail(m: &Fields, path: &str) -> Result<Detail, CanvasSceneError> {
+    let normal = picture(m, "normalMap", path)?;
+    let scale = opt_number(m, "normalScale", path)?;
+    if normal.is_none() && scale.is_some() {
+        return Err(bad(
+            &join(path, "normalScale"),
+            "has no effect without material.normalMap",
+        ));
+    }
+    let surface_map = picture(m, "surfaceMap", path)?;
+    let occlusion = share(m, "occlusion", path)?;
+    if surface_map.is_none() && occlusion.is_some() {
+        return Err(bad(
+            &join(path, "occlusion"),
+            "has no effect without material.surfaceMap, whose red it reads",
+        ));
+    }
+    let tile = above_zero(m, "tile", path)?;
+    let vary = opt_bool(m, "vary", path)?;
+    if tile.is_none() && vary.is_some() {
+        return Err(bad(
+            &join(path, "vary"),
+            "has no effect without material.tile",
+        ));
+    }
+    let over = match opt_object(m, "over", path)? {
+        None => None,
+        Some(_) if tile.is_none() => {
+            return Err(bad(
+                &join(path, "over"),
+                "needs material.tile, the size of the material it lies on",
+            ))
+        }
+        Some(o) => {
+            let path = join(path, "over");
+            check_keys(
+                o,
+                &[
+                    "map",
+                    "normalMap",
+                    "surfaceMap",
+                    "color",
+                    "tile",
+                    "cover",
+                    "patch",
+                    "lies",
+                ],
+                &path,
+            )?;
+            let needed =
+                |v: Option<f32>, key: &str| v.ok_or_else(|| bad(&join(&path, key), "is missing"));
+            Some(Over {
+                map: picture(o, "map", &path)?,
+                normal_map: picture(o, "normalMap", &path)?,
+                surface_map: picture(o, "surfaceMap", &path)?,
+                color: opt_rgb(o, "color", &path)?.unwrap_or([1.0; 3]),
+                tile: needed(above_zero(o, "tile", &path)?, "tile")?,
+                cover: needed(share(o, "cover", &path)?, "cover")?,
+                patch: needed(above_zero(o, "patch", &path)?, "patch")?,
+                lies: opt_bool(o, "lies", &path)?.unwrap_or(false),
+            })
+        }
+    };
+    Ok(Detail {
+        normal_map: normal.map(|map| NormalMap {
+            map,
+            scale: scale.map_or(1.0, |v| v as f32),
+        }),
+        surface_map,
+        occlusion: occlusion.unwrap_or(0.0),
+        lay: tile.map(|tile| Lay {
+            tile,
+            vary: vary.unwrap_or(false),
+        }),
+        over,
     })
 }
 

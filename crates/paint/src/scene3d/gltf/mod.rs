@@ -1209,6 +1209,9 @@ fn read_material(
         map,
         normal_map,
         surface_map,
+        occlusion: 0.0,
+        lay: None,
+        over: None,
         shader: None,
     })
 }

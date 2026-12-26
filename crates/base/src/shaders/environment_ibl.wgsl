@@ -5,18 +5,16 @@
 @group(0) @binding(3) var cube_uv_map: texture_2d<f32>;
 @group(0) @binding(4) var cube_uv_sampler: sampler;
 
-const IBL_ENV_MAP_INTENSITY: f32 = 1.0;
-
 // getIBLIrradiance: world-space normal.
 fn ibl_irradiance(normal: vec3<f32>) -> vec3<f32> {
-  return PI * cube_uv_texture(normal, 1.0) * IBL_ENV_MAP_INTENSITY;
+  return PI * cube_uv_texture(normal, 1.0);
 }
 
 // getIBLRadiance: world-space view direction (surface to eye) and normal.
 fn ibl_radiance(view_dir: vec3<f32>, normal: vec3<f32>, roughness: f32) -> vec3<f32> {
   var reflect_vec = reflect(-view_dir, normal);
   reflect_vec = normalize(mix(reflect_vec, normal, roughness * roughness));
-  return cube_uv_texture(reflect_vec, roughness) * IBL_ENV_MAP_INTENSITY;
+  return cube_uv_texture(reflect_vec, roughness);
 }
 
 fn ibl_dfg_approx(normal: vec3<f32>, view_dir: vec3<f32>, roughness: f32) -> vec2<f32> {

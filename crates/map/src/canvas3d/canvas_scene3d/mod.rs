@@ -15,8 +15,8 @@ use orbital_canvas_base::scene3d::animation::{
 };
 use orbital_canvas_base::scene3d::geometry;
 use orbital_canvas_base::scene3d::model::{
-    srgb_to_linear, srgb_to_linear_rgb, AmbientLight, BoneSource, Camera, CopySource, DirectionalLight, Flat, Grid,
-    Fog, HemisphereLight, Lights, Material, MaterialKind, MeshData, MeshInstance, PointLight,
+    srgb_to_linear, srgb_to_linear_rgb, AmbientLight, BoneSource, Camera, CopySource, DirectionalLight, EnvironmentKind,
+    Flat, Fog, Grid, HemisphereLight, Lay, Lights, Material, MaterialKind, MeshData, MeshInstance, NormalMap, Over, PointLight,
     Projection, Scene3D, ShaderBlend, ShadowSettings, Side, Sky, SurfaceShader, ToneMapping,
 };
 use orbital_canvas_base::scene3d::model::{CellId, Interaction};
@@ -366,10 +366,7 @@ fn compose_kept(
     let show_grid = opt_bool(fields, "showGrid", "canvas")?.unwrap_or(true);
     let post = post_settings(opt_object(fields, "post", "canvas")?)?;
     let environment = match opt_object(fields, "lighting", "canvas")? {
-        Some(l) => match opt_str(l, "environment", "canvas.lighting")? {
-            Some("room") => Some(orbital_canvas_base::scene3d::model::EnvironmentKind::Room),
-            _ => None,
-        },
+        Some(l) => stage::environment(l)?,
         None => None,
     };
 
