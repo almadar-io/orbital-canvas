@@ -12,7 +12,13 @@ Every open gap this repo owns lives here. This file is the source of truth; the 
   Evidence: latent.
   Validate-preventable: no.
 
-Next code: `G-ORBITAL-GAME-RENDERER-049`
+Next code: `G-ORBITAL-GAME-RENDERER-050`
+
+- **G-ORBITAL-GAME-RENDERER-049** [owner-decision] — Focus on a hidden control below the view of a canvas app does not bring it into view. Owner: orbital-canvas (`src/host/access.rs:261-267`: `access_action` only queues `accessEvent`; nothing moves the page offset). Symptom (code read, not measured in a browser): the only reveal is the browser's own scroll of the mirror box (`OrbitalSceneCanvas.tsx:723`, `overflow-hidden`), which drags the canvas with it and shows a shifted or blank picture. Owner call: the host scrolls to the focused node (a new behaviour; the shell's box becomes `overflow-clip`). Reproduce: Tab to a control below the view on a scrolling canvas page. Prevention rung: (3) a host test that focus moves the page offset.
+  Pillar: none. Severity: medium.
+  Root cause: one-off.
+  Evidence: finding.
+  Validate-preventable: no.
 
 - **G-ORBITAL-GAME-RENDERER-044** [architectural] — A 3D frame's cost grows with everything in the scene, moving or not, seen or not. Owner: orbital-canvas. Occurrences: (1) `mesh_key` (`crates/render/src/scene3d/render/mod.rs`) hashes every point, normal, uv and index of every mesh on every frame to find its buffer: 20 still houses cost 1.5 ms a frame at 9,000 triangles each and 11.8 ms at 115,000; (2) `skin_mesh` (`crates/base/src/scene3d/skin.rs`, called from `paint/src/scene3d/gltf/mod.rs`) bends every body on the processor and each pose becomes a new vertex buffer kept 120 frames: 5 ms per update for 40 people; (3) nothing is skipped off screen, for colour or for shadow: a narrow view with half the houses out of sight costs the same; (4) no instancing: one draw per copy per pass. Symptom: 40 walking people and 60 houses run at 51 frames a second on a fast Mac (12.7 ms a frame plus 10 ms per pose update); a phone was not measured. Reproduction: serve `almadar-behaviors` `wahbo/organisms/wahbo-load.lolo` on port 4832, run `wahbo-load-e2e.lolo`, read the `perf.report` log lines. Status 2026-12-24: (1), (2) and (3) are fixed in the working tree, uncommitted, all six canvas suites green (40 people and 60 houses: processor 11.5 to 1.1 ms a frame, graphics chip 30.9 to 8.0 ms); work left: (4), not needed by today's numbers. Prevention rung: (3) verifiers: a frame-cost check on that load scene.
   Pillar: none. Severity: medium.

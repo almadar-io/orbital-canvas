@@ -921,7 +921,7 @@ fn read_shape_names(mesh: &::gltf::Mesh) -> Result<ShapeNames, GltfError> {
     let names = mesh
         .extras()
         .as_ref()
-        .and_then(|raw| serde_json::from_str::<Extras>(raw.get()).ok())
+        .and_then(|raw| orbital_core_base::json_value::from_json_str::<Extras>(raw.get()).ok())
         .map(|e| e.target_names)
         .filter(|names| names.len() == count)
         .ok_or_else(|| {

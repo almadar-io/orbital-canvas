@@ -132,7 +132,7 @@ mod drawn_tests {
     }
 
     fn read(host: &SceneHost, figure: &str, camera: &str) -> serde_json::Value {
-        serde_json::from_str(&host.drawn(figure, camera).unwrap()).unwrap()
+        orbital_core_base::json_value::from_json_str(&host.drawn(figure, camera).unwrap()).unwrap()
     }
 
     #[test]
