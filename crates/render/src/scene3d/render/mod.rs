@@ -7,7 +7,7 @@ use super::post::{self, PostStack};
 use super::transmission::{self, Transmission};
 use glam::{Mat4, Vec3, Vec4};
 use orbital_canvas_base::scene3d::model::{
-    EnvironmentKind, Flat, MaterialKind, MeshData, MeshInstance, Scene3D, ShaderBlend, Side, Sky,
+    BoneSource, EnvironmentKind, Flat, MaterialKind, MeshData, MeshInstance, Scene3D, ShaderBlend, Side, Sky,
 };
 use orbital_canvas_base::scene3d::view_projection;
 use orbital_canvas_base::scene3d::SharedMesh;
@@ -211,6 +211,8 @@ pub struct Renderer3D {
     shadow_skinned_pipeline: wgpu::RenderPipeline,
     bones_layout: wgpu::BindGroupLayout,
     bones_buffer: wgpu::Buffer,
+    /// Bends for a mesh without a skin that a program's bones carry whole: every vertex on the first matrix.
+    rigid_bends: Option<wgpu::Buffer>,
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     /// One module per shader material's WGSL, keyed by its hash.
     surfaces: HashMap<u64, wgpu::ShaderModule>,
@@ -594,6 +596,7 @@ impl Renderer3D {
             shadow_skinned_pipeline,
             bones_layout,
             bones_buffer,
+            rigid_bends: None,
             pipelines: HashMap::new(),
             surfaces: HashMap::new(),
             grid_shader,
@@ -887,6 +890,26 @@ impl Renderer3D {
         key
     }
 
+    /// Grows the shared one-bone bends to cover `vertices`.
+    fn ensure_rigid_bends(&mut self, vertices: usize) {
+        let size = (vertices.max(1) * std::mem::size_of::<Bend>()) as u64;
+        if self.rigid_bends.as_ref().is_some_and(|b| b.size() >= size) {
+            return;
+        }
+        use wgpu::util::DeviceExt;
+        let bend = Bend {
+            joints: [0; 4],
+            weights: [1.0, 0.0, 0.0, 0.0],
+        };
+        self.rigid_bends = Some(self.device.create_buffer_init(
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("scene3d rigid bends"),
+                contents: bytemuck::cast_slice(&vec![bend; vertices.max(1)]),
+                usage: wgpu::BufferUsages::VERTEX,
+            },
+        ));
+    }
+
     /// The bind group of the image at `url`, uploaded as sRGB and sampled nearest or linear; `None` until the asset
     /// has loaded or when it fails. A linear map gets its full mip chain, generated on `encoder` (three's
     /// `generateMipmaps` with `LinearMipmapLinearFilter`); a nearest one keeps its single level, as three's
@@ -1143,7 +1166,8 @@ impl Renderer3D {
         bones: &wgpu::BindGroup,
     ) {
         pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-        if let (Some(offset), Some(bends)) = (draw.bones, &mesh.bends) {
+        let bends = mesh.bends.as_ref().or(self.rigid_bends.as_ref());
+        if let (Some(offset), Some(bends)) = (draw.bones, bends) {
             pass.set_bind_group(3, bones, &[offset]);
             pass.set_vertex_buffer(1, bends.slice(..));
         }
@@ -1329,6 +1353,8 @@ impl Renderer3D {
         };
         let mut draws = Vec::with_capacity(scene.meshes.len());
         let mut bones: Vec<Bone> = Vec::new();
+        // (program buffer, offset in it, offset in the bone buffer, length)
+        let mut bone_copies: Vec<(wgpu::Buffer, u64, u64, u64)> = Vec::new();
         for (i, instance) in scene.meshes.iter().enumerate() {
             let glow_tile = match (&glow_frame, instance.glow) {
                 (Some((tiles, uv, _, _)), Some(_)) => {
@@ -1430,7 +1456,11 @@ impl Renderer3D {
                     instance.mesh.bones()
                 )));
             }
-            let bone_offset = (bends && glow_tile.is_none() && instance.mesh.bones() <= MAX_BONES)
+            let driven = instance.bones.filter(|_| glow_tile.is_none());
+            let bone_offset = (driven.is_none()
+                && bends
+                && glow_tile.is_none()
+                && instance.mesh.bones() <= MAX_BONES)
                 .then(|| {
                     let offset = std::mem::size_of_val(&bones[..]) as u32;
                     bones.extend(instance.pose.iter().take(instance.mesh.bones()).map(|m| {
@@ -1441,12 +1471,45 @@ impl Renderer3D {
                     bones.resize(bones.len().next_multiple_of(16), [[0.0; 4]; 3]);
                     offset
                 });
+            let bone_offset = match driven {
+                Some(source) => {
+                    let count = instance.mesh.bones().max(1);
+                    if count > MAX_BONES {
+                        return Err(Render3DError::Invalid(format!(
+                            "mesh {i}: {count} bones; a mesh whose bones a buffer holds has at most {MAX_BONES}"
+                        )));
+                    }
+                    let length = (count * std::mem::size_of::<Bone>()) as u64;
+                    let buffer = bone_buffer_of(i, source, length)?;
+                    let offset = std::mem::size_of_val(&bones[..]) as u32;
+                    let end = bones.len() + count;
+                    bones.extend(instance.pose.iter().take(count).map(|m| {
+                        let rows = m.transpose().to_cols_array_2d();
+                        [rows[0], rows[1], rows[2]]
+                    }));
+                    bones.resize(
+                        end,
+                        [
+                            [1.0, 0.0, 0.0, 0.0],
+                            [0.0, 1.0, 0.0, 0.0],
+                            [0.0, 0.0, 1.0, 0.0],
+                        ],
+                    );
+                    bones.resize(bones.len().next_multiple_of(16), [[0.0; 4]; 3]);
+                    bone_copies.push((buffer, source.offset, u64::from(offset), length));
+                    Some(offset)
+                }
+                None => bone_offset,
+            };
             let mesh = match (&glow_frame, glow_tile) {
                 (Some((_, _, quad, _)), Some(_)) => *quad,
                 // more bones than the shader holds: posed here instead
                 _ if bends && bone_offset.is_none() => self.mesh(&as_posed(i, instance)?),
                 _ => self.mesh(&instance.mesh),
             };
+            if driven.is_some() && instance.mesh.influences().is_none() {
+                self.ensure_rigid_bends(instance.mesh.positions.len());
+            }
             let center = if flat.billboard {
                 model.transform_point3(Vec3::ZERO)
             } else {
@@ -1524,6 +1587,10 @@ impl Renderer3D {
         }
         self.queue
             .write_buffer(&self.bones_buffer, 0, bytemuck::cast_slice(&bones));
+        // the write above lands before this encoder's commands, so the program's bones replace the clip's
+        for (buffer, from, to, length) in &bone_copies {
+            encoder.copy_buffer_to_buffer(buffer, *from, &self.bones_buffer, *to, *length);
+        }
         let bones_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("scene3d bones"),
             layout: &self.bones_layout,
@@ -1931,6 +1998,46 @@ impl Renderer3D {
             .get(&(url.to_string(), PictureKind::sampled(nearest)))
             .map(|entry| entry.1.mip_level_count())
     }
+}
+
+/// The program buffer mesh `i` takes its bones from, checked to hold `length` bytes at the stated offset.
+fn bone_buffer_of(i: usize, source: BoneSource, length: u64) -> Result<wgpu::Buffer, Render3DError> {
+    use crate::gpu::drawable::{resolve, DrawableGpu};
+    let refuse = |why: String| Render3DError::Invalid(format!("mesh {i} bones: {why}"));
+    let (buffer, size, usage) = match resolve(source.id, source.device) {
+        Ok(DrawableGpu::Buffer {
+            buffer,
+            size,
+            usage,
+        }) => (buffer, size, usage),
+        Ok(DrawableGpu::Texture { .. }) => {
+            return Err(refuse(format!(
+                "handle {} is a texture, not a buffer",
+                source.id
+            )))
+        }
+        Err(error) => return Err(refuse(error.to_string())),
+    };
+    if !usage.contains(wgpu::BufferUsages::COPY_SRC) {
+        return Err(refuse(format!(
+            "the gpu buffer {} was not created with `copy-src` usage",
+            source.id
+        )));
+    }
+    if !source.offset.is_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT) {
+        return Err(refuse(format!(
+            "offset {} is not a multiple of {}",
+            source.offset,
+            wgpu::COPY_BUFFER_ALIGNMENT
+        )));
+    }
+    if source.offset.checked_add(length).is_none_or(|end| end > size) {
+        return Err(refuse(format!(
+            "{length} bytes at offset {} run past the {size} bytes of gpu buffer {}",
+            source.offset, source.id
+        )));
+    }
+    Ok(buffer)
 }
 
 /// The instance's geometry as its pose leaves it.

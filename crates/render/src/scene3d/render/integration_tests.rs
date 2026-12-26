@@ -1,7 +1,12 @@
 use super::Renderer3D;
+use crate::gpu::drawable::{resolve, DrawableGpu};
+use crate::gpu::GpuHost;
 use glam::Mat4;
 use orbital_canvas_base::scene3d::geometry;
 use orbital_canvas_base::scene3d::model::*;
+use orbital_core_base::gpu::GpuAnswerer;
+use orbital_core_base::os::OsOp;
+use orbital_core_base::value::Value;
 
 const SIZE: u32 = 64;
 
@@ -48,6 +53,7 @@ fn instance(mesh: MeshData, transform: Mat4, material: Material) -> MeshInstance
         receive_shadow: false,
         id: None,
         glow: None,
+        bones: None,
     }
 }
 
@@ -834,6 +840,159 @@ fn a_mesh_posed_in_the_shader_is_the_mesh_posed_on_the_processor() {
         let straight = draw(&mut r, &limb_scene(posed(0.0)));
         assert!(furthest(&shader, &straight) > 60, "control: the pose shows");
     }
+}
+
+/// A buffer a program made, holding `pose` as bone rows from byte `offset`; the host and handle keep it alive.
+fn program_bones(pose: &[Mat4], offset: u64) -> (GpuHost, Value, BoneSource) {
+    let host = GpuHost::new();
+    let device = host
+        .answer(OsOp::GpuDeviceOpen, &[crate::gpu::record([])])
+        .expect("device")
+        .get("device")
+        .cloned()
+        .expect("device handle");
+    let rows: Vec<[[f32; 4]; 3]> = pose
+        .iter()
+        .map(|m| {
+            let rows = m.transpose().to_cols_array_2d();
+            [rows[0], rows[1], rows[2]]
+        })
+        .collect();
+    let size = offset + std::mem::size_of_val(&rows[..]) as u64;
+    let usage = Value::array(vec![
+        Value::string("copy-src".to_string()),
+        Value::string("copy-dst".to_string()),
+    ]);
+    let buffer = host
+        .answer(
+            OsOp::GpuBufferCreate,
+            &[
+                device.clone(),
+                crate::gpu::record([("size", Value::Int(size as i64)), ("usage", usage)]),
+            ],
+        )
+        .expect("buffer")
+        .get("buffer")
+        .cloned()
+        .expect("buffer handle");
+    let source = BoneSource {
+        id: buffer.as_int().expect("buffer id") as u64,
+        device: device.as_int().expect("device id") as u64,
+        offset,
+    };
+    let Ok(DrawableGpu::Buffer { buffer: made, .. }) = resolve(source.id, source.device) else {
+        panic!("the new buffer does not resolve");
+    };
+    crate::device::shared_device()
+        .expect("device")
+        .queue
+        .write_buffer(&made, offset, bytemuck::cast_slice(&rows));
+    (host, buffer, source)
+}
+
+#[test]
+fn a_programs_bone_buffer_replaces_the_pose_of_a_skin() {
+    let Some(mut r) = renderer() else { return };
+    let (data, influences) = limb(0);
+    let mesh = orbital_canvas_base::scene3d::SharedMesh::skinned(data, influences).unwrap();
+    let posed = |angle: f32| MeshInstance {
+        mesh: mesh.clone(),
+        pose: bend(0, angle),
+        ..instance(
+            MeshData::default(),
+            Mat4::from_rotation_y(0.3),
+            Material {
+                kind: MaterialKind::Standard,
+                color: [0.9, 0.3, 0.1],
+                side: Side::Double,
+                ..Material::default()
+            },
+        )
+    };
+    let (_host, _buffer, source) = program_bones(&bend(0, -0.9), 96);
+    let driven = draw(
+        &mut r,
+        &limb_scene(MeshInstance {
+            bones: Some(source),
+            ..posed(0.9)
+        }),
+    );
+    let wanted = draw(&mut r, &limb_scene(posed(-0.9)));
+    assert!(
+        furthest(&driven, &wanted) <= 3,
+        "{} apart",
+        furthest(&driven, &wanted)
+    );
+    let clip = draw(&mut r, &limb_scene(posed(0.9)));
+    assert!(furthest(&driven, &clip) > 60, "control: the two poses differ");
+}
+
+#[test]
+fn a_mesh_without_a_skin_rides_on_its_first_bone() {
+    let Some(mut r) = renderer() else { return };
+    let (data, _) = limb(0);
+    let at = |transform: Mat4| {
+        instance(
+            data.clone(),
+            transform,
+            Material {
+                kind: MaterialKind::Standard,
+                color: [0.9, 0.3, 0.1],
+                side: Side::Double,
+                ..Material::default()
+            },
+        )
+    };
+    let shift = Mat4::from_translation(glam::Vec3::new(0.8, 0.5, 0.0));
+    let (_host, _buffer, source) = program_bones(&[shift], 0);
+    let driven = draw(
+        &mut r,
+        &limb_scene(MeshInstance {
+            bones: Some(source),
+            ..at(Mat4::IDENTITY)
+        }),
+    );
+    let moved = draw(&mut r, &limb_scene(at(shift)));
+    assert!(
+        furthest(&driven, &moved) <= 3,
+        "{} apart",
+        furthest(&driven, &moved)
+    );
+    let still = draw(&mut r, &limb_scene(at(Mat4::IDENTITY)));
+    assert!(furthest(&driven, &still) > 60, "control: the shift shows");
+}
+
+#[test]
+fn a_released_bone_buffer_is_refused_by_name() {
+    let Some(mut r) = renderer() else { return };
+    let (data, _) = limb(0);
+    let (host, buffer, source) = program_bones(&[Mat4::IDENTITY], 0);
+    host.answer(OsOp::GpuRelease, &[buffer]).expect("release");
+    let driven = MeshInstance {
+        bones: Some(source),
+        ..instance(data, Mat4::IDENTITY, Material::default())
+    };
+    let shared = crate::device::shared_device().expect("device");
+    let target = shared.device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: 8,
+            height: 8,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let mut encoder = shared.device.create_command_encoder(&Default::default());
+    let refused = r.encode(&mut encoder, &scene(vec![driven]), &target, 1);
+    assert!(
+        matches!(refused, Err(super::Render3DError::Invalid(ref m)) if m.contains("is not a live buffer or texture")),
+        "{refused:?}"
+    );
 }
 
 #[test]

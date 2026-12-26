@@ -89,6 +89,7 @@ pub(super) const SPRITE_KEYS: &[&str] = &[
     "tint",
     "smooth",
     "carries",
+    "bones",
 ];
 
 pub(super) const SKINNED_MESH_KEYS: &[&str] = &[
@@ -626,6 +627,7 @@ impl Walk<'_> {
             receive_shadow: opt_bool(f, "receiveShadow", path)?.unwrap_or(true),
             id: self.pick_id.clone(),
             glow: None,
+            bones: None,
         });
         if let (Some(o), Some((mesh, at))) = (outline, hull) {
             self.meshes

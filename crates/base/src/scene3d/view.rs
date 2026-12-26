@@ -737,6 +737,7 @@ mod tests {
                 receive_shadow: true,
                 id: Some("crate".into()),
                 glow: None,
+                bones: None,
             }],
             grid: None,
             interaction: Interaction {
@@ -985,6 +986,7 @@ mod tests {
                 receive_shadow: false,
                 id: Some("sign".into()),
                 glow: None,
+                bones: None,
             }];
             scene.interaction.cells.clear();
             let mut v = view(true);

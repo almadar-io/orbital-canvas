@@ -234,6 +234,17 @@ pub struct MeshInstance {
     /// the material's color: canvas `shadowBlur` (twice the sigma) under a flat shape.
     #[serde(default)]
     pub glow: Option<f32>,
+    /// Bone matrices on the graphics card that replace `pose` when drawn; `pose` still serves bounds and sorting.
+    #[serde(default)]
+    pub bones: Option<BoneSource>,
+}
+
+/// Where a GPU buffer holds one 48-byte block (three rows of a 3x4 matrix) per joint of the skin, from `offset`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct BoneSource {
+    pub id: u64,
+    pub device: u64,
+    pub offset: u64,
 }
 
 impl MeshInstance {

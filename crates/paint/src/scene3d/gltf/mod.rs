@@ -853,6 +853,7 @@ impl Model {
                     receive_shadow: true,
                     id: None,
                     glow: None,
+                    bones: None,
                 });
             }
         }

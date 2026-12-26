@@ -120,6 +120,7 @@ impl Walk<'_> {
             receive_shadow: opt_bool(f, "receiveShadow", path)?.unwrap_or(true),
             id: self.pick_id.clone(),
             glow: None,
+            bones: None,
         });
         let skinned = self.meshes.len() - 1;
         // three draws no hull on a skinned mesh; ours is the posed surface pushed out along its normals
@@ -204,6 +205,9 @@ impl Walk<'_> {
         let asset = SpriteAsset { fields: asset, url };
         match dimension {
             Some("3d") => self.model_sprite(f, path, parent, place, group_opacity, asset),
+            None | Some("2d") if present(f, "bones").is_some() => {
+                Err(bad(&join(path, "bones"), "a flat sprite has no skin for bone matrices to move"))
+            }
             None | Some("2d") => self.flat_sprite(f, path, parent, place, group_opacity, asset),
             Some(_) => Err(bad(&join(&asset_path, "dimension"), "must be 2d or 3d")),
         }
@@ -298,6 +302,7 @@ impl Walk<'_> {
                 .collect::<Result<_, CanvasSceneError>>()?,
         };
         let tint = opt_rgb(f, "tint", path)?.unwrap_or([1.0; 3]);
+        let bones = bone_source(f, path)?;
         let at = parent * DMat4::from_translation(place.world(required_pos(f, path)?));
 
         let model = match model_state(url)
@@ -396,6 +401,7 @@ impl Walk<'_> {
                 *channel *= tint;
             }
             instance.id = self.pick_id.clone();
+            instance.bones = bones;
             self.meshes.push(instance);
         }
         for Carried { bone, items, path } in carries {
@@ -432,6 +438,7 @@ impl Walk<'_> {
             receive_shadow: false,
             id: self.pick_id.clone(),
             glow: None,
+            bones: None,
         });
         Ok(())
     }
@@ -545,6 +552,7 @@ impl Walk<'_> {
                 receive_shadow: false,
                 id: self.pick_id.clone(),
                 glow: None,
+                bones: None,
             });
         }
         Ok(())
@@ -769,6 +777,26 @@ pub(super) fn polyhedron(
     })
     .map_err(|e| bad(path, format!("polyhedron geometry: {}", e.0)))?;
     Ok(((*mesh).clone(), -min_z * cell))
+}
+
+/// A model sprite's `bones`: the GPU buffer handle and the byte offset its bone matrices start at.
+fn bone_source(f: &Fields, path: &str) -> Result<Option<orbital_canvas_base::scene3d::BoneSource>, CanvasSceneError> {
+    let field = join(path, "bones");
+    let Some(bones) = opt_object(f, "bones", path)? else {
+        return Ok(None);
+    };
+    check_keys(bones, &["buffer", "offset"], &field)?;
+    let handle = present(bones, "buffer");
+    let word = |key: &str| handle.and_then(|h| h.get(key)).and_then(Value::as_u64);
+    let (Some(id), Some(device)) = (word("id"), word("device")) else {
+        return Err(bad(&join(&field, "buffer"), "not a GpuBuffer handle"));
+    };
+    let offset_field = join(&field, "offset");
+    let offset = opt_number(bones, "offset", &field)?.ok_or_else(|| bad(&offset_field, "is required"))?;
+    if offset < 0.0 || offset.fract() != 0.0 || offset % 4.0 != 0.0 {
+        return Err(bad(&offset_field, format!("{offset} is not a whole number of bytes, 0 or more, divisible by 4")));
+    }
+    Ok(Some(orbital_canvas_base::scene3d::BoneSource { id, device, offset: offset as u64 }))
 }
 
 /// The drawables one bone of a model carries.

@@ -197,13 +197,13 @@ fn hash_scene3d(scene: &crate::scene3d::Scene3D, state: &mut impl Hasher) -> ser
         &mut StreamHash(state, false),
     )?;
     for instance in meshes {
-        let crate::scene3d::MeshInstance { mesh, pose, transform, material, cast_shadow, receive_shadow, id, glow } = instance;
+        let crate::scene3d::MeshInstance { mesh, pose, transform, material, cast_shadow, receive_shadow, id, glow, bones } = instance;
         (HASH_LIST, mesh.key(), pose.len()).hash(state);
         for bone in pose {
             state.write(bytemuck::cast_slice(&bone.to_cols_array()));
         }
         serde::Serialize::serialize(
-            &(transform, material, cast_shadow, receive_shadow, id, glow),
+            &(transform, material, cast_shadow, receive_shadow, id, glow, bones),
             &mut StreamHash(state, false),
         )?;
     }
@@ -839,6 +839,7 @@ mod tests {
                         receive_shadow: true,
                         id: None,
                         glow: None,
+                        bones: None,
                     }],
                     grid: None,
                     interaction: Interaction::default(),

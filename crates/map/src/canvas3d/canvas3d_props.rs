@@ -204,6 +204,7 @@ pub fn selection_ring(
         receive_shadow: false,
         id: None,
         glow: None,
+        bones: None,
     })
 }
 

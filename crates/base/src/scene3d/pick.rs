@@ -167,6 +167,7 @@ mod tests {
             receive_shadow: false,
             id: Some(id.into()),
             glow: None,
+            bones: None,
         };
         Scene3D {
             camera: Camera {

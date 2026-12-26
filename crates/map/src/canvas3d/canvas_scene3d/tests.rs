@@ -933,6 +933,31 @@ fn a_model_carries_drawables_on_a_bone_through_its_clip() {
 }
 
 #[test]
+fn a_model_takes_its_bone_matrices_from_the_buffer_its_sprite_names() {
+    use orbital_canvas_paint::scene3d::gltf::fixtures::{rig, rig_material};
+    let url = "test://canvas-scene3d/ragdoll.glb";
+    register_model(url, rig(rig_material()));
+    let handle = json!({"id": 7, "device": 3, "size": 4096});
+    let plain = scene_at(model_sprite(url, json!({})), 500.0).unwrap();
+    let held = scene_at(model_sprite(url, json!({"bones": {"buffer": handle, "offset": 96}})), 500.0).unwrap();
+    assert_eq!(held.meshes.len(), plain.meshes.len());
+    for (held, plain) in held.meshes.iter().zip(&plain.meshes) {
+        let source = held.bones.expect("every mesh of the model takes the handle");
+        assert_eq!((source.id, source.device, source.offset), (7, 3, 96));
+        assert_eq!(held.pose, plain.pose, "the clip's pose stays for bounds and sorting");
+        assert!(plain.bones.is_none(), "control: nothing stated, nothing set");
+    }
+    let refused = |bones: Value| message(scene(model_sprite(url, json!({ "bones": bones }))));
+    let no_handle = refused(json!({"buffer": 3, "offset": 0}));
+    assert!(no_handle.starts_with("drawables[0].bones.buffer: "), "{no_handle}");
+    let skewed = refused(json!({"buffer": handle, "offset": 6}));
+    assert!(skewed.starts_with("drawables[0].bones.offset: "), "{skewed}");
+    let flat = message(scene(json!({"drawables": [{"type": "draw-sprite", "position": {"x": 0, "y": 0},
+        "asset": {"url": "test://sheet.png"}, "width": 1, "bones": {"buffer": handle, "offset": 0}}]})));
+    assert!(flat.starts_with("drawables[0].bones: "), "{flat}");
+}
+
+#[test]
 fn a_model_wears_the_face_shapes_its_sprite_names() {
     use orbital_canvas_paint::scene3d::gltf::fixtures::{face_rig, rig, rig_material};
     let (url, plain) = ("test://canvas-scene3d/face.glb", "test://canvas-scene3d/faceless.glb");
