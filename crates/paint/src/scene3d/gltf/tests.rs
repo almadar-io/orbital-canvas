@@ -114,6 +114,20 @@ fn a_shaped_face_follows_its_bones() {
 }
 
 #[test]
+fn a_skinned_mesh_is_placed_by_its_bones_alone_wherever_its_node_hangs() {
+    let (mut json, bin) = face_rig_parts();
+    let plain = Model::from_glb(&glb(&json, &bin), "m.glb").unwrap();
+    json["nodes"][0]["translation"] = json!([0.0, 3.0, 0.0]);
+    json["nodes"][0]["scale"] = json!([2.0, 2.0, 2.0]);
+    let moved = Model::from_glb(&glb(&json, &bin), "m.glb").unwrap();
+    let at = |model: &Model| model.pose(Some(0), 0.5).unwrap().remove(0);
+    // a program's bones replace the pose, so the instance itself must not add the node's place
+    assert_eq!(at(&moved).transform, at(&plain).transform);
+    assert_eq!(at(&moved).pose, at(&plain).pose);
+    assert_eq!(moved.rest_bounds(), plain.rest_bounds());
+}
+
+#[test]
 fn a_shape_the_model_does_not_have_is_refused_by_name() {
     let model = Model::from_glb(&face_rig(), "m.glb").unwrap();
     let mut posed = model.pose(None, 0.0).unwrap();

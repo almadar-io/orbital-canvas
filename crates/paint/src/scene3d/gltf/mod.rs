@@ -835,13 +835,11 @@ impl Model {
                     Some(skin::bone_matrices(&joint_world, &skin.inverse_bind))
                 }
             };
-            // three's attached bind mode: the inverse bind matrix is the inverse of the mesh's world matrix
-            let to_local = transform.inverse();
-            let pose: Vec<Mat4> = bones
-                .into_iter()
-                .flatten()
-                .map(|bone| to_local * bone)
-                .collect();
+            // glTF: a skinned mesh is placed by its bones alone, also when a program supplies them
+            let (transform, pose) = match bones {
+                Some(bones) => (Mat4::IDENTITY, bones),
+                None => (transform, Vec::new()),
+            };
             for primitive in &self.meshes[mesh] {
                 let skinned = primitive.mesh.influences().is_some();
                 out.push(MeshInstance {
