@@ -6,7 +6,7 @@ use orbital_core_base::os::OsError;
 
 /// wgpu 26 error scopes belong to the device, and every program shares the one slot device: without this, one
 /// program's scope pops another's error. Waiters take it in the order they asked and wait without holding a thread, so
-/// a second `gpu/*` ask polled while the first is suspended at an await queues instead of blocking.
+/// a second `gpu/*` ask polled while the first holds it queues instead of blocking.
 static SCOPE: Gate = Gate::new();
 
 struct GateState {
@@ -30,6 +30,13 @@ impl Gate {
 
     fn enter(&self) -> Enter<'_> {
         Enter { gate: self, ticket: None }
+    }
+
+    /// Run `f` alone. A pop closes its scope as it is called and answers later, so what `f` answers is awaited after the
+    /// gate is given back and the next asker does not wait for it.
+    async fn hold<T>(&self, f: impl FnOnce() -> T) -> T {
+        let _held = self.enter().await;
+        f()
     }
 }
 
@@ -103,12 +110,15 @@ impl Drop for Held<'_> {
 /// Run `f` with validation and out-of-memory scopes open: a wgpu error becomes the answer instead of the
 /// device's panicking uncaptured-error handler.
 pub(super) async fn scoped<T>(device: &wgpu::Device, f: impl FnOnce() -> T) -> Result<T, OsError> {
-    let _scope = SCOPE.enter().await;
-    device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-    device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let out = f();
-    let validation = device.pop_error_scope().await;
-    let memory = device.pop_error_scope().await;
+    let (out, validation, memory) = SCOPE
+        .hold(|| {
+            device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+            device.push_error_scope(wgpu::ErrorFilter::Validation);
+            (f(), device.pop_error_scope(), device.pop_error_scope())
+        })
+        .await;
+    let validation = validation.await;
+    let memory = memory.await;
     if let Some(error) = validation {
         return Err(invalid(error.to_string()));
     }
@@ -192,6 +202,19 @@ mod tests {
         drop(second_held);
         assert_eq!(third_woken.0.load(Ordering::SeqCst), 1);
         assert!(poll_once(&mut third, &third_woken).is_ready());
+    }
+
+    #[test]
+    fn an_answer_still_on_its_way_keeps_nobody_waiting() {
+        let gate = Gate::new();
+        let woken = Arc::new(Woken(AtomicUsize::new(0)));
+        let (answer, on_its_way) = super::super::signal::signal::<u32>();
+        let mut first = Box::pin(async { gate.hold(|| on_its_way).await.await });
+        assert!(poll_once(&mut first, &woken).is_pending(), "the first asker waits for its answer");
+        let mut second = Box::pin(gate.hold(|| 2));
+        assert!(matches!(poll_once(&mut second, &woken), Poll::Ready(2)), "the second runs meanwhile");
+        answer.send(1);
+        assert!(matches!(poll_once(&mut first, &woken), Poll::Ready(Ok(1))), "control: the first still gets its own answer");
     }
 
     #[test]
