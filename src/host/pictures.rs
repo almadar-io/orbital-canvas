@@ -1,7 +1,10 @@
 //! How many pictures a page may have under way on the graphics card.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::task::{Context, Poll, Waker};
 
 /// One picture at a time: the next is drawn when the card has finished the last. A page that sends pictures faster
 /// than the card draws them only makes a queue, and everything else sent to the card (a scene's own compute work)
@@ -9,14 +12,41 @@ use std::sync::Arc;
 #[derive(Default)]
 pub struct PicturesUnderWay {
     sent: u64,
-    done: Arc<AtomicU64>,
+    card: Arc<Card>,
     owed: bool,
+    /// Whether the page already waits for the picture under way.
+    waited: bool,
+}
+
+/// What the graphics card reports back.
+#[derive(Default)]
+struct Card {
+    done: AtomicU64,
+    waiting: Mutex<Option<Waker>>,
+}
+
+/// Resolves when the card has finished every picture sent before it was asked for.
+pub struct CardFree {
+    card: Arc<Card>,
+    sent: u64,
+}
+
+impl Future for CardFree {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        *self.card.waiting.lock().unwrap_or_else(PoisonError::into_inner) = Some(cx.waker().clone());
+        if self.card.done.load(Ordering::Acquire) >= self.sent {
+            return Poll::Ready(());
+        }
+        Poll::Pending
+    }
 }
 
 impl PicturesUnderWay {
     /// Whether a picture may be sent now; if not, it is owed until one was sent.
     pub fn may_send(&mut self) -> bool {
-        self.owed = self.sent > self.done.load(Ordering::Relaxed);
+        self.owed = self.sent > self.card.done.load(Ordering::Acquire);
         !self.owed
     }
 
@@ -24,10 +54,25 @@ impl PicturesUnderWay {
     pub fn sent(&mut self) -> impl FnOnce() + Send + 'static {
         self.sent += 1;
         self.owed = false;
-        let done = self.done.clone();
+        self.waited = false;
+        let card = self.card.clone();
         move || {
-            done.fetch_add(1, Ordering::Relaxed);
+            card.done.fetch_add(1, Ordering::Release);
+            let waiting = card.waiting.lock().unwrap_or_else(PoisonError::into_inner).take();
+            if let Some(waker) = waiting {
+                waker.wake();
+            }
         }
+    }
+
+    /// The moment a held-back picture may be sent, so that the page need not wait for its next frame with the card
+    /// idle. Answered once for each picture under way.
+    pub fn card_free(&mut self) -> Option<CardFree> {
+        if !self.owed || self.waited {
+            return None;
+        }
+        self.waited = true;
+        Some(CardFree { card: self.card.clone(), sent: self.sent })
     }
 
     /// Whether a picture was held back and none has been sent since.
@@ -38,7 +83,18 @@ impl PicturesUnderWay {
 
 #[cfg(test)]
 mod tests {
-    use super::PicturesUnderWay;
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use std::task::Wake;
+
+    #[derive(Default)]
+    struct Woken(AtomicUsize);
+
+    impl Wake for Woken {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
 
     #[test]
     fn a_picture_waits_until_the_card_has_finished_the_last_one() {
@@ -52,6 +108,25 @@ mod tests {
         assert!(pictures.may_send());
         let _finished = pictures.sent();
         assert!(!pictures.owed());
+    }
+
+    #[test]
+    fn a_held_back_picture_hears_once_when_the_card_is_free() {
+        let mut pictures = PicturesUnderWay::default();
+        let finished = pictures.sent();
+        assert!(pictures.card_free().is_none(), "nothing is held back yet");
+        assert!(!pictures.may_send());
+        let mut free = Box::pin(pictures.card_free().expect("one is held back"));
+        assert!(pictures.card_free().is_none(), "asked once for each picture under way");
+        let woken = Arc::new(Woken::default());
+        let waker = Waker::from(woken.clone());
+        assert!(free.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
+        finished();
+        assert_eq!(woken.0.load(Ordering::Relaxed), 1);
+        assert!(free.as_mut().poll(&mut Context::from_waker(&waker)).is_ready());
+        let _finished = pictures.sent();
+        assert!(!pictures.may_send());
+        assert!(pictures.card_free().is_some(), "the next picture under way is waited for anew");
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! instruments, diagrams, game `canvas` in 2D) into an HTML `<canvas>`, with `SceneHost` keeping the layout, clock,
 //! taps, drags and pan/zoom exactly as native shells keep them.
 
-use crate::host::pictures::PicturesUnderWay;
+use crate::host::pictures::{CardFree, PicturesUnderWay};
 use crate::web3d::open_canvas;
 use crate::{AccessAction, KeyMods, SceneHost, SharedDeviceRenderer};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -127,6 +127,11 @@ impl WebSceneCanvas {
         } else {
             wait
         }
+    }
+
+    /// The moment a held-back picture may be drawn ([`PicturesUnderWay::card_free`]).
+    pub fn card_free(&mut self) -> Option<CardFree> {
+        self.pictures.card_free()
     }
 
     /// Material pipelines built so far: each is a shader compile on the GPU.

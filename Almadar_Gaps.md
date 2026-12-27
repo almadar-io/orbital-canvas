@@ -12,7 +12,12 @@ Every open gap this repo owns lives here. This file is the source of truth; the 
   Evidence: latent.
   Validate-preventable: no.
 
-Next code: `G-ORBITAL-GAME-RENDERER-053`
+- **G-ORBITAL-GAME-RENDERER-053** [mechanical] — A 3D canvas draws nothing under a theme whose `--color-diagram-grid` has alpha: "3D canvas contract is unsupported: theme tone grid: a 3D color has no alpha", and the page shows that error in place of the scene (`canvas3d/canvas_scene3d/fields.rs`). The scene need not use the grid at all. 15 of the 63 core themes have such a value, `linear-clean-dark` among them. Owner: orbital-canvas. Reproduce: a `canvas` with `mode: "3d"` in an app with `theme: "linear-clean-dark"`. Prevention: a test that draws one 3D scene under every core theme.
+  Pillar: none. Severity: high. Root cause: one-off.
+  Evidence: observed.
+  Validate-preventable: yes (orb validate rule).
+
+Next code: `G-ORBITAL-GAME-RENDERER-054`
 
 - **G-ORBITAL-GAME-RENDERER-051** [mechanical] — An asset fetch that never answers keeps a canvas page asking for frames for ever. Owner: orbital-canvas (`src/host/frame.rs` `wants_frames` reads `asset::pending() > 0`; `crates/paint/src/load/asset.rs` fetch has no deadline). Symptom: the page keeps waking and painting while idle. Reproduction: by reading; serve one image URL that never answers. Prevention rung: (3) verifiers: a host test with a fetch that stays pending.
   Pillar: none. Severity: medium.
