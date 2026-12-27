@@ -228,6 +228,7 @@ impl Lens {
     #[allow(clippy::too_many_arguments)]
     fn run(
         &self,
+        name: &str,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         pipeline: &wgpu::RenderPipeline,
@@ -273,10 +274,10 @@ impl Lens {
             })
             .collect();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("scene3d lens"),
+            label: Some(name),
             color_attachments: &attachments,
             depth_stencil_attachment: None,
-            timestamp_writes: None,
+            timestamp_writes: crate::pass_times::pass(name).as_ref().map(crate::pass_times::Stamp::render),
             occlusion_query_set: None,
         });
         pass.set_pipeline(pipeline);
@@ -293,7 +294,7 @@ impl Lens {
         white: &wgpu::TextureView,
     ) -> Option<wgpu::TextureView> {
         let t = self.targets.as_ref()?;
-        self.run(device, encoder, &self.far, [white, &t.behind, shadow.0, white], shadow.1, &[&t.far]);
+        self.run("scene3d mirror distance", device, encoder, &self.far, [white, &t.behind, shadow.0, white], shadow.1, &[&t.far]);
         Some(t.far.clone())
     }
 
@@ -311,14 +312,14 @@ impl Lens {
     ) -> Option<wgpu::TextureView> {
         let t = self.targets.as_ref()?;
         if post.air.is_some() {
-            self.run(device, encoder, &self.air, [white, depth, shadow.0, white], shadow.1, &[&t.air]);
+            self.run("scene3d haze", device, encoder, &self.air, [white, depth, shadow.0, white], shadow.1, &[&t.air]);
         }
         let air = if post.air.is_some() { &t.air } else { white };
         if let Some((seen, far)) = &t.taken {
-            self.run(device, encoder, &self.take, [scene, depth, shadow.0, air], shadow.1, &[seen, far]);
-            self.run(device, encoder, &self.blur, [seen, depth, shadow.0, far], shadow.1, &[&t.out]);
+            self.run("scene3d blur source", device, encoder, &self.take, [scene, depth, shadow.0, air], shadow.1, &[seen, far]);
+            self.run("scene3d blur", device, encoder, &self.blur, [seen, depth, shadow.0, far], shadow.1, &[&t.out]);
         } else {
-            self.run(device, encoder, &self.lens, [scene, depth, shadow.0, air], shadow.1, &[&t.out]);
+            self.run("scene3d lens", device, encoder, &self.lens, [scene, depth, shadow.0, air], shadow.1, &[&t.out]);
         }
         Some(t.out.clone())
     }

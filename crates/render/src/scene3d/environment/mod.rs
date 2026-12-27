@@ -543,7 +543,7 @@ impl Environment {
                     },
                 })],
                 depth_stencil_attachment: None,
-                timestamp_writes: None,
+                timestamp_writes: crate::pass_times::pass("scene3d pmrem blur").as_ref().map(crate::pass_times::Stamp::render),
                 occlusion_query_set: None,
             });
             pass.set_pipeline(&pipeline);
@@ -647,7 +647,7 @@ impl Environment {
                 },
             })],
             depth_stencil_attachment: None,
-            timestamp_writes: None,
+            timestamp_writes: crate::pass_times::pass("scene3d sky picture").as_ref().map(crate::pass_times::Stamp::render),
             occlusion_query_set: None,
         });
         pass.set_pipeline(&pipeline);
@@ -835,7 +835,7 @@ impl Environment {
                 }),
                 stencil_ops: None,
             }),
-            timestamp_writes: None,
+            timestamp_writes: crate::pass_times::pass("scene3d pmrem scene").as_ref().map(crate::pass_times::Stamp::render),
             occlusion_query_set: None,
         });
         pass.set_pipeline(&pipeline);

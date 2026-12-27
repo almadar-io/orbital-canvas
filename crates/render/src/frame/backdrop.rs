@@ -383,7 +383,7 @@ impl BlurPass {
             })],
             depth_stencil_attachment: None,
             occlusion_query_set: None,
-            timestamp_writes: None,
+            timestamp_writes: crate::pass_times::pass("backdrop blur").as_ref().map(crate::pass_times::Stamp::render),
         });
         pass.set_pipeline(&self.blur);
         pass.set_bind_group(0, &bind_group, &[]);
@@ -474,7 +474,7 @@ impl PresentPass {
             })],
             depth_stencil_attachment: None,
             occlusion_query_set: None,
-            timestamp_writes: None,
+            timestamp_writes: crate::pass_times::pass("present").as_ref().map(crate::pass_times::Stamp::render),
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &bind_group, &[]);

@@ -191,7 +191,7 @@ impl Transmission {
                 }),
                 stencil_ops: None,
             }),
-            timestamp_writes: None,
+            timestamp_writes: crate::pass_times::pass("scene3d transmission opaque").as_ref().map(crate::pass_times::Stamp::render),
             occlusion_query_set: None,
         }))
     }
@@ -230,7 +230,7 @@ impl Transmission {
                 }),
                 stencil_ops: None,
             }),
-            timestamp_writes: None,
+            timestamp_writes: crate::pass_times::pass("scene3d transmission back faces").as_ref().map(crate::pass_times::Stamp::render),
             occlusion_query_set: None,
         }))
     }

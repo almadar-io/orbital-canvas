@@ -125,7 +125,7 @@ impl SharedDeviceRenderer {
             })],
             depth_stencil_attachment: None,
             occlusion_query_set: None,
-            timestamp_writes: None,
+            timestamp_writes: crate::pass_times::pass("backdrop shape pass").as_ref().map(crate::pass_times::Stamp::render),
         });
         for pipeline in [cut, add, fill] {
             pass.set_pipeline(pipeline);

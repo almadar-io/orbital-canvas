@@ -14,7 +14,7 @@ pub use orbital_canvas_paint::system_fonts;
 pub use orbital_canvas_paint::{asset, atlas, svg, vector};
 
 pub use orbital_canvas_render::{
-    backdrop, device, glyph_atlas, gpu, particles, render_target, renderer, sdf, texture,
+    backdrop, device, glyph_atlas, gpu, particles, pass_times, render_target, renderer, sdf, texture,
     RendererError, Result,
 };
 

@@ -12,6 +12,8 @@ pub use error::{RendererError, Result};
 // device: the one device every painter shares
 #[path = "device/device.rs"]
 pub mod device;
+#[path = "device/pass_times.rs"]
+pub mod pass_times;
 
 // frame: one packet painted into a target
 #[path = "frame/backdrop.rs"]

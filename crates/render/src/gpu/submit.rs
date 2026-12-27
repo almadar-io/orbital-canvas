@@ -31,13 +31,27 @@ enum Endpoint {
     },
 }
 
+fn first_group(body: &ValueMap) -> Result<Option<u64>, OsError> {
+    list(required(body, "bindGroups")?, "bindGroups")?.iter().next().map(|id| as_id(&id, "bind group")).transpose()
+}
+
+fn pass_name((pipeline, group): (u64, Option<u64>)) -> String {
+    match group {
+        Some(group) => format!("pipeline {pipeline} group {group}"),
+        None => format!("pipeline {pipeline}"),
+    }
+}
+
 enum Cmd {
     Compute {
+        /// The program's handles of the pipeline and its first bind group: they name the pass in a trace.
+        ids: (u64, Option<u64>),
         pipeline: wgpu::ComputePipeline,
         groups: Vec<(u32, wgpu::BindGroup)>,
         dispatch: [u32; 3],
     },
     Render {
+        ids: (u64, Option<u64>),
         pipeline: wgpu::RenderPipeline,
         groups: Vec<(u32, wgpu::BindGroup)>,
         view: wgpu::TextureView,
@@ -235,6 +249,7 @@ impl GpuHost {
                     return Err(invalid("dispatch is [x, y, z]"));
                 };
                 Ok(Cmd::Compute {
+                    ids: (id, first_group(body)?),
                     pipeline,
                     groups,
                     dispatch: [
@@ -279,6 +294,7 @@ impl GpuHost {
                     }
                 };
                 Ok(Cmd::Render {
+                    ids: (id, first_group(body)?),
                     pipeline,
                     groups,
                     view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
@@ -664,6 +680,7 @@ impl GpuHost {
                 upload.unmap();
                 upload
             });
+            crate::pass_times::begin(&ctx.device, "job");
             let mut encoder = ctx
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -721,12 +738,16 @@ impl GpuHost {
                         }
                     }
                     Cmd::Compute {
+                        ids,
                         pipeline,
                         groups,
                         dispatch,
                     } => {
-                        let mut pass =
-                            encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+                        let stamp = crate::pass_times::pass_with(|| pass_name(*ids));
+                        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                            label: None,
+                            timestamp_writes: stamp.as_ref().map(crate::pass_times::Stamp::compute),
+                        });
                         pass.set_pipeline(pipeline);
                         for (slot, group) in groups {
                             pass.set_bind_group(*slot, group, &[]);
@@ -734,6 +755,7 @@ impl GpuHost {
                         pass.dispatch_workgroups(dispatch[0], dispatch[1], dispatch[2]);
                     }
                     Cmd::Render {
+                        ids,
                         pipeline,
                         groups,
                         view,
@@ -741,6 +763,7 @@ impl GpuHost {
                         instances,
                         clear,
                     } => {
+                        let stamp = crate::pass_times::pass_with(|| pass_name(*ids));
                         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                             label: None,
                             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -753,7 +776,7 @@ impl GpuHost {
                                 },
                             })],
                             depth_stencil_attachment: None,
-                            timestamp_writes: None,
+                            timestamp_writes: stamp.as_ref().map(crate::pass_times::Stamp::render),
                             occlusion_query_set: None,
                         });
                         pass.set_pipeline(pipeline);
@@ -839,6 +862,7 @@ impl GpuHost {
                 }
             }
             ctx.queue.submit(std::iter::once(encoder.finish()));
+            crate::pass_times::end(&ctx.device, &ctx.queue);
             if maps.is_empty() {
                 let (tx, rx) = signal();
                 ctx.queue.on_submitted_work_done(move || tx.send(()));

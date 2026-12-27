@@ -1320,7 +1320,7 @@ impl Renderer3D {
                 }),
                 stencil_ops: None,
             }),
-            timestamp_writes: None,
+            timestamp_writes: crate::pass_times::pass("scene3d shadow").as_ref().map(crate::pass_times::Stamp::render),
             occlusion_query_set: None,
         });
         pass.set_bind_group(0, &frame_group, &[]);
@@ -2340,7 +2340,7 @@ impl Renderer3D {
                 }),
                 stencil_ops: None,
             }),
-            timestamp_writes: None,
+            timestamp_writes: crate::pass_times::pass("scene3d lit").as_ref().map(crate::pass_times::Stamp::render),
             occlusion_query_set: None,
         });
         if let Some(sky) = &sky_group {

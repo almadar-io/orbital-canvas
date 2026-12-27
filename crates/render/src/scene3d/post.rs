@@ -434,7 +434,7 @@ fn run(
             },
         })],
         depth_stencil_attachment: None,
-        timestamp_writes: None,
+        timestamp_writes: crate::pass_times::pass("scene3d post").as_ref().map(crate::pass_times::Stamp::render),
         occlusion_query_set: None,
     });
     pass.set_pipeline(pipeline);

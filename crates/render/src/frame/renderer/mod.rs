@@ -516,6 +516,7 @@ impl SharedDeviceRenderer {
         let height = packet.height.max(1.0) as u32;
         let density = target.width() as f32 / packet.width.max(1.0);
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        crate::pass_times::begin(&self.device, "picture");
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -985,7 +986,7 @@ impl SharedDeviceRenderer {
                     })],
                     depth_stencil_attachment: None,
                     occlusion_query_set: None,
-                    timestamp_writes: None,
+                    timestamp_writes: crate::pass_times::pass("2D layers").as_ref().map(crate::pass_times::Stamp::render),
                 });
                 first_segment = false;
 
@@ -1109,6 +1110,7 @@ impl SharedDeviceRenderer {
         }
 
         self.queue.submit(std::iter::once(encoder.finish()));
+        crate::pass_times::end(&self.device, &self.queue);
         self.release_transient(transient_mark);
         self.render_depth -= 1;
         drew
