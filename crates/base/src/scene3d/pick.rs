@@ -5,7 +5,7 @@
 use super::camera::camera_view_projection;
 use super::model::{Camera, MaterialKind, MeshInstance, Scene3D};
 use glam::{Mat4, Vec3};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, PoisonError};
 
 #[derive(Debug, Clone, PartialEq)]
 struct PickBox {
@@ -14,22 +14,28 @@ struct PickBox {
     max: Vec3,
 }
 
+fn turns_to_camera(mesh: &MeshInstance) -> bool {
+    matches!(mesh.material.kind, MaterialKind::Flat(flat) if flat.billboard)
+}
+
 /// One frame of a 3D scene reduced to what picking reads. The boxes are measured at the first pick: most frames are
 /// never pointed at.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct ScenePicker {
-    camera: Camera,
+    camera: Mutex<Camera>,
     cell: f32,
     min_x: f32,
     min_z: f32,
     meshes: Vec<MeshInstance>,
-    boxes: OnceLock<Vec<PickBox>>,
+    /// Whether a mesh turns to the camera, so its box does too.
+    turns: bool,
+    boxes: Mutex<Option<Arc<Vec<PickBox>>>>,
 }
 
 impl PartialEq for ScenePicker {
     fn eq(&self, other: &Self) -> bool {
-        (self.camera, self.cell, self.min_x, self.min_z)
-            == (other.camera, other.cell, other.min_x, other.min_z)
+        (self.camera(), self.cell, self.min_x, self.min_z)
+            == (other.camera(), other.cell, other.min_x, other.min_z)
             && self.meshes == other.meshes
     }
 }
@@ -45,17 +51,37 @@ pub struct Picked {
 impl ScenePicker {
     pub fn new(scene: &Scene3D) -> Self {
         Self {
-            camera: scene.camera,
+            camera: Mutex::new(scene.camera),
             cell: scene.interaction.cell.max(f32::EPSILON),
             min_x: scene.interaction.min_x,
             min_z: scene.interaction.min_z,
             meshes: scene.meshes.clone(),
-            boxes: OnceLock::new(),
+            turns: scene.meshes.iter().any(turns_to_camera),
+            boxes: Mutex::new(None),
         }
     }
 
-    fn measure(&self) -> Vec<PickBox> {
-        let camera = self.camera;
+    fn camera(&self) -> Camera {
+        *self.camera.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The scene is drawn from `camera` now: a later pick looks from there.
+    pub fn aim(&self, camera: Camera) {
+        let mut held = self.camera.lock().unwrap_or_else(PoisonError::into_inner);
+        if *held != camera {
+            *held = camera;
+            if self.turns {
+                *self.boxes.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            }
+        }
+    }
+
+    fn boxes(&self, camera: Camera) -> Arc<Vec<PickBox>> {
+        let mut boxes = self.boxes.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(boxes.get_or_insert_with(|| Arc::new(self.measure(camera))))
+    }
+
+    fn measure(&self, camera: Camera) -> Vec<PickBox> {
         let eye_view = Mat4::look_at_rh(
             Vec3::from(camera.eye),
             Vec3::from(camera.target),
@@ -66,8 +92,7 @@ impl ScenePicker {
             .iter()
             .filter_map(|mesh| {
                 let model = Mat4::from_cols_array(&mesh.transform);
-                let billboard =
-                    matches!(mesh.material.kind, MaterialKind::Flat(flat) if flat.billboard);
+                let billboard = turns_to_camera(mesh);
                 let (origin, sx, sy) = (
                     model.w_axis.truncate(),
                     model.x_axis.truncate().length(),
@@ -102,7 +127,8 @@ impl ScenePicker {
         if !(width > 0.0 && height > 0.0) {
             return None;
         }
-        let inverse = camera_view_projection(&self.camera, width / height).inverse();
+        let camera = self.camera();
+        let inverse = camera_view_projection(&camera, width / height).inverse();
         let ndc = (2.0 * x / width - 1.0, 1.0 - 2.0 * y / height);
         let near = inverse.project_point3(Vec3::new(ndc.0, ndc.1, 0.0));
         let far = inverse.project_point3(Vec3::new(ndc.0, ndc.1, 1.0));
@@ -110,9 +136,8 @@ impl ScenePicker {
         if direction == Vec3::ZERO {
             return None;
         }
-        let nearest = self
-            .boxes
-            .get_or_init(|| self.measure())
+        let boxes = self.boxes(camera);
+        let nearest = boxes
             .iter()
             .filter_map(|b| ray_box(near, direction, b.min, b.max).map(|t| (t, b)))
             .min_by(|a, b| a.0.total_cmp(&b.0));

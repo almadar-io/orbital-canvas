@@ -982,6 +982,29 @@ impl SpringBank {
         }
     }
 
+    /// The 3D scenes whose cameras are all the bank moves now; `None` when anything else moves, or nothing does.
+    pub fn cameras_alone(&self) -> Option<Vec<String>> {
+        let camera = stage_key("", "camera");
+        let mut scenes: Vec<String> = Vec::new();
+        for (id, _) in &self.unrested {
+            let scene = id.strip_suffix(&camera)?;
+            if !scenes.iter().any(|known| known == scene) {
+                scenes.push(scene.to_owned());
+            }
+        }
+        (!scenes.is_empty()).then_some(scenes)
+    }
+
+    /// Write what the bank shows of `scene`'s camera into `camera`.
+    pub fn show_camera(&self, scene: &str, camera: &mut Value) {
+        let key = stage_key(scene, "camera");
+        for ((_, pointer), channel) in self.channels.iter().filter(|((id, _), _)| *id == key) {
+            if let (Some(slot), Some(value)) = (camera.pointer_mut(pointer), channel.json()) {
+                *slot = value;
+            }
+        }
+    }
+
     /// Whether every spring rests at its target.
     /// Every channel shows its target and is still: applying the bank changes nothing.
     pub fn at_rest(&self) -> bool {

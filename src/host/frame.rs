@@ -61,9 +61,13 @@ impl SceneHost {
         let dt = elapsed as f32;
         self.prev_clock_ms = if first { f64::NEG_INFINITY } else { self.clock_ms };
         self.clock_ms = ms;
+        let gliding = self.live_glides(&self.live_scenes3d);
         self.springs_moved = !first && self.springs.step(elapsed);
         if self.springs_moved {
-            self.relayout();
+            match gliding.filter(|_| !self.springs.at_rest()) {
+                Some(scenes) => show_cameras(&self.springs, &scenes, &mut self.live_scenes3d),
+                None => self.relayout(),
+            }
         }
         if !first {
             self.advance_scroll(dt);
@@ -71,6 +75,16 @@ impl SceneHost {
         if let Some(view) = self.view3d.as_mut() {
             self.view3d_moving = view.advance(dt);
         }
+    }
+
+    /// The 3D scenes whose cameras alone are on their way, when every one is among `live`, the scenes each frame maps by
+    /// itself: such a frame needs its new camera and nothing else mapped again.
+    pub(super) fn live_glides(&self, live: &[mappers::game_canvas_2d::LiveScene3d]) -> Option<Vec<String>> {
+        if !self.motion || self.epoch_clock_ms <= 0.0 {
+            return None;
+        }
+        let scenes = self.springs.cameras_alone()?;
+        scenes.iter().all(|id| live.iter().any(|scene| scene.scene_id() == id)).then_some(scenes)
     }
 
     /// Whether a clocked material declaring frames every `period` ms is due: the clock crossed into a new period since
@@ -370,6 +384,20 @@ impl SceneHost {
         }
         self.asset_generation = asset::generation();
         self.relayout();
+    }
+}
+
+/// Point the cameras of `scenes` where the springs show them.
+pub(super) fn show_cameras(
+    springs: &orbital_canvas_base::spring::SpringBank,
+    scenes: &[String],
+    live: &mut [mappers::game_canvas_2d::LiveScene3d],
+) {
+    for scene in live.iter_mut().filter(|scene| scenes.iter().any(|id| scene.scene_id() == id)) {
+        let id = scene.scene_id().to_owned();
+        if let Some(camera) = scene.camera_mut() {
+            springs.show_camera(&id, camera);
+        }
     }
 }
 

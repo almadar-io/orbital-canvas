@@ -372,6 +372,28 @@ fn a_map_read_buffer_reads_after_the_list_and_no_later_command_may_write_it() {
     );
 }
 
+/// The map is asked for beside the submit, so a list the device refuses has one to give back.
+#[test]
+fn a_refused_list_leaves_its_map_read_buffer_free_for_the_next_one() {
+    let Some((host, device)) = open() else { return };
+    let src = buffer(&host, &device, 16, &["copy-dst"]).unwrap();
+    let good = buffer(&host, &device, 16, &["copy-src", "copy-dst"]).unwrap();
+    let mapped = buffer(&host, &device, 16, &["map-read", "copy-dst"]).unwrap();
+    let copy = |from: &Value| record([("copy", record([("from", from.clone()), ("to", mapped.clone())]))]);
+    assert_eq!(
+        kind_of(job(&host, &device, vec![copy(&src), read_cmd(&mapped, 0, 16)])),
+        OsErrorKind::Invalid,
+        "a buffer without copy-src cannot be copied from"
+    );
+    let reads = job(
+        &host,
+        &device,
+        vec![write_cmd(&good, 0, u32_bytes(&[1, 2, 3, 4])), copy(&good), read_cmd(&mapped, 0, 16)],
+    )
+    .expect("the buffer is not left mapped");
+    assert_eq!(u32s(&reads[0]), vec![1, 2, 3, 4]);
+}
+
 #[test]
 fn a_write_or_read_off_a_multiple_of_four_or_past_the_buffer_is_invalid() {
     let Some((host, device)) = open() else { return };

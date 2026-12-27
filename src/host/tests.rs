@@ -5554,3 +5554,107 @@ fn a_held_material_scene_maps_its_emitters_at_the_frame_epoch() {
     held.set_epoch_clock(at);
     assert_eq!(commands(&held), commands(&inline), "a held material scene paints the particles as the inline one does");
 }
+
+/// One page 3D scene that a material plays on the clock, its camera at `x` and gliding, its walker at `walker` and
+/// gliding too; `live` false takes the clock out of the material.
+fn gliding_scene(x: f64, walker: f64, live: bool) -> serde_json::Value {
+    let wgsl = if live {
+        "fn shade(px: Pixel) -> vec4<f32> { return vec4<f32>(fract(px.time), 0.0, 0.0, 1.0); }"
+    } else {
+        "fn shade(px: Pixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0); }"
+    };
+    serde_json::json!({"type": "canvas", "mode": "2d", "projection": "free", "drawables": [
+        {"type": "draw-scene3d", "id": "field", "position": {"x": 0, "y": 0}, "width": 400, "height": 300, "hit": true, "scene": {
+            "pixelsPerUnit": 1,
+            "glide": {"ms": 200, "ids": ["walker"], "camera": true},
+            "camera": {"mode": "perspective", "pos": {"x": x, "y": 2.0, "z": 12.0}, "target": {"x": x, "y": 0.5, "z": 0.0}},
+            "drawables": [
+                {"type": "draw-mesh", "id": "sand", "shape": "box", "position": {"x": 0, "y": 0}, "material": {"kind": "shader", "wgsl": wgsl}},
+                {"type": "draw-mesh", "id": "walker", "shape": "box", "position": {"x": walker, "y": 1}}]}}]})
+}
+
+fn glide_host(live: bool) -> SceneHost {
+    let mut r = SceneHost::new();
+    r.set_surface(400, 300, 1.0).unwrap();
+    r.set_scene(gliding_scene(0.0, 3.0, live)).unwrap();
+    tick(&mut r, 0.0);
+    r
+}
+
+fn tick(r: &mut SceneHost, ms: f64) {
+    r.set_clock(ms);
+    r.set_epoch_clock(1_000_000.0 + ms);
+}
+
+fn drawn_scene(r: &SceneHost) -> orbital_canvas_base::scene3d::Scene3D {
+    let packet = r.frame_packet().unwrap();
+    packet
+        .draw_commands
+        .iter()
+        .find_map(|c| match c {
+            DrawCommand::Target { commands, .. } => commands.iter().find_map(|c| match c {
+                DrawCommand::Scene3D { scene } => Some(scene.as_ref().clone()),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .expect("the page draws its scene")
+}
+
+#[test]
+fn a_gliding_camera_alone_moves_what_is_drawn_and_picked_without_mapping_the_page_again() {
+    let _assets = hold_assets();
+    let mut r = glide_host(true);
+    let first = drawn_scene(&r).camera;
+    r.set_scene(gliding_scene(4.0, 3.0, true)).unwrap();
+    assert_eq!(drawn_scene(&r).camera, first, "the glide starts where the camera is shown");
+    let mapped = r.packet_generation;
+    tick(&mut r, 100.0);
+    let half = drawn_scene(&r);
+    assert!((half.camera.eye[0] - first.eye[0] - 2.0).abs() < 1e-4, "half way: {:?}", half.camera);
+    assert!((half.camera.target[0] - first.target[0] - 2.0).abs() < 1e-4);
+    assert_eq!(half.meshes.len(), 2, "the scene around the camera is still drawn");
+    let picked = |r: &SceneHost| {
+        let region = r.pointer_regions.iter().find(|region| region.id == "field").expect("the scene takes a hit");
+        super::pointer::scene_pick(region, 200.0, 290.0).unwrap().ground.unwrap()[0]
+    };
+    let ground = picked(&r);
+    assert!((ground - 2.0).abs() < 1e-3, "a pick reads the camera on screen: {ground}");
+    assert_eq!(r.packet_generation, mapped, "a camera on its way maps nothing");
+    tick(&mut r, 250.0);
+    assert!((drawn_scene(&r).camera.eye[0] - first.eye[0] - 4.0).abs() < 1e-4, "it arrives");
+    assert_eq!(r.packet_generation, mapped + 1, "at rest the page is mapped once more");
+    assert!((picked(&r) - 4.0).abs() < 1e-3);
+}
+
+#[test]
+fn control_a_glide_of_more_than_a_live_scenes_camera_maps_the_page() {
+    let _assets = hold_assets();
+    // a figure moves with the camera
+    let mut r = glide_host(true);
+    let (eye, walker) = (drawn_scene(&r).camera.eye[0], drawn_scene(&r).meshes[1].transform[12]);
+    r.set_scene(gliding_scene(4.0, 5.0, true)).unwrap();
+    let mapped = r.packet_generation;
+    tick(&mut r, 100.0);
+    assert!((drawn_scene(&r).camera.eye[0] - eye - 2.0).abs() < 1e-4);
+    assert!((drawn_scene(&r).meshes[1].transform[12] - walker - 1.0).abs() < 1e-4);
+    assert_eq!(r.packet_generation, mapped + 1);
+    // a scene no frame maps by itself
+    let mut still = glide_host(false);
+    let eye = drawn_scene(&still).camera.eye[0];
+    still.set_scene(gliding_scene(4.0, 3.0, false)).unwrap();
+    assert!((drawn_scene(&still).camera.eye[0] - eye).abs() < 1e-4);
+    tick(&mut still, 100.0);
+    assert!((drawn_scene(&still).camera.eye[0] - eye - 2.0).abs() < 1e-4);
+    // reduced motion cuts to the end
+    let mut cut = glide_host(true);
+    cut.set_motion(false);
+    cut.set_scene(gliding_scene(4.0, 3.0, true)).unwrap();
+    assert!((drawn_scene(&cut).camera.eye[0] - eye - 4.0).abs() < 1e-4);
+    // motion turned off on the way
+    let mut off = glide_host(true);
+    off.set_scene(gliding_scene(4.0, 3.0, true)).unwrap();
+    tick(&mut off, 100.0);
+    off.set_motion(false);
+    assert!((drawn_scene(&off).camera.eye[0] - eye - 4.0).abs() < 1e-4);
+}

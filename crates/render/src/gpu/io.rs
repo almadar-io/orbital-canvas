@@ -110,6 +110,12 @@ impl Drop for Held<'_> {
 /// Run `f` with validation and out-of-memory scopes open: a wgpu error becomes the answer instead of the
 /// device's panicking uncaptured-error handler.
 pub(super) async fn scoped<T>(device: &wgpu::Device, f: impl FnOnce() -> T) -> Result<T, OsError> {
+    let (checked, out) = scoped_beside(device, f).await;
+    checked.map(|()| out)
+}
+
+/// [`scoped`], giving `f`'s value even when the scopes caught an error, for work `f` began that must be ended.
+pub(super) async fn scoped_beside<T>(device: &wgpu::Device, f: impl FnOnce() -> T) -> (Result<(), OsError>, T) {
     let (out, validation, memory) = SCOPE
         .hold(|| {
             device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
@@ -117,15 +123,13 @@ pub(super) async fn scoped<T>(device: &wgpu::Device, f: impl FnOnce() -> T) -> R
             (f(), device.pop_error_scope(), device.pop_error_scope())
         })
         .await;
-    let validation = validation.await;
-    let memory = memory.await;
-    if let Some(error) = validation {
-        return Err(invalid(error.to_string()));
-    }
-    if let Some(error) = memory {
-        return Err(io_error(error.to_string()));
-    }
-    Ok(out)
+    let (validation, memory) = (validation.await, memory.await);
+    let checked = match (validation, memory) {
+        (Some(error), _) => Err(invalid(error.to_string())),
+        (None, Some(error)) => Err(io_error(error.to_string())),
+        (None, None) => Ok(()),
+    };
+    (checked, out)
 }
 
 /// Let the device run its callbacks until `done` settles. The browser event loop does that by itself.

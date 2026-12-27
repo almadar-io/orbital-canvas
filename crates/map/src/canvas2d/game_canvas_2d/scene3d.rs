@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::canvas_scene3d::{scene_from_canvas_node_live, HeldMeshes, HeldScene, SceneTheme, StillMeshes};
+use orbital_canvas_base::scene3d::ScenePicker;
 use std::sync::{Arc, Mutex};
 
 /// Texture pixels per drawable pixel when the drawable declares no `pixelRatio`.
@@ -104,7 +105,7 @@ pub(super) fn paint_scene3d_gathering(
             gathered.regions.push(Region {
                 hit_text: hit_text(node),
                 origin: None,
-                picker: Some(std::sync::Arc::new(picker)),
+                picker: Some(picker),
                 id: id.to_string(),
                 rect,
                 rotation,
@@ -163,7 +164,7 @@ fn paint_scene3d(
     epoch_now_ms: f64,
     gathered: &mut Gathered,
     out: &mut Vec<DrawCommand>,
-) -> Result<Option<orbital_canvas_base::scene3d::ScenePicker>, CanvasSceneError> {
+) -> Result<Option<Arc<ScenePicker>>, CanvasSceneError> {
     let Some(position) = node.get("position").and_then(parse_scene_pos) else {
         gap_once("scene3d-position", "draw-scene3d without position");
         return Ok(None);
@@ -228,7 +229,7 @@ fn paint_scene3d(
         Some(id) => format!("scene3d:{id}"),
         None => format!("scene3d:#{}", gathered.scene3d_count),
     };
-    let recipe = LiveScene3d {
+    let mut recipe = LiveScene3d {
         id: id.clone(),
         canvas,
         width: rest.w,
@@ -240,9 +241,11 @@ fn paint_scene3d(
             // an unnamed scene keeps nothing between mappings: only its place in the page tells it from another
             meshes: node.get("id").and_then(Value::as_str).map(|id| gathered.held_scenes.of(id)).unwrap_or_default(),
         }))),
+        picker: None,
     };
     let scene3d = recipe.scene_at(epoch_now_ms)?;
-    let picker = orbital_canvas_base::scene3d::ScenePicker::new(&scene3d);
+    let picker = Arc::new(ScenePicker::new(&scene3d));
+    recipe.picker = Some(Arc::clone(&picker));
     if node.get("scene").is_some_and(scene_moves) {
         gathered.live_scenes3d.push(recipe);
     }
@@ -288,6 +291,8 @@ pub struct LiveScene3d {
     height: f32,
     /// The still drawables' meshes, mapped on the first frame and shared by every later one.
     still: Arc<Mutex<StillMeshes>>,
+    /// What the page picks this scene with, aimed at each frame's camera.
+    picker: Option<Arc<ScenePicker>>,
 }
 
 impl PartialEq for LiveScene3d {
@@ -300,6 +305,16 @@ impl PartialEq for LiveScene3d {
 }
 
 impl LiveScene3d {
+    /// The id the page gave the scene.
+    pub fn scene_id(&self) -> &str {
+        self.id.strip_prefix("scene3d:").unwrap_or(&self.id)
+    }
+
+    /// The camera the next frame is drawn from, as the scene declares one.
+    pub fn camera_mut(&mut self) -> Option<&mut Value> {
+        self.canvas.get_mut("camera")
+    }
+
     /// The scene as it draws at an epoch paint clock; zero is the rest pose.
     pub fn scene_at(
         &self,
@@ -321,6 +336,9 @@ impl LiveScene3d {
         )?;
         if scene3d.time != 0.0 {
             scene3d.time = (epoch_now_ms.rem_euclid(SHADER_CLOCK_PERIOD_MS) / 1000.0) as f32;
+        }
+        if let Some(picker) = &self.picker {
+            picker.aim(scene3d.camera);
         }
         Ok(scene3d)
     }

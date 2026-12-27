@@ -459,8 +459,25 @@ impl SceneHost {
         &mut self,
         node: &orbital_canvas_base::scene_doc::SceneDoc,
     ) -> std::result::Result<mappers::scene::MappedScene, mappers::error::CanvasSceneError> {
-        let density = self.density;
+        if self.live_glides(&self.live_scenes3d).is_some() {
+            let mut mapped = self.map_shown(node, None)?;
+            // the scenes may have changed with the node: only what this mapping calls live is drawn from its own camera
+            if let Some(scenes) = self.live_glides(&mapped.live_scenes3d) {
+                frame::show_cameras(&self.springs, &scenes, &mut mapped.live_scenes3d);
+                return Ok(mapped);
+            }
+        }
         let shown = (!self.springs.is_empty()).then(|| self.springs.apply_doc_with(node, &self.spring_parts));
+        self.map_shown(node, shown)
+    }
+
+    /// Map `node` as `shown` displays it: itself when that is `None`.
+    fn map_shown(
+        &mut self,
+        node: &orbital_canvas_base::scene_doc::SceneDoc,
+        shown: Option<orbital_canvas_base::scene_doc::SceneDoc>,
+    ) -> std::result::Result<mappers::scene::MappedScene, mappers::error::CanvasSceneError> {
+        let density = self.density;
         let viewport = self.viewport.map(|(w, h)| (w as f32 / density, h as f32 / density));
         let memory = &mut self.memory;
         let (mapped, asked) = asset::record_asked(|| {

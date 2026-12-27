@@ -1,7 +1,7 @@
 //! Writes, command submission and readback.
 
-use super::io::{drive, scoped};
-use super::signal::signal;
+use super::io::{drive, scoped_beside};
+use super::signal::{signal, Receiver};
 use super::{
     arg, as_id, as_u32, as_u64, field, invalid, io_error, list, object, record, required, GpuHost,
     Object, Pipe, Reply,
@@ -10,6 +10,12 @@ use orbital_core_base::os::OsError;
 use orbital_core_base::value::{Value, ValueMap};
 
 const ROW_ALIGN: u32 = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+
+/// What tells that a submitted list is done: its mapped buffers, or the queue itself when the list reads nothing.
+enum Answers {
+    Maps(Vec<Receiver<Result<(), wgpu::BufferAsyncError>>>),
+    Done(Receiver<()>),
+}
 
 enum Endpoint {
     Buffer {
@@ -595,7 +601,31 @@ impl GpuHost {
             })
             .collect();
         let readback = (reads > 0).then(|| self.take_staging(&ctx.device, reads));
-        scoped(&ctx.device, || {
+        // Each map-read buffer is mapped once over every range the list reads from it.
+        let mut direct: Vec<(wgpu::Buffer, u64, u64)> = Vec::new();
+        for command in &commands {
+            if let Cmd::Read {
+                buffer,
+                offset,
+                length,
+                direct: true,
+            } = command
+            {
+                match direct.iter_mut().find(|(b, ..)| b == buffer) {
+                    Some((_, start, end)) => {
+                        *start = (*start).min(*offset);
+                        *end = (*end).max(offset + length);
+                    }
+                    None => direct.push((buffer.clone(), *offset, offset + length)),
+                }
+            }
+        }
+        let mut maps: Vec<(wgpu::Buffer, u64, u64)> = direct.clone();
+        if let Some(staging) = &readback {
+            maps.push((staging.clone(), 0, reads));
+        }
+        // The answers are asked for beside the submit, not after its error scopes answered: that would cost a round trip more.
+        let (submitted, answers) = scoped_beside(&ctx.device, || {
             let upload = (uploads > 0).then(|| {
                 let upload = ctx.device.create_buffer(&wgpu::BufferDescriptor {
                     label: None,
@@ -809,48 +839,32 @@ impl GpuHost {
                 }
             }
             ctx.queue.submit(std::iter::once(encoder.finish()));
-        })
-        .await?;
-        // Each map-read buffer is mapped once over every range the list reads from it.
-        let mut direct: Vec<(wgpu::Buffer, u64, u64)> = Vec::new();
-        for command in &commands {
-            if let Cmd::Read {
-                buffer,
-                offset,
-                length,
-                direct: true,
-            } = command
-            {
-                match direct.iter_mut().find(|(b, ..)| b == buffer) {
-                    Some((_, start, end)) => {
-                        *start = (*start).min(*offset);
-                        *end = (*end).max(offset + length);
-                    }
-                    None => direct.push((buffer.clone(), *offset, offset + length)),
-                }
+            if maps.is_empty() {
+                let (tx, rx) = signal();
+                ctx.queue.on_submitted_work_done(move || tx.send(()));
+                return Answers::Done(rx);
             }
-        }
-        let mut maps: Vec<(wgpu::Buffer, u64, u64)> = direct.clone();
-        if let Some(staging) = &readback {
-            maps.push((staging.clone(), 0, reads));
-        }
-        if maps.is_empty() {
-            let (tx, rx) = signal();
-            ctx.queue.on_submitted_work_done(move || tx.send(()));
-            drive(&ctx.device, &rx)?;
-            rx.await
-                .map_err(|_| io_error("the queue ended without finishing the work"))?;
-            return Ok(record([("reads", Value::array(Vec::new()))]));
-        }
-        let mut waits = Vec::with_capacity(maps.len());
-        for (buffer, start, end) in &maps {
-            let (tx, rx) = signal();
-            buffer
-                .slice(*start..*end)
-                .map_async(wgpu::MapMode::Read, move |result| tx.send(result));
-            waits.push(rx);
-        }
-        let mut mapped = Ok(());
+            let asked = maps.iter().map(|(buffer, start, end)| {
+                let (tx, rx) = signal();
+                buffer
+                    .slice(*start..*end)
+                    .map_async(wgpu::MapMode::Read, move |result| tx.send(result));
+                rx
+            });
+            Answers::Maps(asked.collect())
+        })
+        .await;
+        let waits = match answers {
+            Answers::Done(rx) => {
+                submitted?;
+                drive(&ctx.device, &rx)?;
+                rx.await
+                    .map_err(|_| io_error("the queue ended without finishing the work"))?;
+                return Ok(record([("reads", Value::array(Vec::new()))]));
+            }
+            Answers::Maps(waits) => waits,
+        };
+        let mut mapped = submitted;
         let mut held = Vec::with_capacity(maps.len());
         for (rx, (buffer, ..)) in waits.into_iter().zip(&maps) {
             drive(&ctx.device, &rx)?;
