@@ -24,6 +24,7 @@ Next code: `G-ORBITAL-GAME-RENDERER-053`
   Root cause: one-off.
   Evidence: finding.
   Validate-preventable: no.
+  2026-12-27 (by reading): a canvas at rest asks for no animation frame (`viewGuard.ts` `createFrameLoop`), and neither orbital-canvas nor the web renderer handles contextlost, device loss, visibilitychange or beforeprint, so after a graphics reset it stays empty until the page is reloaded. Printing a resting canvas may come out blank (inferred, not tried; the older loop did not repaint a resting canvas either). Also owns: orbital-shell-typescript (web renderer). Fix shape: recreate the view on device loss; redraw on return to visible and before print.
 
 - **G-ORBITAL-GAME-RENDERER-050** [mechanical] — The 2D text caret does not blink. Owner: orbital-canvas (canvas2d `editing.rs` 198). Reproduction: audit IDLECANVAS, by reading. Prevention rung: none.
   Pillar: none. Severity: low.
