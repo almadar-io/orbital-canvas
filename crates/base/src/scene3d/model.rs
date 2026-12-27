@@ -277,6 +277,20 @@ pub struct PointLight {
     pub intensity: f32,
     pub distance: f32,
     pub decay: f32,
+    /// Set when things between the light and a surface keep its light away.
+    #[serde(default)]
+    pub shadow: Option<PointShadow>,
+}
+
+/// The shadows of a point light: the depth of what stands round it, one square picture for each of six directions.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct PointShadow {
+    /// The side of each of the six pictures, in texels.
+    pub map_size: u32,
+    /// How far a surface may lie behind what the light sees and still be lit, in world units.
+    pub bias: f32,
+    pub near: f32,
+    pub far: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

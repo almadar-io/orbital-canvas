@@ -631,11 +631,21 @@ pub(super) fn lights(
                 .ok_or_else(|| bad(&p_path, "must be an object"))?;
             check_keys(
                 p,
-                &["intensity", "color", "position", "distance", "decay"],
+                &["intensity", "color", "position", "distance", "decay", "castShadow", "shadowSize"],
                 &p_path,
             )?;
             let position = present(p, "position")
                 .ok_or_else(|| bad(&join(&p_path, "position"), "is required"))?;
+            let distance = opt_number(p, "distance", &p_path)?.map_or(0.0, |v| (v * place.cell) as f32);
+            let casts = opt_bool(p, "castShadow", &p_path)?.unwrap_or(false);
+            let size = opt_number(p, "shadowSize", &p_path)?;
+            if size.is_some_and(|v| !(64.0..=4096.0).contains(&v) || v.fract() != 0.0) {
+                return Err(bad(&join(&p_path, "shadowSize"), "must be a whole number from 64 to 4096"));
+            }
+            if casts && (size.is_none() || distance <= 0.0) {
+                return Err(bad(&p_path, "casts shadows, so it needs a shadowSize and a distance above 0"));
+            }
+            let cell = place.cell as f32;
             points.push(PointLight {
                 position: f32x3(
                     place
@@ -644,9 +654,14 @@ pub(super) fn lights(
                 ),
                 color: opt_rgb(p, "color", &p_path)?.unwrap_or([1.0; 3]),
                 intensity: opt_number(p, "intensity", &p_path)?.map_or(1.0, |v| v as f32),
-                distance: opt_number(p, "distance", &p_path)?
-                    .map_or(0.0, |v| (v * place.cell) as f32),
+                distance,
                 decay: opt_number(p, "decay", &p_path)?.map_or(2.0, |v| v as f32),
+                shadow: size.filter(|_| casts && shadows).map(|size| PointShadow {
+                    map_size: size as u32,
+                    bias: 0.015 * cell,
+                    near: 0.05 * cell,
+                    far: distance,
+                }),
             });
         }
     }

@@ -47,6 +47,8 @@ const ALPHA_TEST: f32 = 0.1;
 @group(0) @binding(7) var open_map: texture_2d<f32>;
 // how far from the camera the opaque scene lies, for what mirrors it; one texel without it
 @group(0) @binding(8) var far_map: texture_2d<f32>;
+// what each lamp with shadows sees: three of its six directions side by side, the other three below
+@group(0) @binding(9) var lamp_map: texture_depth_2d;
 @group(1) @binding(0) var<uniform> object: Object;
 @group(2) @binding(0) var color_map: texture_2d<f32>;
 @group(2) @binding(1) var color_sampler: sampler;
@@ -231,6 +233,18 @@ fn vs_shadow_points(in: PointIn) -> @builtin(position) vec4<f32> {
   return frame.light_view_proj * world_position(in.moved.xyz);
 }
 
+// the share of nine taps round `at` that nothing nearer than `depth` covers, each kept between `low` and `high`
+fn nine_taps(map: texture_depth_2d, at: vec2<f32>, texel: vec2<f32>, low: vec2<f32>, high: vec2<f32>, depth: f32) -> f32 {
+  var lit = 0.0;
+  for (var y = -1; y <= 1; y = y + 1) {
+    for (var x = -1; x <= 1; x = x + 1) {
+      let tap = clamp(at + vec2<f32>(f32(x), f32(y)) * texel, low, high);
+      lit = lit + textureSampleCompareLevel(map, shadow_sampler, tap, depth);
+    }
+  }
+  return lit / 9.0;
+}
+
 fn shadow_factor(coord: vec4<f32>) -> f32 {
   if (frame.shadow.w < 0.5) {
     return 1.0;
@@ -241,14 +255,47 @@ fn shadow_factor(coord: vec4<f32>) -> f32 {
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || depth > 1.0) {
     return 1.0;
   }
-  let texel = frame.shadow.z;
-  var lit = 0.0;
-  for (var y = -1; y <= 1; y = y + 1) {
-    for (var x = -1; x <= 1; x = x + 1) {
-      lit = lit + textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(f32(x), f32(y)) * texel, depth);
-    }
+  return nine_taps(shadow_map, uv, vec2<f32>(frame.shadow.z), vec2<f32>(0.0), vec2<f32>(1.0), depth);
+}
+
+// how much of point light `i` reaches `world`: the share of nine taps that its nearest thing does not cover
+fn lamp_visible(i: u32, world: vec3<f32>, n: vec3<f32>) -> f32 {
+  let lamp = frame.point_shadow[i];
+  if (lamp.x < 0.0) {
+    return 1.0;
   }
-  return lit / 9.0;
+  let d = world + n * lamp.y - frame.point_pos[i].xyz;
+  let a = abs(d);
+  // the axis it lies along most: the same six views as lamp_views in the renderer
+  var face = 0.0;
+  var forward = vec3<f32>(1.0, 0.0, 0.0);
+  var up = vec3<f32>(0.0, 1.0, 0.0);
+  if (a.y >= a.x && a.y >= a.z) {
+    face = 1.0;
+    forward = vec3<f32>(0.0, 1.0, 0.0);
+    up = vec3<f32>(0.0, 0.0, 1.0);
+  } else if (a.z > a.x) {
+    face = 2.0;
+    forward = vec3<f32>(0.0, 0.0, 1.0);
+  }
+  var row = lamp.x * 2.0;
+  if (dot(d, forward) < 0.0) {
+    forward = -forward;
+    row = row + 1.0;
+  }
+  let away = dot(d, forward);
+  if (away <= lamp.z || away >= lamp.w) {
+    return 1.0;
+  }
+  let right = cross(forward, up);
+  let seen = vec2<f32>(0.5 + 0.5 * dot(d, right) / away, 0.5 - 0.5 * dot(d, up) / away);
+  let size = vec2<f32>(textureDimensions(lamp_map));
+  let side = size.x / 3.0;
+  let near_side = away - lamp.y;
+  let depth = lamp.w / (lamp.w - lamp.z) * (1.0 - lamp.z / near_side);
+  // kept half a texel inside its own picture, whose neighbours show other directions
+  let corner = vec2<f32>(face, row) * side;
+  return nine_taps(lamp_map, (corner + seen * side) / size, 1.0 / size, (corner + 0.5) / size, (corner + side - 0.5) / size, depth);
 }
 
 fn f_schlick(f0: vec3<f32>, dot_vh: f32) -> vec3<f32> {
@@ -601,8 +648,12 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
       falloff = falloff * t * t;
     }
     let r = direct(s, n, v, to_light / max(distance, 1e-6), frame.point_color[i].rgb * falloff);
-    diffuse = diffuse + r.diffuse;
-    spec = spec + r.specular;
+    var visible = 1.0;
+    if ((flags & FLAG_RECEIVE_SHADOW) != 0u) {
+      visible = lamp_visible(i, in.world, n);
+    }
+    diffuse = diffuse + visible * r.diffuse;
+    spec = spec + visible * r.specular;
   }
   var alpha = base.a;
   let transmission = object.physical.x;

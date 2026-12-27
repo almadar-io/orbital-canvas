@@ -1,7 +1,7 @@
 use super::Renderer3D;
 use crate::gpu::drawable::{resolve, DrawableGpu};
 use crate::gpu::GpuHost;
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 use orbital_canvas_base::scene3d::geometry;
 use orbital_canvas_base::scene3d::model::*;
 use orbital_core_base::gpu::GpuAnswerer;
@@ -604,7 +604,7 @@ fn every_multisampled_target_is_only_a_render_attachment() {
 #[test]
 fn control_the_shadow_map_is_a_single_sample_texture_the_shader_reads() {
     let Some(mut r) = renderer() else { return };
-    let view = r.shadow_view(256);
+    let view = super::kept_depth(&r.device, &mut r.shadow_map, [256, 256], "scene3d shadow map");
     assert_eq!(view.texture().sample_count(), 1);
     assert!(view
         .texture()
@@ -1358,6 +1358,7 @@ fn lit_plane(material: Material, towards: [f32; 3]) -> Scene3D {
         position: towards,
         distance: 0.0,
         decay: 2.0,
+        shadow: None,
     }];
     s
 }
@@ -1935,4 +1936,73 @@ fn a_grade_and_a_lens_change_only_what_they_name() {
     };
     let (sharp, soft) = (edge(&seen(&mut r, &mut s, lens(11.0))), edge(&seen(&mut r, &mut s, lens(2.0))));
     assert!(soft > sharp + 2, "sharp {sharp} soft {soft}");
+}
+
+/// A wall seen from the front, a lamp before it at `lamp`, and a small block between the lamp and the wall's middle.
+fn wall_behind_a_block(lamp: [f32; 3], casts: bool) -> Scene3D {
+    let mut wall = instance(
+        geometry::plane(12.0, 12.0).unwrap(),
+        Mat4::IDENTITY,
+        Material::default(),
+    );
+    wall.receive_shadow = true;
+    let mut block = instance(
+        geometry::cuboid(0.4, 0.4, 0.4).unwrap(),
+        Mat4::from_translation(Vec3::from(lamp) * 0.5),
+        Material::default(),
+    );
+    block.cast_shadow = true;
+    let mut s = scene(vec![wall, block]);
+    s.shadows = true;
+    s.lights.points = vec![PointLight {
+        color: [1.0; 3],
+        intensity: 40.0,
+        position: lamp,
+        distance: 0.0,
+        decay: 2.0,
+        shadow: casts.then_some(PointShadow {
+            map_size: 256,
+            bias: 0.02,
+            near: 0.05,
+            far: 30.0,
+        }),
+    }];
+    s
+}
+
+#[test]
+fn a_lamp_with_shadows_leaves_the_wall_behind_a_block_dark() {
+    let Some(mut r) = renderer() else { return };
+    // beside the camera's line, so that the shadow falls next to the block that throws it
+    let lamp = [3.0, 0.0, 3.0];
+    let (with, without) = (
+        draw(&mut r, &wall_behind_a_block(lamp, true)),
+        draw(&mut r, &wall_behind_a_block(lamp, false)),
+    );
+    let middle = (SIZE / 2, SIZE / 2);
+    assert!(luma(pixel(&with, middle.0, middle.1)) < 10, "{:?}", pixel(&with, middle.0, middle.1));
+    assert!(luma(pixel(&without, middle.0, middle.1)) > 100);
+    let open = (SIZE / 2, SIZE / 8);
+    assert_eq!(pixel(&with, open.0, open.1), pixel(&without, open.0, open.1), "the open wall is lit as before");
+}
+
+#[test]
+fn a_lamp_throws_its_shadows_in_each_of_the_six_directions() {
+    let Some(mut r) = renderer() else { return };
+    for way in [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z] {
+        let turn = Mat4::from_quat(glam::Quat::from_rotation_arc(Vec3::NEG_Z, way));
+        let mut s = wall_behind_a_block([0.6, 0.4, 3.0], true);
+        for mesh in &mut s.meshes {
+            mesh.transform = (turn * Mat4::from_cols_array(&mesh.transform)).to_cols_array();
+        }
+        let turned = |p: [f32; 3]| turn.transform_point3(Vec3::from(p)).to_array();
+        s.lights.points[0].position = turned(s.lights.points[0].position);
+        // from the side, past the block
+        s.camera.eye = turned([-4.0, 0.0, 7.0]);
+        s.camera.up = turn.transform_vector3(Vec3::Y).to_array();
+        let dark = luma(pixel(&draw(&mut r, &s), SIZE / 2, SIZE / 2));
+        s.lights.points[0].shadow = None;
+        let lit = luma(pixel(&draw(&mut r, &s), SIZE / 2, SIZE / 2));
+        assert!(dark < 10 && lit > 100, "{way}: {dark} with shadows, {lit} without");
+    }
 }

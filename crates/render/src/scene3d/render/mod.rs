@@ -49,6 +49,7 @@ struct FrameUniform {
     clock: [f32; 4],
     fog_color: [f32; 4],
     fog_range: [f32; 4],
+    point_shadow: [[f32; 4]; MAX_POINTS],
 }
 
 #[repr(C)]
@@ -238,6 +239,8 @@ struct Draw {
     /// colour, detail and roughness.
     detail: [Option<(String, PictureKind)>; 5],
     cast_shadow: bool,
+    /// The views of lamps with shadows it stands in, one bit each.
+    lamps: u64,
     /// Where its bones start in the bone buffer, for a mesh its pose bends.
     bones: Option<u32>,
     moved: Option<Moved>,
@@ -319,7 +322,10 @@ pub struct Renderer3D {
     color_sampler: wgpu::Sampler,
     nearest_sampler: wgpu::Sampler,
     shadow_sampler: wgpu::Sampler,
-    shadow_map: Option<(u32, wgpu::TextureView)>,
+    shadow_map: Option<wgpu::TextureView>,
+    /// What the lamps with shadows see, and one frame uniform for each of their views.
+    lamp_map: Option<wgpu::TextureView>,
+    lamp_frames: Vec<wgpu::Buffer>,
     placeholder_shadow: wgpu::TextureView,
     white_map: wgpu::BindGroup,
     white: wgpu::Texture,
@@ -429,6 +435,17 @@ fn light_view_projection(position: Vec3, target: Vec3, extent: f32, near: f32, f
         * Mat4::look_at_rh(position, target, up)
 }
 
+/// The six views of a point light, as lamp_visible in lit.wgsl finds them: along +x, +y and +z, then against each.
+fn lamp_views(position: Vec3, near: f32, far: f32) -> [Mat4; 6] {
+    let ways = [(Vec3::X, Vec3::Y), (Vec3::Y, Vec3::Z), (Vec3::Z, Vec3::Y)];
+    let lens = Mat4::perspective_rh(std::f32::consts::FRAC_PI_2, 1.0, near, far);
+    std::array::from_fn(|i| {
+        let (forward, up) = ways[i % 3];
+        let forward = if i < 3 { forward } else { -forward };
+        lens * Mat4::look_to_rh(position, forward, up)
+    })
+}
+
 impl Renderer3D {
     pub fn new(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -444,16 +461,7 @@ impl Renderer3D {
             label: Some("scene3d frame"),
             entries: &[
                 uniform_entry(0, vertex_fragment, false, frame_size),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Depth,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
+                depth_entry(1),
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -466,6 +474,7 @@ impl Renderer3D {
                 transmission_sampler,
                 detail_entry(7),
                 detail_entry(8),
+                depth_entry(9),
             ],
         });
         let shadow_frame_layout =
@@ -735,6 +744,8 @@ impl Renderer3D {
             nearest_sampler,
             shadow_sampler,
             shadow_map: None,
+            lamp_map: None,
+            lamp_frames: Vec::new(),
             placeholder_shadow,
             white_map,
             white,
@@ -1214,17 +1225,6 @@ impl Renderer3D {
         });
     }
 
-    fn shadow_view(&mut self, size: u32) -> wgpu::TextureView {
-        if let Some((kept, view)) = &self.shadow_map {
-            if *kept == size {
-                return view.clone();
-            }
-        }
-        let view = depth_texture(&self.device, size, size, 1, true, "scene3d shadow map");
-        self.shadow_map = Some((size, view.clone()));
-        view
-    }
-
     /// Render `scene` into `target` (a texture of this renderer's device, usable as a render attachment), clearing it to
     /// the scene's background first. `samples` is the multisample count (1 or 4).
     pub fn render(
@@ -1291,24 +1291,16 @@ impl Renderer3D {
         Ok(Some(key))
     }
 
-    /// The depth of `draws` seen through the light matrix of `frame`.
+    /// The depth of each part's draws seen through the light matrix of its frame, in its square of `view` (left, top,
+    /// side) or over all of it.
     fn draw_depth(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
-        frame: &wgpu::Buffer,
-        draws: &[&Draw],
+        parts: &[(&wgpu::Buffer, Option<[u32; 3]>, Vec<&Draw>)],
         objects: &wgpu::BindGroup,
         bones: &wgpu::BindGroup,
     ) {
-        let frame_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("scene3d shadow frame"),
-            layout: &self.shadow_frame_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: frame.as_entire_binding(),
-            }],
-        });
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("scene3d shadow"),
             color_attachments: &[],
@@ -1323,25 +1315,39 @@ impl Renderer3D {
             timestamp_writes: crate::pass_times::pass("scene3d shadow").as_ref().map(crate::pass_times::Stamp::render),
             occlusion_query_set: None,
         });
-        pass.set_bind_group(0, &frame_group, &[]);
         pass.set_bind_group(2, &self.white_map, &[]);
-        for draw in draws {
-            let mesh = &self.meshes[&draw.mesh];
-            pass.set_pipeline(match draw.motion() {
-                Motion::Still => &self.shadow_pipeline,
-                Motion::Bones => &self.shadow_skinned_pipeline,
-                Motion::Copies => &self.shadow_copies_pipeline,
-                Motion::Points => &self.shadow_points_pipeline,
+        for (frame, square, draws) in parts {
+            let frame_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("scene3d shadow frame"),
+                layout: &self.shadow_frame_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: frame.as_entire_binding(),
+                }],
             });
-            pass.set_bind_group(1, objects, &[(draw.slot as u64 * OBJECT_STRIDE) as u32]);
-            self.draw_geometry(&mut pass, mesh, draw, bones);
+            pass.set_bind_group(0, &frame_group, &[]);
+            if let Some([left, top, side]) = *square {
+                pass.set_viewport(left as f32, top as f32, side as f32, side as f32, 0.0, 1.0);
+                pass.set_scissor_rect(left, top, side, side);
+            }
+            for draw in draws {
+                let mesh = &self.meshes[&draw.mesh];
+                pass.set_pipeline(match draw.motion() {
+                    Motion::Still => &self.shadow_pipeline,
+                    Motion::Bones => &self.shadow_skinned_pipeline,
+                    Motion::Copies => &self.shadow_copies_pipeline,
+                    Motion::Points => &self.shadow_points_pipeline,
+                });
+                pass.set_bind_group(1, objects, &[(draw.slot as u64 * OBJECT_STRIDE) as u32]);
+                self.draw_geometry(&mut pass, mesh, draw, bones);
+            }
         }
     }
 
     fn frame_group(
         &self,
         uniform: &wgpu::Buffer,
-        shadow: &wgpu::TextureView,
+        [shadow, lamps]: [&wgpu::TextureView; 2],
         environment: Option<&SurroundingsKey>,
         transmission: &wgpu::TextureView,
         open: &wgpu::TextureView,
@@ -1387,6 +1393,10 @@ impl Renderer3D {
                 wgpu::BindGroupEntry {
                     binding: 8,
                     resource: wgpu::BindingResource::TextureView(far),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::TextureView(lamps),
                 },
             ],
         }))
@@ -1527,6 +1537,7 @@ impl Renderer3D {
             clock: [scene.time, 0.0, 0.0, 0.0],
             fog_color: scene.fog.map_or([0.0; 4], |f| color3(f.color, 1.0, 1.0)),
             fog_range: scene.fog.map_or([0.0; 4], |f| [f.near, f.far, 0.0, 0.0]),
+            point_shadow: [[-1.0, 0.0, 0.0, 0.0]; MAX_POINTS],
         };
         if let Some(light) = scene.lights.directional {
             let to_light =
@@ -1540,6 +1551,24 @@ impl Renderer3D {
         for (i, p) in scene.lights.points.iter().enumerate() {
             frame.point_pos[i] = [p.position[0], p.position[1], p.position[2], p.distance];
             frame.point_color[i] = color3(p.color, p.intensity, p.decay);
+        }
+        // each lamp with shadows: its six views and the side of their pictures, all lamps sharing the widest
+        let mut lamps: Vec<[Mat4; 6]> = Vec::new();
+        let mut lamp_side = 1;
+        for (i, p) in scene.lights.points.iter().enumerate() {
+            let Some(s) = p.shadow.filter(|_| scene.shadows) else {
+                continue;
+            };
+            frame.point_shadow[i] = [lamps.len() as f32, s.bias, s.near, s.far];
+            lamps.push(lamp_views(Vec3::from(p.position), s.near, s.far));
+            lamp_side = lamp_side.max(s.map_size);
+        }
+        let widest = self.device.limits().max_texture_dimension_2d;
+        if lamp_side * 3 > widest || lamp_side * 2 * lamps.len() as u32 > widest {
+            return Err(Render3DError::Invalid(format!(
+                "{} point lights with shadows of {lamp_side} texels need more than this card's {widest}; lower shadowSize",
+                lamps.len()
+            )));
         }
         self.queue
             .write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame));
@@ -1639,7 +1668,7 @@ impl Renderer3D {
             if m.flat_shading {
                 flags |= FLAG_FLAT;
             }
-            if instance.receive_shadow && shadow.is_some() {
+            if instance.receive_shadow && (shadow.is_some() || !lamps.is_empty()) {
                 flags |= FLAG_RECEIVE_SHADOW;
             }
             if m.map.is_some() {
@@ -1907,6 +1936,12 @@ impl Renderer3D {
                     && glow_tile.is_none()
                     && shadow.is_some()
                     && within(&light_view_proj),
+                lamps: if instance.cast_shadow && glow_tile.is_none() && !m.is_transparent() {
+                    let views = lamps.iter().flatten().enumerate();
+                    views.fold(0, |bits, (i, view)| bits | (u64::from(within(view)) << i))
+                } else {
+                    0
+                },
                 bones: bone_offset,
                 moved,
                 seen: within(&view_proj),
@@ -1960,7 +1995,8 @@ impl Renderer3D {
         // Shadow pass.
         let shadow_view = match shadow {
             Some((_, s)) => {
-                let view = self.shadow_view(s.map_size.max(1));
+                let side = s.map_size.max(1);
+                let view = kept_depth(&self.device, &mut self.shadow_map, [side, side], "scene3d shadow map");
                 let casts: Vec<&Draw> = draws
                     .iter()
                     .filter(|d| d.cast_shadow && !d.transparent)
@@ -1968,14 +2004,44 @@ impl Renderer3D {
                 self.draw_depth(
                     encoder,
                     &view,
-                    &self.frame_buffer,
-                    &casts,
+                    &[(&self.frame_buffer, None, casts)],
                     &object_group,
                     &bones_group,
                 );
                 view
             }
             None => self.placeholder_shadow.clone(),
+        };
+        let lamp_view = if lamps.is_empty() {
+            self.placeholder_shadow.clone()
+        } else {
+            let size = [lamp_side * 3, lamp_side * 2 * lamps.len() as u32];
+            let view = kept_depth(&self.device, &mut self.lamp_map, size, "scene3d lamp map");
+            while self.lamp_frames.len() < lamps.len() * 6 {
+                self.lamp_frames.push(self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("scene3d lamp frame"),
+                    size: std::mem::size_of::<FrameUniform>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
+            }
+            let parts: Vec<_> = lamps
+                .iter()
+                .flatten()
+                .zip(&self.lamp_frames)
+                .enumerate()
+                .map(|(i, (seen, buffer))| {
+                    // the whole frame copied: naming its fields in a closure crashes rustc 1.93
+                    let mut lamp_frame = frame;
+                    lamp_frame.light_view_proj = seen.to_cols_array_2d();
+                    self.queue.write_buffer(buffer, 0, bytemuck::bytes_of(&lamp_frame));
+                    let (column, row) = (i as u32 % 3, i as u32 / 3);
+                    let casts = draws.iter().filter(|d| d.lamps & (1 << i) != 0).collect();
+                    (buffer, Some([column * lamp_side, row * lamp_side, lamp_side]), casts)
+                })
+                .collect();
+            self.draw_depth(encoder, &view, &parts, &object_group, &bones_group);
+            view
         };
 
         let occlusion = scene.post.and_then(|p| p.occlusion).filter(|_| reads_depth);
@@ -2001,8 +2067,7 @@ impl Renderer3D {
             self.draw_depth(
                 encoder,
                 &depth,
-                &self.eye_frame_buffer,
-                &near,
+                &[(&self.eye_frame_buffer, None, near)],
                 &object_group,
                 &bones_group,
             );
@@ -2021,8 +2086,7 @@ impl Renderer3D {
                 self.draw_depth(
                     encoder,
                     &behind,
-                    &self.eye_frame_buffer,
-                    &without,
+                    &[(&self.eye_frame_buffer, None, without)],
                     &object_group,
                     &bones_group,
                 );
@@ -2210,7 +2274,7 @@ impl Renderer3D {
         let transmission_view = if transmissive {
             let opaque_group = self.frame_group(
                 &self.linear_frame_buffer,
-                &shadow_view,
+                [&shadow_view, &lamp_view],
                 with_environment.as_ref().map(|(key, _)| key),
                 self.transmission.placeholder_view(),
                 &self.all_open,
@@ -2251,7 +2315,7 @@ impl Renderer3D {
             if !back_faces.is_empty() {
                 let back_group = self.frame_group(
                     &self.linear_frame_buffer,
-                    &shadow_view,
+                    [&shadow_view, &lamp_view],
                     with_environment.as_ref().map(|(key, _)| key),
                     &self.transmission.opaque_view()?,
                     &self.all_open,
@@ -2284,7 +2348,7 @@ impl Renderer3D {
         };
         let frame_group = self.frame_group(
             &self.frame_buffer,
-            &shadow_view,
+            [&shadow_view, &lamp_view],
             with_environment.as_ref().map(|(key, _)| key),
             transmission_view
                 .as_ref()
@@ -2598,6 +2662,35 @@ fn upload_rgba(
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
         },
     )
+}
+
+/// The kept depth picture, made anew only when its size changes.
+fn kept_depth(
+    device: &wgpu::Device,
+    kept: &mut Option<wgpu::TextureView>,
+    [width, height]: [u32; 2],
+    label: &str,
+) -> wgpu::TextureView {
+    if let Some(view) = kept
+        .as_ref()
+        .filter(|v| (v.texture().width(), v.texture().height()) == (width, height))
+    {
+        return view.clone();
+    }
+    let view = depth_texture(device, width, height, 1, true, label);
+    *kept = Some(view.clone());
+    view
+}
+
+fn depth_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Depth,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        ..detail_entry(binding)
+    }
 }
 
 fn detail_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
