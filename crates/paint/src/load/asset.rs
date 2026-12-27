@@ -121,16 +121,20 @@ fn dims() -> &'static RwLock<HashMap<String, Option<(u32, u32)>>> {
 }
 
 thread_local! {
-    static ASKED: std::cell::RefCell<Vec<Vec<String>>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Each open scope's assets with the place each was first asked in: a crowded scene asks for the same few hundred
+    /// textures over and over in one picture.
+    static ASKED: std::cell::RefCell<Vec<HashMap<String, usize>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Run `f` and answer the assets it asked for, in order and once each: every [`ensure_asset`] made while it runs, and
 /// every [`note_asked`] (a kept output replayed instead of walked). Scopes nest: an ask is noted in each open one.
 pub fn record_asked<R>(f: impl FnOnce() -> R) -> (R, Vec<String>) {
-    ASKED.with(|scopes| scopes.borrow_mut().push(Vec::new()));
+    ASKED.with(|scopes| scopes.borrow_mut().push(HashMap::new()));
     let result = f();
     let asked = ASKED.with(|scopes| scopes.borrow_mut().pop().unwrap_or_default());
-    (result, asked)
+    let mut asked: Vec<(String, usize)> = asked.into_iter().collect();
+    asked.sort_unstable_by_key(|(_, place)| *place);
+    (result, asked.into_iter().map(|(url, _)| url).collect())
 }
 
 /// Note `urls` as asked for in every open [`record_asked`] scope, as walking their drawable again would.
@@ -141,8 +145,9 @@ pub fn note_asked(urls: &[String]) {
 fn note(url: &str) {
     ASKED.with(|scopes| {
         for scope in scopes.borrow_mut().iter_mut() {
-            if !scope.iter().any(|u| u == url) {
-                scope.push(url.to_string());
+            if !scope.contains_key(url) {
+                let place = scope.len();
+                scope.insert(url.to_string(), place);
             }
         }
     });
@@ -647,6 +652,26 @@ mod tests {
     }
 
     /// ensure_asset is idempotent: a second call does not re-schedule or panic.
+    #[test]
+    fn asked_assets_come_back_once_each_in_the_order_first_asked_for_every_open_scope() {
+        let url = |n: usize| format!("data:text/plain,asked-{n}");
+        let ((_, inner), outer) = record_asked(|| {
+            ensure_asset(&url(9));
+            let inner = record_asked(|| {
+                (0..40).rev().for_each(|n| ensure_asset(&url(n)));
+                note_asked(&[url(3), url(41)]);
+            });
+            ensure_asset(&url(42));
+            inner
+        });
+        let expected: Vec<String> = (0..40).rev().chain([41]).map(url).collect();
+        assert_eq!(inner, expected);
+        let mut whole = vec![url(9)];
+        whole.extend(expected.into_iter().filter(|u| *u != url(9)));
+        whole.push(url(42));
+        assert_eq!(outer, whole);
+    }
+
     #[test]
     fn ensure_asset_is_idempotent() {
         let url = "file:///nonexistent/orbital-canvas/nope.png";
