@@ -101,13 +101,14 @@ impl Walk<'_> {
         };
         let opacity =
             opt_number(f, "opacity", path)?.unwrap_or(1.0) * material_opacity * group_opacity;
-        let material = material(
+        let mut material = material(
             material_fields,
             &join(path, "material"),
             opacity,
             self.theme,
             self.epoch_ms,
         )?;
+        material.skin *= place.cell as f32;
         self.animated |= material.reads_clock();
         let transform = parent * DMat4::from_translation(world);
         let outline = outline(f, path, self.theme)?;
@@ -306,6 +307,14 @@ impl Walk<'_> {
                 .map(|(name, weight)| Ok((name.as_str(), number(weight, &join(&shapes_path, name))? as f32)))
                 .collect::<Result<_, CanvasSceneError>>()?,
         };
+        let skin_path = join(path, "skin");
+        let mut skin = match opt_object(f, "skin", path)? {
+            None => Vec::new(),
+            Some(named) => named
+                .keys()
+                .map(|name| Ok((name.as_str(), above_zero(named, name, &skin_path)?.unwrap_or(0.0), false)))
+                .collect::<Result<_, CanvasSceneError>>()?,
+        };
         let tint = opt_rgb(f, "tint", path)?.unwrap_or([1.0; 3]);
         let bones = bone_source(f, path)?;
         let copies = copy_source(f, path)?.map(|c| Box::new(CopySource { whole: true, ..c }));
@@ -410,10 +419,19 @@ impl Walk<'_> {
             for (channel, tint) in instance.material.color.iter_mut().zip(tint) {
                 *channel *= tint;
             }
+            for (name, reach, found) in &mut skin {
+                if instance.material.name.as_deref() == Some(*name) {
+                    instance.material.skin = *reach * place.cell as f32;
+                    *found = true;
+                }
+            }
             instance.id = self.pick_id.clone();
             instance.bones = bones;
             instance.copies = copies.clone();
             self.meshes.push(instance);
+        }
+        if let Some((name, ..)) = skin.iter().find(|(.., found)| !found) {
+            return Err(bad(&skin_path, format!("{url} has no material `{name}`")));
         }
         for Carried { bone, items, path } in carries {
             let at = nodes

@@ -22,7 +22,7 @@ struct Frame {
   // the camera's world-space right and up axes, for billboards
   camera_right: vec4<f32>,
   camera_up: vec4<f32>,
-  // x: seconds on the canvas clock
+  // x: seconds on the canvas clock, y: how deep the directional light's shadow picture reaches
   clock: vec4<f32>,
   // rgb: linear fog colour, w: 1 when the scene has fog
   fog_color: vec4<f32>,

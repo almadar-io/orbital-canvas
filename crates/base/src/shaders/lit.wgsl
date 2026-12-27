@@ -245,6 +245,36 @@ fn nine_taps(map: texture_depth_2d, at: vec2<f32>, texel: vec2<f32>, low: vec2<f
   return lit / 9.0;
 }
 
+// how much red, green and blue come out after going `inside` far through skin that lets red travel `reach`
+fn passed(inside: f32, reach: f32) -> vec3<f32> {
+  let k = vec3<f32>(max(inside, 0.0) / reach) / vec3<f32>(1.0, 0.36, 0.2);
+  return exp(-k * k);
+}
+
+// what of a light gets through the matter before a place `away` from it, over the same nine taps; `near` 0: the depths lie evenly
+fn nine_passed(map: texture_depth_2d, at: vec2<f32>, texel: vec2<f32>, low: vec2<f32>, high: vec2<f32>, away: f32, near: f32, far: f32, reach: f32) -> vec3<f32> {
+  var sum = vec3<f32>(0.0);
+  for (var y = -1; y <= 1; y = y + 1) {
+    for (var x = -1; x <= 1; x = x + 1) {
+      let tap = clamp(at + vec2<f32>(f32(x), f32(y)) * texel, low, high);
+      let z = textureLoad(map, min(vec2<i32>(tap / texel), vec2<i32>(textureDimensions(map)) - 1), 0);
+      let first = select(z * far, near * far / max(far - z * (far - near), 1e-6), near > 0.0);
+      sum = sum + passed(away - first, reach);
+    }
+  }
+  return sum / 9.0;
+}
+
+fn shadow_passed(world: vec3<f32>, reach: f32) -> vec3<f32> {
+  let coord = frame.light_view_proj * vec4<f32>(world, 1.0);
+  let ndc = coord.xyz / coord.w;
+  let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+  if (frame.shadow.w < 0.5 || any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || ndc.z > 1.0) {
+    return vec3<f32>(0.0);
+  }
+  return nine_passed(shadow_map, uv, vec2<f32>(frame.shadow.z), vec2<f32>(0.0), vec2<f32>(1.0), ndc.z * frame.clock.y, 0.0, frame.clock.y, reach);
+}
+
 fn shadow_factor(coord: vec4<f32>) -> f32 {
   if (frame.shadow.w < 0.5) {
     return 1.0;
@@ -258,13 +288,23 @@ fn shadow_factor(coord: vec4<f32>) -> f32 {
   return nine_taps(shadow_map, uv, vec2<f32>(frame.shadow.z), vec2<f32>(0.0), vec2<f32>(1.0), depth);
 }
 
-// how much of point light `i` reaches `world`: the share of nine taps that its nearest thing does not cover
-fn lamp_visible(i: u32, world: vec3<f32>, n: vec3<f32>) -> f32 {
+// where a place lies in what a lamp sees: its spot in the lamp map and how far it is along that view
+struct Spot {
+  known: bool,
+  at: vec2<f32>,
+  low: vec2<f32>,
+  high: vec2<f32>,
+  texel: vec2<f32>,
+  away: f32,
+};
+
+fn lamp_spot(i: u32, world: vec3<f32>) -> Spot {
+  var spot: Spot;
   let lamp = frame.point_shadow[i];
   if (lamp.x < 0.0) {
-    return 1.0;
+    return spot;
   }
-  let d = world + n * lamp.y - frame.point_pos[i].xyz;
+  let d = world - frame.point_pos[i].xyz;
   let a = abs(d);
   // the axis it lies along most: the same six views as lamp_views in the renderer
   var face = 0.0;
@@ -285,17 +325,41 @@ fn lamp_visible(i: u32, world: vec3<f32>, n: vec3<f32>) -> f32 {
   }
   let away = dot(d, forward);
   if (away <= lamp.z || away >= lamp.w) {
-    return 1.0;
+    return spot;
   }
   let right = cross(forward, up);
   let seen = vec2<f32>(0.5 + 0.5 * dot(d, right) / away, 0.5 - 0.5 * dot(d, up) / away);
   let size = vec2<f32>(textureDimensions(lamp_map));
   let side = size.x / 3.0;
-  let near_side = away - lamp.y;
-  let depth = lamp.w / (lamp.w - lamp.z) * (1.0 - lamp.z / near_side);
   // kept half a texel inside its own picture, whose neighbours show other directions
   let corner = vec2<f32>(face, row) * side;
-  return nine_taps(lamp_map, (corner + seen * side) / size, 1.0 / size, (corner + 0.5) / size, (corner + side - 0.5) / size, depth);
+  spot.known = true;
+  spot.at = (corner + seen * side) / size;
+  spot.low = (corner + 0.5) / size;
+  spot.high = (corner + side - 0.5) / size;
+  spot.texel = 1.0 / size;
+  spot.away = away;
+  return spot;
+}
+
+// how much of point light `i` reaches `world`: the share of nine taps that its nearest thing does not cover
+fn lamp_visible(i: u32, world: vec3<f32>, n: vec3<f32>) -> f32 {
+  let lamp = frame.point_shadow[i];
+  let spot = lamp_spot(i, world + n * lamp.y);
+  if (!spot.known) {
+    return 1.0;
+  }
+  let depth = lamp.w / (lamp.w - lamp.z) * (1.0 - lamp.z / (spot.away - lamp.y));
+  return nine_taps(lamp_map, spot.at, spot.texel, spot.low, spot.high, depth);
+}
+
+fn lamp_passed(i: u32, world: vec3<f32>, reach: f32) -> vec3<f32> {
+  let lamp = frame.point_shadow[i];
+  let spot = lamp_spot(i, world);
+  if (!spot.known) {
+    return vec3<f32>(0.0);
+  }
+  return nine_passed(lamp_map, spot.at, spot.texel, spot.low, spot.high, spot.away, lamp.z, lamp.w, reach);
 }
 
 fn f_schlick(f0: vec3<f32>, dot_vh: f32) -> vec3<f32> {
@@ -321,6 +385,8 @@ struct Surface {
   specular: vec3<f32>,
   roughness: f32,
   toon: bool,
+  // how far round the edge of the light skin still glows, per colour; 0 for any other surface
+  wrap: vec3<f32>,
 };
 
 struct Reflected {
@@ -344,7 +410,7 @@ fn direct(s: Surface, n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, radiance: vec3<f
   let dot_nh = clamp(dot(n, h), 0.0, 1.0);
   let dot_vh = clamp(dot(v, h), 0.0, 1.0);
   let alpha = s.roughness * s.roughness;
-  out.diffuse = irradiance * s.diffuse / PI;
+  out.diffuse = radiance * clamp((dot(n, l) + s.wrap) / ((1.0 + s.wrap) * (1.0 + s.wrap)), vec3<f32>(0.0), vec3<f32>(1.0)) * s.diffuse / PI;
   out.specular = irradiance * f_schlick(s.specular, dot_vh) * v_ggx_smith_correlated(alpha, dot_nl, dot_nv) * d_ggx(alpha, dot_nh);
   return out;
 }
@@ -521,6 +587,7 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
   let face = cross(dpdx(in.world), dpdy(in.world));
   let across = dpdx(in.world);
   let down = dpdy(in.world);
+  let bend = length(fwidth(normalize(in.normal))) / max(length(fwidth(in.world)), 1e-6);
   let uv_across = dpdx(in.uv);
   let uv_down = dpdy(in.uv);
   let normal_texel = textureSample(normal_map, color_sampler, in.uv).xyz;
@@ -600,6 +667,9 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
   if (s.toon) {
     s.diffuse = base.rgb;
   }
+  let reach = select(0.0, object.custom_a.y, kind == 1u);
+  // the sharper the surface bends, the further round it light comes out again
+  s.wrap = min(reach * bend * vec3<f32>(1.0, 0.36, 0.2), vec3<f32>(0.6));
 
   var diffuse = vec3<f32>(0.0);
   var spec = vec3<f32>(0.0);
@@ -627,11 +697,16 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
 
   if (frame.dir_to_light.w > 0.5) {
     var visible = 1.0;
+    var within = vec3<f32>(0.0);
+    let l = normalize(frame.dir_to_light.xyz);
     if ((flags & FLAG_RECEIVE_SHADOW) != 0u) {
       visible = shadow_factor(in.shadow_coord);
+      if (reach > 0.0) {
+        within = shadow_passed(in.world, reach);
+      }
     }
-    let r = direct(s, n, v, normalize(frame.dir_to_light.xyz), frame.dir_color.rgb);
-    diffuse = diffuse + visible * r.diffuse;
+    let r = direct(s, n, v, l, frame.dir_color.rgb);
+    diffuse = diffuse + max(vec3<f32>(visible), within) * r.diffuse + within * clamp(-dot(n, l), 0.0, 1.0) * frame.dir_color.rgb * s.diffuse / PI;
     spec = spec + visible * r.specular;
   }
   let count = u32(frame.options.x);
@@ -647,12 +722,18 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
       let t = clamp(1.0 - q * q * q * q, 0.0, 1.0);
       falloff = falloff * t * t;
     }
-    let r = direct(s, n, v, to_light / max(distance, 1e-6), frame.point_color[i].rgb * falloff);
+    let l = to_light / max(distance, 1e-6);
+    let radiance = frame.point_color[i].rgb * falloff;
+    let r = direct(s, n, v, l, radiance);
     var visible = 1.0;
+    var within = vec3<f32>(0.0);
     if ((flags & FLAG_RECEIVE_SHADOW) != 0u) {
       visible = lamp_visible(i, in.world, n);
+      if (reach > 0.0) {
+        within = lamp_passed(i, in.world, reach);
+      }
     }
-    diffuse = diffuse + visible * r.diffuse;
+    diffuse = diffuse + max(vec3<f32>(visible), within) * r.diffuse + within * clamp(-dot(n, l), 0.0, 1.0) * radiance * s.diffuse / PI;
     spec = spec + visible * r.specular;
   }
   var alpha = base.a;

@@ -2006,3 +2006,57 @@ fn a_lamp_throws_its_shadows_in_each_of_the_six_directions() {
         assert!(dark < 10 && lit > 100, "{way}: {dark} with shadows, {lit} without");
     }
 }
+
+#[test]
+fn skin_takes_the_light_round_its_edge_red_the_furthest() {
+    let Some(mut r) = renderer() else { return };
+    let mut ball = |skin: f32| {
+        let mut s = scene(vec![instance(
+            geometry::sphere(2.0, 64, 48).unwrap(),
+            Mat4::IDENTITY,
+            Material { skin, ..Material::default() },
+        )]);
+        s.lights.points = vec![PointLight {
+            color: [1.0; 3],
+            intensity: 400.0,
+            position: [10.0, 0.0, 0.0],
+            distance: 0.0,
+            decay: 2.0,
+            shadow: None,
+        }];
+        // just past the middle, where the ball turns away from the light
+        pixel(&draw(&mut r, &s), SIZE / 2 - SIZE / 32, SIZE / 2)
+    };
+    let (hard, soft) = (ball(0.0), ball(1.0));
+    assert_eq!(luma(hard), 0, "without skin that side is dark: {hard:?}");
+    assert!(soft[0] > 20 && soft[0] > soft[2] + 10, "{soft:?}");
+}
+
+#[test]
+fn a_thin_ear_glows_red_with_the_light_behind_it_and_a_thick_head_does_not() {
+    let Some(mut r) = renderer() else { return };
+    let mut seen = |thick: f32, skin: f32| {
+        let mut slab = instance(
+            geometry::cuboid(4.0, 4.0, thick).unwrap(),
+            Mat4::IDENTITY,
+            Material { skin, ..Material::default() },
+        );
+        slab.cast_shadow = true;
+        slab.receive_shadow = true;
+        let mut s = scene(vec![slab]);
+        s.shadows = true;
+        s.lights.points = vec![PointLight {
+            color: [1.0; 3],
+            intensity: 60.0,
+            position: [0.0, 0.0, -3.0],
+            distance: 0.0,
+            decay: 2.0,
+            shadow: Some(PointShadow { map_size: 512, bias: 0.02, near: 0.05, far: 30.0 }),
+        }];
+        pixel(&draw(&mut r, &s), SIZE / 2, SIZE / 2)
+    };
+    let ear = seen(0.1, 0.2);
+    assert!(ear[0] > 60 && ear[0] > ear[2] + 30, "{ear:?}");
+    assert!(luma(seen(1.5, 0.2)) < 6, "the light does not get through");
+    assert!(luma(seen(0.1, 0.0)) < 6, "what is not skin lets none through");
+}

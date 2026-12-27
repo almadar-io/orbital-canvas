@@ -1213,6 +1213,8 @@ fn read_material(
         shader: None,
         fog: true,
         mirrors: 0.0,
+        skin: 0.0,
+        name: m.name().map(str::to_owned),
     })
 }
 

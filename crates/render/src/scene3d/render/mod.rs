@@ -1547,6 +1547,7 @@ impl Renderer3D {
         }
         if let Some((_, s)) = shadow {
             frame.shadow = [s.bias, s.normal_bias, 1.0 / s.map_size.max(1) as f32, 1.0];
+            frame.clock[1] = s.far - s.near;
         }
         for (i, p) in scene.lights.points.iter().enumerate() {
             frame.point_pos[i] = [p.position[0], p.position[1], p.position[2], p.distance];
@@ -1769,7 +1770,7 @@ impl Renderer3D {
                 ],
                 quad: glow_tile.map_or([0.0, 0.0, 1.0, 1.0], |(rect, _)| rect),
                 uv_rect: glow_tile.map_or([0.0, 0.0, 1.0, 1.0], |(_, uv)| uv),
-                custom_a: surface.map_or([mirrors, 0.0, 0.0, 0.0], |s| s.a),
+                custom_a: surface.map_or([mirrors, m.skin, 0.0, 0.0], |s| s.a),
                 custom_b: surface.map_or([0.0; 4], |s| s.b),
                 lay: [
                     m.lay.map_or(0.0, |l| l.tile),

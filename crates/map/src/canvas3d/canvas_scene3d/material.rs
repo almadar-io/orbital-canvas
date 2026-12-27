@@ -67,6 +67,7 @@ pub(super) fn material(
             "vary",
             "over",
             "mirrors",
+            "skin",
         ],
         MaterialKind::Shader => &[
             "kind",
@@ -211,6 +212,8 @@ pub(super) fn material(
         shader,
         fog: opt_bool(m, "fog", path)?.unwrap_or(true),
         mirrors: share(m, "mirrors", path)?.unwrap_or(0.0),
+        skin: above_zero(m, "skin", path)?.unwrap_or(0.0),
+        name: None,
     })
 }
 
@@ -223,7 +226,7 @@ fn picture(m: &Fields, key: &str, path: &str) -> Result<Option<String>, CanvasSc
     }
 }
 
-fn above_zero(m: &Fields, key: &str, path: &str) -> Result<Option<f32>, CanvasSceneError> {
+pub(super) fn above_zero(m: &Fields, key: &str, path: &str) -> Result<Option<f32>, CanvasSceneError> {
     match opt_number(m, key, path)? {
         Some(v) if v <= 0.0 => Err(bad(&join(path, key), "must be above 0")),
         v => Ok(v.map(|v| v as f32)),

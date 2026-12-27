@@ -518,6 +518,13 @@ pub struct Material {
     /// How much of the opaque scene a [`MaterialKind::Standard`] surface mirrors where the view shows it, 0 none.
     #[serde(default)]
     pub mirrors: f32,
+    /// How far red light travels inside a [`MaterialKind::Standard`] surface before it comes out again, in world units;
+    /// green and blue get less far. 0 is a surface that light does not enter.
+    #[serde(default)]
+    pub skin: f32,
+    /// What a model calls it.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 fn in_the_fog() -> bool {
@@ -547,6 +554,8 @@ impl Default for Material {
             shader: None,
             fog: true,
             mirrors: 0.0,
+            skin: 0.0,
+            name: None,
         }
     }
 }

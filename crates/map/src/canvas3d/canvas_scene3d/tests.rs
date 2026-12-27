@@ -349,6 +349,8 @@ fn a_material_with_every_field_maps_each_one() {
             shader: None,
             fog: true,
             mirrors: 0.0,
+            skin: 0.0,
+            name: None,
         }
     );
     assert!(!mesh.cast_shadow);
@@ -835,6 +837,20 @@ fn a_tint_colours_one_copy_of_a_model_and_leaves_the_others_and_their_mesh_alone
     assert_eq!(tinted.mesh.key(), plain.mesh.key(), "one mesh on the device");
     let refused = scene(model_sprite(url, json!({"tint": "nope"})));
     assert!(message(refused).starts_with("drawables[0].tint"));
+}
+
+#[test]
+fn a_model_lets_light_into_the_material_its_line_names_and_no_other_name() {
+    use orbital_canvas_paint::scene3d::gltf::fixtures::{rig, rig_material};
+    let url = "test://canvas-scene3d/skin.glb";
+    let mut face = rig_material();
+    face["name"] = json!("face");
+    register_model(url, rig(face));
+    assert_eq!(scene(model_sprite(url, json!({}))).unwrap().meshes[0].material.skin, 0.0);
+    let skin = scene(model_sprite(url, json!({"skin": {"face": 0.25}}))).unwrap();
+    assert_eq!(skin.meshes[0].material.skin, 0.25);
+    assert!(message(scene(model_sprite(url, json!({"skin": {"hand": 0.25}})))).contains("has no material `hand`"));
+    assert!(message(scene(model_sprite(url, json!({"skin": {"face": 0}})))).starts_with("drawables[0].skin.face"));
 }
 
 #[test]
