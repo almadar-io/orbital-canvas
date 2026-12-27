@@ -509,7 +509,7 @@ fn direct_hair(s: Surface, v: vec3<f32>, l: vec3<f32>, radiance: vec3<f32>) -> R
   let facing = normalize(v_round + vec3<f32>(1e-5));
   let round = mix(clamp((dot(facing, l) + 1.0) / 4.0, 0.0, 1.0), 1.0 - abs(sin_l), 0.33);
   var out: Reflected;
-  out.diffuse = radiance * sqrt(color) * round * color / max(max(color.r, max(color.g, color.b)), 1e-4) / PI;
+  out.diffuse = radiance * sqrt(color) * round / PI;
   out.specular = radiance * (outer + through + inner);
   return out;
 }
