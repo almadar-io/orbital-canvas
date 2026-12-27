@@ -4748,6 +4748,21 @@ fn a_release_past_the_text_carries_the_nearest_index_of_the_text_that_holds_capt
 }
 
 #[test]
+fn a_pending_press_names_its_next_poll_and_nothing_else_does() {
+    let (mut r, _) = selectable_text_host();
+    assert_eq!(r.hold_due_ms(0.0), None, "control: nothing pressed");
+    r.input("touch-down", 10.0, 120.0, 0, None);
+    r.poll_hold(1000.0);
+    assert_eq!(r.hold_due_ms(1100.0), Some(HOLD_MS - 100.0));
+    r.poll_hold(1000.0 + HOLD_MS);
+    assert_eq!(r.hold_due_ms(2000.0), None, "fired: not until a write");
+    r.input("touch-up", 10.0, 120.0, 0, None);
+    r.input("touch-down", 10.0, 120.0, 0, None);
+    r.input("touch-up", 10.0, 120.0, 0, None);
+    assert_eq!(r.hold_due_ms(2000.0), None, "control: a released press");
+}
+
+#[test]
 fn a_long_press_on_a_hit_text_is_a_hold_with_its_index_and_a_shape_hold_has_none() {
     let (mut r, hit) = selectable_text_host();
     let y = hit.lines[0].top + 1.0;

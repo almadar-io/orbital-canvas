@@ -145,6 +145,15 @@ impl SceneHost {
         self.input_primary("long-press", x, y, 0, None)
     }
 
+    /// When a host with nothing written must call [`Self::poll_hold`] again, in ms from `now_ms` (that call's clock);
+    /// `None` not until a write: no press is pending.
+    pub fn hold_due_ms(&self, now_ms: f64) -> Option<f64> {
+        let (Some(hold), Some(_)) = (self.hold, self.touch_down) else {
+            return None;
+        };
+        Some(hold.since_ms.map_or(HOLD_MS, |since| (since + HOLD_MS - now_ms).max(0.0)))
+    }
+
     /// Forward an input event into the renderer's queue. Returns `true` always (event accepted).
     ///
     /// Events are drained at the start of each `render()` call. Callers that need to inspect
