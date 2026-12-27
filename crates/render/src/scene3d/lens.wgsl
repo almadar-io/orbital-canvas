@@ -136,36 +136,58 @@ fn hazed(uv: vec2<f32>) -> vec4<f32> {
   return vec4<f32>(scene.rgb * air.a + air.rgb * scene.a, scene.a);
 }
 
+fn graded(seen: vec4<f32>) -> vec4<f32> {
+  if (lens.grade.w < 0.5) {
+    return seen;
+  }
+  var c = max(seen.rgb * lens.grade.x, vec3<f32>(0.0));
+  let bright = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+  c = mix(vec3<f32>(bright), c, lens.grade.z);
+  c = pow(max(c, vec3<f32>(0.0)) / 0.18, vec3<f32>(lens.grade.y)) * 0.18;
+  return vec4<f32>(c * mix(lens.shade.rgb, lens.light.rgb, smoothstep(0.0, 0.5, bright)), seen.a);
+}
+
 @fragment
 fn fs_lens(@builtin(position) clip: vec4<f32>) -> @location(0) vec4<f32> {
+  return graded(hazed(clip.xy / vec2<f32>(textureDimensions(scene_map))));
+}
+
+struct Taken {
+  // the scene behind its haze
+  @location(0) seen: vec4<f32>,
+  // how far it lies
+  @location(1) far: vec4<f32>,
+};
+
+// what the blur reads at each of its taps, worked out once for every place
+@fragment
+fn fs_take(@builtin(position) clip: vec4<f32>) -> Taken {
+  let uv = clip.xy / vec2<f32>(textureDimensions(scene_map));
+  return Taken(hazed(uv), vec4<f32>(far_at(uv), 0.0, 0.0, 1.0));
+}
+
+// scene_map is what fs_take saw, air_map how far it lies
+@fragment
+fn fs_blur(@builtin(position) clip: vec4<f32>) -> @location(0) vec4<f32> {
   let size = vec2<f32>(textureDimensions(scene_map));
-  let uv = clip.xy / size;
-  var out = hazed(uv);
-  if (lens.focus.z > 0.0) {
-    let far = far_at(uv);
-    let own = blur_at(far);
-    var sum = out;
-    var weights = 1.0;
-    let start = 6.2831853 * fract(52.9829189 * fract(dot(clip.xy, vec2<f32>(0.06711056, 0.00583715))));
-    for (var i = 1; i <= 22; i++) {
-      let out_by = sqrt(f32(i) / 22.0) * lens.focus.z;
-      let angle = f32(i) * 2.3999632 + start;
-      let tap = uv + vec2<f32>(cos(angle), sin(angle)) * out_by / size;
-      let tap_far = far_at(tap);
-      // what lies behind spreads only as far as the place it spreads to is itself unsharp
-      let spread = select(blur_at(tap_far), min(blur_at(tap_far), own), tap_far > far);
-      let w = smoothstep(out_by - 1.0, out_by + 0.5, spread);
-      sum += w * hazed(tap);
+  let last = vec2<i32>(size) - 1;
+  let far = textureLoad(air_map, vec2<i32>(clip.xy), 0).r;
+  let own = blur_at(far);
+  var sum = textureLoad(scene_map, vec2<i32>(clip.xy), 0);
+  var weights = 1.0;
+  let start = 6.2831853 * fract(52.9829189 * fract(dot(clip.xy, vec2<f32>(0.06711056, 0.00583715))));
+  for (var i = 1; i <= 22; i++) {
+    let out_by = sqrt(f32(i) / 22.0) * lens.focus.z;
+    let angle = f32(i) * 2.3999632 + start;
+    let tap = clip.xy + vec2<f32>(cos(angle), sin(angle)) * out_by;
+    let tap_far = textureLoad(air_map, clamp(vec2<i32>(tap), vec2<i32>(0), last), 0).r;
+    // what lies behind spreads only as far as the place it spreads to is itself unsharp
+    let spread = select(blur_at(tap_far), min(blur_at(tap_far), own), tap_far > far);
+    let w = smoothstep(out_by - 1.0, out_by + 0.5, spread);
+    if (w > 0.0) {
+      sum += w * textureSampleLevel(scene_map, smooth_sampler, tap / size, 0.0);
       weights += w;
     }
-    out = sum / weights;
   }
-  if (lens.grade.w > 0.5) {
-    var c = max(out.rgb * lens.grade.x, vec3<f32>(0.0));
-    let bright = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
-    c = mix(vec3<f32>(bright), c, lens.grade.z);
-    c = pow(max(c, vec3<f32>(0.0)) / 0.18, vec3<f32>(lens.grade.y)) * 0.18;
-    out = vec4<f32>(c * mix(lens.shade.rgb, lens.light.rgb, smoothstep(0.0, 0.5, bright)), out.a);
-  }
-  return out;
+  return graded(sum / weights);
 }

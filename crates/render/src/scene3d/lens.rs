@@ -6,6 +6,7 @@ use glam::Mat4;
 use orbital_canvas_base::scene3d::model::PostSettings;
 
 const FORMAT: wgpu::TextureFormat = super::post::HDR_FORMAT;
+const FAR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -42,6 +43,8 @@ struct Targets {
     far: wgpu::TextureView,
     air: wgpu::TextureView,
     out: wgpu::TextureView,
+    /// What the blur reads: the scene behind its haze and how far it lies. Made for the first frame with a focus.
+    taken: Option<(wgpu::TextureView, wgpu::TextureView)>,
 }
 
 pub struct Lens {
@@ -49,6 +52,8 @@ pub struct Lens {
     far: wgpu::RenderPipeline,
     air: wgpu::RenderPipeline,
     lens: wgpu::RenderPipeline,
+    take: wgpu::RenderPipeline,
+    blur: wgpu::RenderPipeline,
     uniform: wgpu::Buffer,
     smooth: wgpu::Sampler,
     targets: Option<Targets>,
@@ -57,6 +62,21 @@ pub struct Lens {
 /// Whether a frame with these settings is seen through anything.
 pub fn wanted(post: &PostSettings) -> bool {
     post.air.is_some() || post.focus.is_some() || post.grade.is_some()
+}
+
+fn texture(device: &wgpu::Device, (width, height): (u32, u32), format: wgpu::TextureFormat) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("scene3d lens"),
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&Default::default())
 }
 
 impl Lens {
@@ -101,7 +121,7 @@ impl Lens {
             bind_group_layouts: &[&layout],
             push_constant_ranges: &[],
         });
-        let pipeline = |entry: &str| {
+        let pipeline = |entry: &str, targets: &[Option<wgpu::ColorTargetState>]| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("scene3d lens"),
                 layout: Some(&pipeline_layout),
@@ -114,7 +134,7 @@ impl Lens {
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
                     entry_point: Some(entry),
-                    targets: &[Some(FORMAT.into())],
+                    targets,
                     compilation_options: Default::default(),
                 }),
                 primitive: Default::default(),
@@ -125,9 +145,11 @@ impl Lens {
             })
         };
         Self {
-            far: pipeline("fs_far"),
-            air: pipeline("fs_air"),
-            lens: pipeline("fs_lens"),
+            far: pipeline("fs_far", &[Some(FORMAT.into())]),
+            air: pipeline("fs_air", &[Some(FORMAT.into())]),
+            lens: pipeline("fs_lens", &[Some(FORMAT.into())]),
+            take: pipeline("fs_take", &[Some(FORMAT.into()), Some(FAR_FORMAT.into())]),
+            blur: pipeline("fs_blur", &[Some(FORMAT.into())]),
             uniform: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("scene3d lens"),
                 size: std::mem::size_of::<Uniform>() as u64,
@@ -151,27 +173,14 @@ impl Lens {
         }
         self.targets.get_or_insert_with(|| {
             let half = (size.0.div_ceil(2).max(1), size.1.div_ceil(2).max(1));
-            let texture = |(width, height): (u32, u32), format| {
-                device
-                    .create_texture(&wgpu::TextureDescriptor {
-                        label: Some("scene3d lens"),
-                        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-                        mip_level_count: 1,
-                        sample_count: 1,
-                        dimension: wgpu::TextureDimension::D2,
-                        format,
-                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                            | wgpu::TextureUsages::TEXTURE_BINDING,
-                        view_formats: &[],
-                    })
-                    .create_view(&Default::default())
-            };
+            let texture = |size, format| texture(device, size, format);
             Targets {
                 size,
                 behind: texture(half, wgpu::TextureFormat::Depth32Float),
                 far: texture(half, FORMAT),
                 air: texture(half, FORMAT),
                 out: texture((size.0.max(1), size.1.max(1)), FORMAT),
+                taken: None,
             }
         })
     }
@@ -181,7 +190,13 @@ impl Lens {
         self.targets(device, size).behind.clone()
     }
 
-    pub fn see(&self, queue: &wgpu::Queue, sight: Sight, post: &PostSettings) {
+    pub fn see(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, sight: Sight, post: &PostSettings) {
+        if let Some(t) = &mut self.targets {
+            let size = (t.size.0.max(1), t.size.1.max(1));
+            t.taken = post.focus.filter(|f| f.blur > 0.0).map(|_| {
+                t.taken.take().unwrap_or_else(|| (texture(device, size, FORMAT), texture(device, size, FAR_FORMAT)))
+            });
+        }
         let air = post.air;
         let grade = post.grade;
         let [r, g, b, _] = sight.sun;
@@ -218,7 +233,7 @@ impl Lens {
         pipeline: &wgpu::RenderPipeline,
         [scene, depth, shadow, air]: [&wgpu::TextureView; 4],
         shadow_sampler: &wgpu::Sampler,
-        output: &wgpu::TextureView,
+        outputs: &[&wgpu::TextureView],
     ) {
         let view = |binding, view| wgpu::BindGroupEntry {
             binding,
@@ -243,17 +258,23 @@ impl Lens {
                 },
             ],
         });
+        let attachments: Vec<_> = outputs
+            .iter()
+            .map(|view| {
+                Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })
+            })
+            .collect();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("scene3d lens"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: output,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
+            color_attachments: &attachments,
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
@@ -272,7 +293,7 @@ impl Lens {
         white: &wgpu::TextureView,
     ) -> Option<wgpu::TextureView> {
         let t = self.targets.as_ref()?;
-        self.run(device, encoder, &self.far, [white, &t.behind, shadow.0, white], shadow.1, &t.far);
+        self.run(device, encoder, &self.far, [white, &t.behind, shadow.0, white], shadow.1, &[&t.far]);
         Some(t.far.clone())
     }
 
@@ -290,10 +311,15 @@ impl Lens {
     ) -> Option<wgpu::TextureView> {
         let t = self.targets.as_ref()?;
         if post.air.is_some() {
-            self.run(device, encoder, &self.air, [white, depth, shadow.0, white], shadow.1, &t.air);
+            self.run(device, encoder, &self.air, [white, depth, shadow.0, white], shadow.1, &[&t.air]);
         }
         let air = if post.air.is_some() { &t.air } else { white };
-        self.run(device, encoder, &self.lens, [scene, depth, shadow.0, air], shadow.1, &t.out);
+        if let Some((seen, far)) = &t.taken {
+            self.run(device, encoder, &self.take, [scene, depth, shadow.0, air], shadow.1, &[seen, far]);
+            self.run(device, encoder, &self.blur, [seen, depth, shadow.0, far], shadow.1, &[&t.out]);
+        } else {
+            self.run(device, encoder, &self.lens, [scene, depth, shadow.0, air], shadow.1, &[&t.out]);
+        }
         Some(t.out.clone())
     }
 }

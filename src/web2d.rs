@@ -2,6 +2,7 @@
 //! instruments, diagrams, game `canvas` in 2D) into an HTML `<canvas>`, with `SceneHost` keeping the layout, clock,
 //! taps, drags and pan/zoom exactly as native shells keep them.
 
+use crate::host::pictures::PicturesUnderWay;
 use crate::web3d::open_canvas;
 use crate::{AccessAction, KeyMods, SceneHost, SharedDeviceRenderer};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,6 +17,9 @@ pub struct WebSceneCanvas {
     host: SceneHost,
     webgpu: bool,
     probe: Option<FrameProbe>,
+    pictures: PicturesUnderWay,
+    /// The surface was laid out anew and shows nothing: the next picture does not wait its turn.
+    blank: bool,
 }
 
 /// One frame's costs while measured: the wait for the canvas texture, the encode and submit, and how long after
@@ -54,6 +58,8 @@ impl WebSceneCanvas {
             host,
             webgpu: opened.webgpu,
             probe: None,
+            pictures: PicturesUnderWay::default(),
+            blank: true,
         })
     }
 
@@ -92,6 +98,7 @@ impl WebSceneCanvas {
         self.config.width = (css_width.max(1.0) * pixel_ratio).round().max(1.0) as u32;
         self.config.height = (css_height.max(1.0) * pixel_ratio).round().max(1.0) as u32;
         self.surface.configure(&self.device, &self.config);
+        self.blank = true;
         self.host
             .set_surface(self.config.width, self.config.height, pixel_ratio)
     }
@@ -108,14 +115,14 @@ impl WebSceneCanvas {
         self.host.set_epoch_clock(epoch_ms);
         let landed = self.host.refresh_assets();
         let due = self.host.frame_due();
-        landed || due || self.renderer.materials_pending()
+        landed || due || self.pictures.owed() || self.renderer.materials_pending()
     }
 
     /// When the page must call [`Self::frame`] again with nothing written ([`SceneHost::again_ms`]); asked after
     /// the frame is drawn, since drawing can leave a pipeline or an asset outstanding.
     pub fn again(&mut self) -> Option<f64> {
         let wait = self.host.again_ms();
-        if self.renderer.materials_pending() {
+        if self.pictures.owed() || self.renderer.materials_pending() {
             Some(0.0)
         } else {
             wait
@@ -150,12 +157,20 @@ impl WebSceneCanvas {
         })
     }
 
+    /// Draws the frame, or keeps it for the next call while the card still draws the last one. WebGL reports no
+    /// finished picture by itself, so nothing waits there.
     pub fn render(&mut self) -> Result<(), String> {
-        let (surface, renderer, queue, probe) = (
+        if self.webgpu && !self.pictures.may_send() && !self.blank {
+            return Ok(());
+        }
+        self.blank = false;
+        let webgpu = self.webgpu;
+        let (surface, renderer, queue, probe, pictures) = (
             &self.surface,
             &mut self.renderer,
             &self.queue,
             &mut self.probe,
+            &mut self.pictures,
         );
         let drawn = self
             .host
@@ -165,6 +180,9 @@ impl WebSceneCanvas {
                 let acquired = start.map(|_| page_now());
                 let before = (renderer.targets_painted().0, renderer.materials_made());
                 renderer.render_packet_to_texture(packet, &frame.texture);
+                if webgpu {
+                    queue.on_submitted_work_done(pictures.sent());
+                }
                 if let (Some(p), Some(start), Some(acquired)) = (probe.as_mut(), start, acquired) {
                     let submitted = page_now();
                     p.acquire_ms = acquired - start;

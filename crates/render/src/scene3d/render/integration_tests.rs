@@ -1864,6 +1864,42 @@ fn haze_lies_low_and_grows_with_the_distance() {
 }
 
 #[test]
+fn a_lens_blurs_the_haze_together_with_what_lies_behind_it() {
+    use orbital_canvas_base::scene3d::model::{AirSettings, FocusSettings};
+    let Some(mut r) = renderer() else { return };
+    let mut s = floor_and_wall(0.0);
+    let haze = PostSettings {
+        air: Some(AirSettings {
+            color: [0.5; 3],
+            dense: 0.08,
+            base: -1.0,
+            height: 0.8,
+            shafts: 0.0,
+            reach: 100.0,
+        }),
+        ..PostSettings::default()
+    };
+    let mut seen = |post: PostSettings| {
+        s.post = Some(post);
+        draw(&mut r, &s)
+    };
+    let clear = seen(PostSettings::default());
+    let hazy = seen(haze);
+    let soft = seen(PostSettings {
+        focus: Some(FocusSettings { at: 1.0, range: 0.1, blur: 30.0 }),
+        ..haze
+    });
+    let at = |rgba: &[u8]| luma(pixel(rgba, SIZE / 2, SIZE / 4)) as i32;
+    assert!(at(&hazy) > at(&clear) + 8, "control: {} over {}", at(&hazy), at(&clear));
+    assert!(
+        (at(&soft) - at(&hazy)).abs() <= 6,
+        "far from an edge the unsharp wall keeps its haze: {} for {}",
+        at(&soft),
+        at(&hazy)
+    );
+}
+
+#[test]
 fn a_grade_and_a_lens_change_only_what_they_name() {
     use orbital_canvas_base::scene3d::model::{FocusSettings, GradeSettings};
     let Some(mut r) = renderer() else { return };

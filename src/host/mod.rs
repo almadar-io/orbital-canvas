@@ -615,6 +615,7 @@ mod audit;
 mod canvas;
 mod events;
 mod frame;
+pub mod pictures;
 mod pointer;
 mod retire;
 mod scroll;

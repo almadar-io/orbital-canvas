@@ -1613,6 +1613,7 @@ impl Renderer3D {
             let uv: Vec<[f32; 4]> = tiles.iter().map(|t| t.uv(atlas_size)).collect();
             Some((tiles, uv, quad, group))
         };
+        let mut glass = false;
         let mut draws = Vec::with_capacity(scene.meshes.len());
         let mut bones: Vec<Bone> = Vec::new();
         // (program buffer, offset in it, offset in the bone buffer, length)
@@ -1882,9 +1883,9 @@ impl Renderer3D {
                     })
                 });
             let within = |view: &Mat4| corners.as_ref().is_none_or(|c| in_view(view, c));
-            let list = if mirrors > 0.0
-                || (matches!(m.kind, MaterialKind::Physical) && m.transmission > 0.0)
-            {
+            let clear = matches!(m.kind, MaterialKind::Physical) && m.transmission > 0.0;
+            glass |= clear;
+            let list = if mirrors > 0.0 || clear {
                 List::Transmissive
             } else if m.is_transparent() {
                 List::Transparent
@@ -2026,8 +2027,9 @@ impl Renderer3D {
                     &bones_group,
                 );
             }
-            if let Some(lens) = &self.lens {
+            if let Some(lens) = &mut self.lens {
                 lens.see(
+                    &self.device,
                     &self.queue,
                     Sight {
                         view_proj,
@@ -2214,9 +2216,11 @@ impl Renderer3D {
                 &self.all_open,
                 &self.all_open,
             )?;
+            // a mirror shows the scene blurred and by a depth of half the size; glass shows it as it is
+            let (across, down) = if glass { (width, height) } else { (width.div_ceil(2), height.div_ceil(2)) };
             let mut pass =
                 self.transmission
-                    .begin_opaque(encoder, width, height, scene.background)?;
+                    .begin_opaque(encoder, across, down, scene.background)?;
             if let Some(sky) = &linear_sky_group {
                 pass.set_pipeline(&self.sky_pipelines[&transmission_sky_key]);
                 pass.set_bind_group(0, sky, &[]);

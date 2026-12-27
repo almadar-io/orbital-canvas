@@ -458,7 +458,10 @@ fn mirrored(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, roughness: f32) -> vec
     t *= 1.24;
   }
   let edge = smoothstep(vec2<f32>(0.0), vec2<f32>(0.08), at) * smoothstep(vec2<f32>(0.0), vec2<f32>(0.08), 1.0 - at);
-  let blur = roughness * f32(textureNumLevels(transmission_map) - 1u) * 0.9;
+  // as wide on the view whatever the size of the picture it reads; far_map is half the view
+  let levels = floor(log2(2.0 * max(size.x, size.y)));
+  let coarser = log2(2.0 * size.x / f32(textureDimensions(transmission_map, 0).x));
+  let blur = max(roughness * levels * 0.9 - coarser, 0.0);
   return vec4<f32>(textureSampleLevel(transmission_map, transmission_sampler, clamp(at, vec2<f32>(0.0), vec2<f32>(1.0)), blur).rgb, found * edge.x * edge.y);
 }
 
