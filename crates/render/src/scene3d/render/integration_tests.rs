@@ -2080,3 +2080,33 @@ fn a_wide_lamp_softens_a_shadow_away_from_what_throws_it() {
     let (sharp, soft) = (edge(0.0), edge(0.5));
     assert!(soft >= sharp + 2, "{sharp} pixels of edge from a point, {soft} from a wide lamp");
 }
+
+#[test]
+fn hair_shines_across_its_strands_and_lets_light_through() {
+    let Some(mut r) = renderer() else { return };
+    // strands run up the wall, along v
+    let mut wall = |hair: f32, intensity: f32, lamp: [f32; 3]| {
+        let mut s = scene(vec![instance(
+            geometry::plane(6.0, 6.0).unwrap(),
+            Mat4::IDENTITY,
+            Material { hair, color: [0.1, 0.03, 0.01], roughness: 0.5, ..Material::default() },
+        )]);
+        s.lights.points = vec![PointLight {
+            color: [1.0; 3],
+            intensity,
+            position: lamp,
+            distance: 0.0,
+            decay: 2.0,
+            shadow: None,
+        }];
+        pixel(&draw(&mut r, &s), SIZE / 2, SIZE / 2)
+    };
+    let (beside, above, behind) = ([4.0, 0.0, 4.0], [0.0, 4.0, 4.0], [0.0, 0.0, -4.0]);
+    let plain = (luma(wall(0.0, 200.0, beside)), luma(wall(0.0, 200.0, above)));
+    assert!(plain.0.abs_diff(plain.1) * 10 < plain.0, "a plain wall is lit alike from both: {plain:?}");
+    let shine = (luma(wall(0.3, 200.0, beside)), luma(wall(0.3, 200.0, above)));
+    assert!(shine.0 * 2 > shine.1 * 3, "{shine:?}");
+    let through = wall(0.3, 4.0, behind);
+    assert!(through[0] > 20 && through[0] > through[2] + 10, "{through:?}");
+    assert_eq!(luma(wall(0.0, 200.0, behind)), 0, "what is not hair lets none through");
+}

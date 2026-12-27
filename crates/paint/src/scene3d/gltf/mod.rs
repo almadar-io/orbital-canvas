@@ -1214,6 +1214,7 @@ fn read_material(
         fog: true,
         mirrors: 0.0,
         skin: 0.0,
+        hair: 0.0,
         name: m.name().map(str::to_owned),
     })
 }

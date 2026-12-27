@@ -526,6 +526,10 @@ pub struct Material {
     /// green and blue get less far. 0 is a surface that light does not enter.
     #[serde(default)]
     pub skin: f32,
+    /// How rough the strands of a [`MaterialKind::Standard`] surface of hair are, up to 1: the rougher, the wider their
+    /// shine. They run along v of its texture coordinates. 0 is a surface that is not hair.
+    #[serde(default)]
+    pub hair: f32,
     /// What a model calls it.
     #[serde(default)]
     pub name: Option<String>,
@@ -559,6 +563,7 @@ impl Default for Material {
             fog: true,
             mirrors: 0.0,
             skin: 0.0,
+            hair: 0.0,
             name: None,
         }
     }

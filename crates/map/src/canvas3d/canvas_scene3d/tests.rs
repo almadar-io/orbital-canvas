@@ -350,6 +350,7 @@ fn a_material_with_every_field_maps_each_one() {
             fog: true,
             mirrors: 0.0,
             skin: 0.0,
+            hair: 0.0,
             name: None,
         }
     );
@@ -851,6 +852,22 @@ fn a_model_lets_light_into_the_material_its_line_names_and_no_other_name() {
     assert_eq!(skin.meshes[0].material.skin, 0.25);
     assert!(message(scene(model_sprite(url, json!({"skin": {"hand": 0.25}})))).contains("has no material `hand`"));
     assert!(message(scene(model_sprite(url, json!({"skin": {"face": 0}})))).starts_with("drawables[0].skin.face"));
+}
+
+#[test]
+fn a_model_has_hair_only_where_its_line_names_a_material() {
+    use orbital_canvas_paint::scene3d::gltf::fixtures::{rig, rig_material};
+    let url = "test://canvas-scene3d/hair.glb";
+    let mut locks = rig_material();
+    locks["name"] = json!("locks");
+    register_model(url, rig(locks));
+    assert_eq!(scene(model_sprite(url, json!({}))).unwrap().meshes[0].material.hair, 0.0);
+    let hair = scene(model_sprite(url, json!({"hair": {"locks": 0.3}}))).unwrap();
+    assert_eq!(hair.meshes[0].material.hair, 0.3);
+    assert!(message(scene(model_sprite(url, json!({"hair": {"beard": 0.3}})))).contains("has no material `beard`"));
+    for wrong in [json!({"hair": {"locks": 1.5}}), json!({"hair": {"locks": 0.3}, "skin": {"locks": 0.1}})] {
+        assert!(message(scene(model_sprite(url, wrong))).starts_with("drawables[0].hair.locks"));
+    }
 }
 
 #[test]

@@ -307,14 +307,11 @@ impl Walk<'_> {
                 .map(|(name, weight)| Ok((name.as_str(), number(weight, &join(&shapes_path, name))? as f32)))
                 .collect::<Result<_, CanvasSceneError>>()?,
         };
-        let skin_path = join(path, "skin");
-        let mut skin = match opt_object(f, "skin", path)? {
-            None => Vec::new(),
-            Some(named) => named
-                .keys()
-                .map(|name| Ok((name.as_str(), above_zero(named, name, &skin_path)?.unwrap_or(0.0), false)))
-                .collect::<Result<_, CanvasSceneError>>()?,
-        };
+        let mut skin = named_materials(f, "skin", path, above_zero)?;
+        let mut hair = named_materials(f, "hair", path, roughness_of_hair)?;
+        if let Some((name, ..)) = hair.iter().find(|(name, ..)| skin.iter().any(|(other, ..)| other == name)) {
+            return Err(bad(&join(&join(path, "hair"), name), "is named as skin too"));
+        }
         let tint = opt_rgb(f, "tint", path)?.unwrap_or([1.0; 3]);
         let bones = bone_source(f, path)?;
         let copies = copy_source(f, path)?.map(|c| Box::new(CopySource { whole: true, ..c }));
@@ -419,19 +416,27 @@ impl Walk<'_> {
             for (channel, tint) in instance.material.color.iter_mut().zip(tint) {
                 *channel *= tint;
             }
-            for (name, reach, found) in &mut skin {
-                if instance.material.name.as_deref() == Some(*name) {
-                    instance.material.skin = *reach * place.cell as f32;
-                    *found = true;
-                }
+            let called = instance.material.name.clone();
+            let of = |named: &mut Vec<(&str, f32, bool)>| {
+                let (_, value, found) = named.iter_mut().find(|(name, ..)| called.as_deref() == Some(*name))?;
+                *found = true;
+                Some(*value)
+            };
+            if let Some(reach) = of(&mut skin) {
+                instance.material.skin = reach * place.cell as f32;
+            }
+            if let Some(rough) = of(&mut hair) {
+                instance.material.hair = rough;
             }
             instance.id = self.pick_id.clone();
             instance.bones = bones;
             instance.copies = copies.clone();
             self.meshes.push(instance);
         }
-        if let Some((name, ..)) = skin.iter().find(|(.., found)| !found) {
-            return Err(bad(&skin_path, format!("{url} has no material `{name}`")));
+        for (key, named) in [("skin", &skin), ("hair", &hair)] {
+            if let Some((name, ..)) = named.iter().find(|(.., found)| !found) {
+                return Err(bad(&join(path, key), format!("{url} has no material `{name}`")));
+            }
         }
         for Carried { bone, items, path } in carries {
             let at = nodes
@@ -590,6 +595,21 @@ impl Walk<'_> {
         }
         Ok(())
     }
+}
+
+/// What a model's line says of the materials it names, and whether the model has turned out to have each.
+fn named_materials<'a>(
+    f: &'a Fields,
+    key: &str,
+    path: &str,
+    read: fn(&Fields, &str, &str) -> Result<Option<f32>, CanvasSceneError>,
+) -> Result<Vec<(&'a str, f32, bool)>, CanvasSceneError> {
+    let at = join(path, key);
+    opt_object(f, key, path)?
+        .into_iter()
+        .flat_map(|named| named.keys().map(move |name| (named, name)))
+        .filter_map(|(named, name)| read(named, name, &at).map(|v| v.map(|v| (name.as_str(), v, false))).transpose())
+        .collect()
 }
 
 pub(super) fn skin_list<'a>(

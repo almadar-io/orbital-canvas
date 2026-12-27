@@ -433,6 +433,9 @@ struct Surface {
   toon: bool,
   // how far round the edge of the light skin still glows, per colour; 0 for any other surface
   wrap: vec3<f32>,
+  // how rough the strands of hair are and which way they run; 0 for any other surface
+  hair: f32,
+  strand: vec3<f32>,
 };
 
 struct Reflected {
@@ -450,6 +453,9 @@ fn direct(s: Surface, n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, radiance: vec3<f
     out.specular = vec3<f32>(0.0);
     return out;
   }
+  if (s.hair > 0.0) {
+    return direct_hair(s, v, l, radiance);
+  }
   let irradiance = radiance * dot_nl;
   let h = normalize(l + v);
   let dot_nv = clamp(dot(n, v), 1e-4, 1.0);
@@ -458,6 +464,53 @@ fn direct(s: Surface, n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, radiance: vec3<f
   let alpha = s.roughness * s.roughness;
   out.diffuse = radiance * clamp((dot(n, l) + s.wrap) / ((1.0 + s.wrap) * (1.0 + s.wrap)), vec3<f32>(0.0), vec3<f32>(1.0)) * s.diffuse / PI;
   out.specular = irradiance * f_schlick(s.specular, dot_vh) * v_ggx_smith_correlated(alpha, dot_nl, dot_nv) * d_ggx(alpha, dot_nh);
+  return out;
+}
+
+fn bell(width: f32, x: f32) -> f32 {
+  return exp(-0.5 * x * x / (width * width)) / (sqrt(2.0 * PI) * width);
+}
+
+fn hair_fresnel(cosine: f32) -> f32 {
+  return 0.0465 + 0.9535 * pow(1.0 - clamp(cosine, 0.0, 1.0), 5.0);
+}
+
+// Karis 2016, "Physically Based Hair Shading in Unreal": a strand mirrors light off its surface, lets it through, and
+// mirrors it off its inner side, which colours it; what is left goes from strand to strand
+fn direct_hair(s: Surface, v: vec3<f32>, l: vec3<f32>, radiance: vec3<f32>) -> Reflected {
+  let t = s.strand;
+  let sin_l = clamp(dot(t, l), -1.0, 1.0);
+  let sin_v = clamp(dot(t, v), -1.0, 1.0);
+  let cos_d = max(cos(0.5 * abs(asin(sin_v) - asin(sin_l))), 1e-3);
+  let l_round = l - sin_l * t;
+  let v_round = v - sin_v * t;
+  let cos_phi = dot(l_round, v_round) * inverseSqrt(dot(l_round, l_round) * dot(v_round, v_round) + 1e-4);
+  let cos_half = sqrt(clamp(0.5 + 0.5 * cos_phi, 0.0, 1.0));
+  let width = max(s.hair * s.hair, 0.01);
+  // the scales of a strand tilt its shine by this much
+  let tilt = 0.035;
+  let sum = sin_l + sin_v;
+  let color = max(s.diffuse, vec3<f32>(1e-4));
+
+  let off = 2.0 * sin(-tilt) * (cos(-tilt) * cos_half * sqrt(1.0 - sin_v * sin_v) + sin(-tilt) * sin_v);
+  let outer = bell(max(width * sqrt(2.0) * cos_half, 1e-3), sum - 2.0 * off) * 0.25 * cos_half
+    * hair_fresnel(sqrt(clamp(0.5 + 0.5 * dot(v, l), 0.0, 1.0)));
+
+  let bent = 1.0 / (1.19 / cos_d + 0.36 * cos_d);
+  let h = cos_half * (1.0 + bent * (0.6 - 0.8 * cos_phi));
+  let enters = 1.0 - hair_fresnel(cos_d * sqrt(clamp(1.0 - h * h, 0.0, 1.0)));
+  let through = bell(0.5 * width, sum - tilt) * exp(-3.65 * cos_phi - 3.98) * enters * enters
+    * pow(color, vec3<f32>(0.5 * sqrt(max(1.0 - h * h * bent * bent, 0.0)) / cos_d));
+
+  let turned = hair_fresnel(0.5 * cos_d);
+  let inner = bell(2.0 * width, sum - 4.0 * tilt) * exp(17.0 * cos_phi - 16.78) * (1.0 - turned) * (1.0 - turned) * turned
+    * pow(color, vec3<f32>(0.8 / cos_d));
+
+  let facing = normalize(v_round + vec3<f32>(1e-5));
+  let round = mix(clamp((dot(facing, l) + 1.0) / 4.0, 0.0, 1.0), 1.0 - abs(sin_l), 0.33);
+  var out: Reflected;
+  out.diffuse = radiance * sqrt(color) * round * color / max(max(color.r, max(color.g, color.b)), 1e-4) / PI;
+  out.specular = radiance * (outer + through + inner);
   return out;
 }
 
@@ -715,6 +768,9 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
   let reach = select(0.0, object.custom_a.y, kind == 1u);
   // the same on every triangle: a bend measured from one to the next shows their edges
   s.wrap = select(vec3<f32>(0.0), vec3<f32>(0.25, 0.09, 0.05), reach > 0.0);
+  let along_v = (down * uv_across.x - across * uv_down.x) * sign(uv_across.x * uv_down.y - uv_across.y * uv_down.x);
+  s.hair = select(0.0, object.custom_a.z, kind == 1u && dot(along_v, along_v) > 0.0);
+  s.strand = along_v * inverseSqrt(max(dot(along_v, along_v), 1e-30));
 
   var diffuse = vec3<f32>(0.0);
   var spec = vec3<f32>(0.0);

@@ -1773,7 +1773,7 @@ impl Renderer3D {
                 ],
                 quad: glow_tile.map_or([0.0, 0.0, 1.0, 1.0], |(rect, _)| rect),
                 uv_rect: glow_tile.map_or([0.0, 0.0, 1.0, 1.0], |(_, uv)| uv),
-                custom_a: surface.map_or([mirrors, m.skin, 0.0, 0.0], |s| s.a),
+                custom_a: surface.map_or([mirrors, m.skin, m.hair, 0.0], |s| s.a),
                 custom_b: surface.map_or([0.0; 4], |s| s.b),
                 lay: [
                     m.lay.map_or(0.0, |l| l.tile),

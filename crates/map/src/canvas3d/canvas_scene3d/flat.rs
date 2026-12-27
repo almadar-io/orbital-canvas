@@ -412,8 +412,10 @@ impl Walk<'_> {
         if present(f, "play").is_some() {
             return Err(bad(&join(path, "play"), "only a 3D model reads it; a sheet reads clockMs and loop"));
         }
-        if present(f, "skin").is_some() {
-            return Err(bad(&join(path, "skin"), "only a 3D model has materials to name"));
+        for key in ["skin", "hair"] {
+            if present(f, key).is_some() {
+                return Err(bad(&join(path, key), "only a 3D model has materials to name"));
+            }
         }
         if present(f, "shapes").is_some() {
             return Err(bad(&join(path, "shapes"), "only a 3D model has face shapes"));

@@ -68,6 +68,7 @@ pub(super) fn material(
             "over",
             "mirrors",
             "skin",
+            "hair",
         ],
         MaterialKind::Shader => &[
             "kind",
@@ -213,6 +214,7 @@ pub(super) fn material(
         fog: opt_bool(m, "fog", path)?.unwrap_or(true),
         mirrors: share(m, "mirrors", path)?.unwrap_or(0.0),
         skin: above_zero(m, "skin", path)?.unwrap_or(0.0),
+        hair: roughness_of_hair(m, "hair", path)?.unwrap_or(0.0),
         name: None,
     })
 }
@@ -230,6 +232,13 @@ pub(super) fn above_zero(m: &Fields, key: &str, path: &str) -> Result<Option<f32
     match opt_number(m, key, path)? {
         Some(v) if v <= 0.0 => Err(bad(&join(path, key), "must be above 0")),
         v => Ok(v.map(|v| v as f32)),
+    }
+}
+
+pub(super) fn roughness_of_hair(m: &Fields, key: &str, path: &str) -> Result<Option<f32>, CanvasSceneError> {
+    match above_zero(m, key, path)? {
+        Some(v) if v > 1.0 => Err(bad(&join(path, key), "must be at most 1")),
+        v => Ok(v),
     }
 }
 
