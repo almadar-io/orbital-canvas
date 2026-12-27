@@ -30,6 +30,8 @@ struct Frame {
   fog_range: vec4<f32>,
   // per point light: x: its row pair in the lamp map, -1 without shadows, y: bias, z: near, w: far
   point_shadow: array<vec4<f32>, 8>,
+  // how wide each point light is, four to a row; 0 is a point
+  point_size: array<vec4<f32>, 2>,
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;

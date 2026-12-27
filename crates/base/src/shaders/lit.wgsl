@@ -251,15 +251,19 @@ fn passed(inside: f32, reach: f32) -> vec3<f32> {
   return exp(-k * k);
 }
 
-// what of a light gets through the matter before a place `away` from it, over the same nine taps; `near` 0: the depths lie evenly
+// how far along the view a depth of a picture from `near` to `far` lies; `near` 0: the depths lie evenly
+fn along(z: f32, near: f32, far: f32) -> f32 {
+  return select(z * far, near * far / max(far - z * (far - near), 1e-6), near > 0.0);
+}
+
+// what of a light gets through the matter before a place `away` from it, over the same nine taps
 fn nine_passed(map: texture_depth_2d, at: vec2<f32>, texel: vec2<f32>, low: vec2<f32>, high: vec2<f32>, away: f32, near: f32, far: f32, reach: f32) -> vec3<f32> {
   var sum = vec3<f32>(0.0);
   for (var y = -1; y <= 1; y = y + 1) {
     for (var x = -1; x <= 1; x = x + 1) {
       let tap = clamp(at + vec2<f32>(f32(x), f32(y)) * texel, low, high);
       let z = textureLoad(map, min(vec2<i32>(tap / texel), vec2<i32>(textureDimensions(map)) - 1), 0);
-      let first = select(z * far, near * far / max(far - z * (far - near), 1e-6), near > 0.0);
-      sum = sum + passed(away - first, reach);
+      sum = sum + passed(away - along(z, near, far), reach);
     }
   }
   return sum / 9.0;
@@ -349,8 +353,50 @@ fn lamp_visible(i: u32, world: vec3<f32>, n: vec3<f32>) -> f32 {
   if (!spot.known) {
     return 1.0;
   }
-  let depth = lamp.w / (lamp.w - lamp.z) * (1.0 - lamp.z / (spot.away - lamp.y));
-  return nine_taps(lamp_map, spot.at, spot.texel, spot.low, spot.high, depth);
+  let here = spot.away - lamp.y;
+  let depth = lamp.w / (lamp.w - lamp.z) * (1.0 - lamp.z / here);
+  let size = frame.point_size[i / 4u][i % 4u];
+  if (size <= 0.0) {
+    return nine_taps(lamp_map, spot.at, spot.texel, spot.low, spot.high, depth);
+  }
+  return wide_taps(spot, lamp, size, here, depth);
+}
+
+// the `k`th of `count` taps spread evenly over a disc, turned by `turn`
+fn disc(k: i32, count: f32, turn: f32) -> vec2<f32> {
+  let angle = f32(k) * 2.3999632 + turn;
+  return sqrt((f32(k) + 0.5) / count) * vec2<f32>(cos(angle), sin(angle));
+}
+
+// a light of some width: how far before the place stands what covers it, and a blur as wide as that makes it
+fn wide_taps(spot: Spot, lamp: vec4<f32>, size: f32, here: f32, depth: f32) -> f32 {
+  let side = spot.high - spot.low;
+  // another turn at every texel, or the taps show as rings
+  let turn = 2.0 * PI * fract(52.9829189 * fract(dot(floor(spot.at / spot.texel), vec2<f32>(0.06711056, 0.00583715))));
+  // no blur is wider than this share of a view
+  let most = 0.08;
+  var sum = 0.0;
+  var count = 0.0;
+  for (var k = 0; k < 16; k = k + 1) {
+    let tap = clamp(spot.at + disc(k, 16.0, turn) * most * side, spot.low, spot.high);
+    let first = along(textureLoad(lamp_map, vec2<i32>(tap / spot.texel), 0), lamp.z, lamp.w);
+    if (first < here) {
+      sum = sum + first;
+      count = count + 1.0;
+    }
+  }
+  if (count < 0.5) {
+    return 1.0;
+  }
+  let cover = sum / count;
+  // half the blur at the place, seen from the light, where a view is twice as wide as it is far
+  let wide = max(min(0.5 * size * (here - cover) / cover / (2.0 * here), most) * side, spot.texel);
+  var lit = 0.0;
+  for (var k = 0; k < 24; k = k + 1) {
+    let tap = clamp(spot.at + disc(k, 24.0, turn) * wide, spot.low, spot.high);
+    lit = lit + textureSampleCompareLevel(lamp_map, shadow_sampler, tap, depth);
+  }
+  return lit / 24.0;
 }
 
 fn lamp_passed(i: u32, world: vec3<f32>, reach: f32) -> vec3<f32> {
@@ -587,7 +633,6 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
   let face = cross(dpdx(in.world), dpdy(in.world));
   let across = dpdx(in.world);
   let down = dpdy(in.world);
-  let bend = length(fwidth(normalize(in.normal))) / max(length(fwidth(in.world)), 1e-6);
   let uv_across = dpdx(in.uv);
   let uv_down = dpdy(in.uv);
   let normal_texel = textureSample(normal_map, color_sampler, in.uv).xyz;
@@ -668,8 +713,8 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
     s.diffuse = base.rgb;
   }
   let reach = select(0.0, object.custom_a.y, kind == 1u);
-  // the sharper the surface bends, the further round it light comes out again
-  s.wrap = min(reach * bend * vec3<f32>(1.0, 0.36, 0.2), vec3<f32>(0.6));
+  // the same on every triangle: a bend measured from one to the next shows their edges
+  s.wrap = select(vec3<f32>(0.0), vec3<f32>(0.25, 0.09, 0.05), reach > 0.0);
 
   var diffuse = vec3<f32>(0.0);
   var spec = vec3<f32>(0.0);

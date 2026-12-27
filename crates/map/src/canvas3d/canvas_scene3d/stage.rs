@@ -631,7 +631,7 @@ pub(super) fn lights(
                 .ok_or_else(|| bad(&p_path, "must be an object"))?;
             check_keys(
                 p,
-                &["intensity", "color", "position", "distance", "decay", "castShadow", "shadowSize"],
+                &["intensity", "color", "position", "distance", "decay", "castShadow", "shadowSize", "lightSize"],
                 &p_path,
             )?;
             let position = present(p, "position")
@@ -644,6 +644,10 @@ pub(super) fn lights(
             }
             if casts && (size.is_none() || distance <= 0.0) {
                 return Err(bad(&p_path, "casts shadows, so it needs a shadowSize and a distance above 0"));
+            }
+            let light_size = above_zero(p, "lightSize", &p_path)?;
+            if light_size.is_some() && !casts {
+                return Err(bad(&join(&p_path, "lightSize"), "softens shadows, so it needs castShadow"));
             }
             let cell = place.cell as f32;
             points.push(PointLight {
@@ -658,6 +662,7 @@ pub(super) fn lights(
                 decay: opt_number(p, "decay", &p_path)?.map_or(2.0, |v| v as f32),
                 shadow: size.filter(|_| casts && shadows).map(|size| PointShadow {
                     map_size: size as u32,
+                    light_size: light_size.unwrap_or(0.0) * cell,
                     bias: 0.015 * cell,
                     near: 0.05 * cell,
                     far: distance,

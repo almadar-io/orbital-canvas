@@ -50,6 +50,7 @@ struct FrameUniform {
     fog_color: [f32; 4],
     fog_range: [f32; 4],
     point_shadow: [[f32; 4]; MAX_POINTS],
+    point_size: [[f32; 4]; MAX_POINTS / 4],
 }
 
 #[repr(C)]
@@ -1538,6 +1539,7 @@ impl Renderer3D {
             fog_color: scene.fog.map_or([0.0; 4], |f| color3(f.color, 1.0, 1.0)),
             fog_range: scene.fog.map_or([0.0; 4], |f| [f.near, f.far, 0.0, 0.0]),
             point_shadow: [[-1.0, 0.0, 0.0, 0.0]; MAX_POINTS],
+            point_size: [[0.0; 4]; MAX_POINTS / 4],
         };
         if let Some(light) = scene.lights.directional {
             let to_light =
@@ -1561,6 +1563,7 @@ impl Renderer3D {
                 continue;
             };
             frame.point_shadow[i] = [lamps.len() as f32, s.bias, s.near, s.far];
+            frame.point_size[i / 4][i % 4] = s.light_size;
             lamps.push(lamp_views(Vec3::from(p.position), s.near, s.far));
             lamp_side = lamp_side.max(s.map_size);
         }

@@ -287,6 +287,10 @@ pub struct PointLight {
 pub struct PointShadow {
     /// The side of each of the six pictures, in texels.
     pub map_size: u32,
+    /// How wide the light itself is, in world units: the wider, the softer a shadow gets away from what throws it. 0 is
+    /// a point, whose shadows are sharp.
+    #[serde(default)]
+    pub light_size: f32,
     /// How far a surface may lie behind what the light sees and still be lit, in world units.
     pub bias: f32,
     pub near: f32,

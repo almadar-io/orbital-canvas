@@ -1712,9 +1712,10 @@ fn a_point_light_distance_scales_by_the_cell_and_zero_stays_infinite() {
 fn a_point_light_casts_shadows_only_when_its_line_says_so() {
     let plain = lit_scene(None, json!({"position": [2, 3, 0]}));
     assert_eq!(plain.lights.points[0].shadow, None);
-    let casts = lit_scene(None, json!({"position": [2, 3, 0], "distance": 8, "castShadow": true, "shadowSize": 512}));
+    let casts = lit_scene(None, json!({"position": [2, 3, 0], "distance": 8, "castShadow": true, "shadowSize": 512, "lightSize": 0.25}));
     let shadow = casts.lights.points[0].shadow.expect("it casts");
     assert_eq!(shadow.map_size, 512);
+    assert_eq!(shadow.light_size, 0.25);
     assert_eq!(shadow.far, casts.lights.points[0].distance);
 }
 
@@ -1724,6 +1725,7 @@ fn a_point_light_that_casts_shadows_without_a_size_or_a_reach_is_refused() {
         json!({"position": [2, 3, 0], "distance": 8, "castShadow": true}),
         json!({"position": [2, 3, 0], "castShadow": true, "shadowSize": 512}),
         json!({"position": [2, 3, 0], "distance": 8, "castShadow": true, "shadowSize": 100.5}),
+        json!({"position": [2, 3, 0], "distance": 8, "lightSize": 0.1}),
     ] {
         let props = json!({"lighting": {"points": [point]}, "drawables": []});
         assert!(scene(props).is_err(), "{point}");

@@ -1962,6 +1962,7 @@ fn wall_behind_a_block(lamp: [f32; 3], casts: bool) -> Scene3D {
         decay: 2.0,
         shadow: casts.then_some(PointShadow {
             map_size: 256,
+            light_size: 0.0,
             bias: 0.02,
             near: 0.05,
             far: 30.0,
@@ -2024,8 +2025,8 @@ fn skin_takes_the_light_round_its_edge_red_the_furthest() {
             decay: 2.0,
             shadow: None,
         }];
-        // just past the middle, where the ball turns away from the light
-        pixel(&draw(&mut r, &s), SIZE / 2 - SIZE / 32, SIZE / 2)
+        // just past where the ball turns away from the light, which reaches this side only up to there
+        pixel(&draw(&mut r, &s), SIZE / 2 + SIZE / 32, SIZE / 2)
     };
     let (hard, soft) = (ball(0.0), ball(1.0));
     assert_eq!(luma(hard), 0, "without skin that side is dark: {hard:?}");
@@ -2051,7 +2052,7 @@ fn a_thin_ear_glows_red_with_the_light_behind_it_and_a_thick_head_does_not() {
             position: [0.0, 0.0, -3.0],
             distance: 0.0,
             decay: 2.0,
-            shadow: Some(PointShadow { map_size: 512, bias: 0.02, near: 0.05, far: 30.0 }),
+            shadow: Some(PointShadow { map_size: 512, light_size: 0.0, bias: 0.02, near: 0.05, far: 30.0 }),
         }];
         pixel(&draw(&mut r, &s), SIZE / 2, SIZE / 2)
     };
@@ -2059,4 +2060,23 @@ fn a_thin_ear_glows_red_with_the_light_behind_it_and_a_thick_head_does_not() {
     assert!(ear[0] > 60 && ear[0] > ear[2] + 30, "{ear:?}");
     assert!(luma(seen(1.5, 0.2)) < 6, "the light does not get through");
     assert!(luma(seen(0.1, 0.0)) < 6, "what is not skin lets none through");
+}
+
+#[test]
+fn a_wide_lamp_softens_a_shadow_away_from_what_throws_it() {
+    let Some(mut r) = renderer() else { return };
+    // how many pixels along the middle row are neither lit nor dark
+    let mut edge = |size: f32| {
+        let mut s = wall_behind_a_block([3.0, 0.0, 3.0], true);
+        s.lights.points[0].shadow.as_mut().unwrap().light_size = size;
+        let picture = draw(&mut r, &s);
+        let lit = luma(pixel(&picture, SIZE / 2, SIZE / 8));
+        assert!(luma(pixel(&picture, SIZE / 2, SIZE / 2)) < lit / 4, "its middle stays dark");
+        (0..SIZE / 2)
+            .filter(|y| (lit / 6..lit * 4 / 5).contains(&luma(pixel(&picture, SIZE / 2, *y))))
+            .count()
+    };
+    // halfway to the wall, the block's shadow gets an edge as wide as the lamp: five pixels here
+    let (sharp, soft) = (edge(0.0), edge(0.5));
+    assert!(soft >= sharp + 2, "{sharp} pixels of edge from a point, {soft} from a wide lamp");
 }
