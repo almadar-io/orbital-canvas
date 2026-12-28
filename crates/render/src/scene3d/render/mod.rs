@@ -1543,6 +1543,10 @@ impl Renderer3D {
         draw: &Draw,
         bones: &wgpu::BindGroup,
     ) {
+        // A model may hold a piece without triangles, and wgpu panics on a slice of an empty buffer.
+        if mesh.count == 0 {
+            return;
+        }
         pass.set_vertex_buffer(0, mesh.vertices.slice(..));
         let bends = mesh.bends.as_ref().or(self.rigid_bends.as_ref());
         if let (Some(offset), Some(bends)) = (draw.bones, bends) {

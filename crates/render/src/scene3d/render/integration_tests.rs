@@ -718,6 +718,32 @@ fn draw_only(renderer: &mut Renderer3D, scene: &Scene3D) {
     shared.queue.submit([encoder.finish()]);
 }
 
+/// A piece without triangles is left out and the rest of the scene is drawn as without it.
+#[test]
+fn a_mesh_without_triangles_leaves_the_rest_of_the_scene() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let ball = || {
+        instance(
+            geometry::sphere(1.0, 16, 16).expect("sphere"),
+            Mat4::IDENTITY,
+            Material {
+                kind: MaterialKind::Basic,
+                color: [0.2, 0.2, 0.2],
+                ..Material::default()
+            },
+        )
+    };
+    let mut hidden = geometry::sphere(1.0, 16, 16).expect("sphere");
+    hidden.indices.clear();
+    let hidden = instance(hidden, Mat4::IDENTITY, Material::default());
+    let without = draw(&mut renderer, &scene(vec![ball()]));
+    let with = draw(&mut renderer, &scene(vec![hidden, ball()]));
+    assert_eq!(with, without);
+    assert!(luma(pixel(&with, SIZE / 2, SIZE / 2)) > 0);
+}
+
 /// The frame cost of still copies of one model, light and heavy. Run by hand: `--ignored --nocapture frame_cost`.
 #[test]
 #[ignore = "G-ORBITAL-GAME-RENDERER-044: prints timings, run by hand"]
