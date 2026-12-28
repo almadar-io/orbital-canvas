@@ -223,6 +223,7 @@ mod tests {
             time: 0.0,
             fog: None,
             sky: None,
+            drawing: None,
         }
     }
 

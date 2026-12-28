@@ -16,6 +16,14 @@ pub const IBL: &str = concat!(
 /// Three's transmission, appended after the image-based lighting.
 pub const TRANSMISSION: &str = include_str!("transmission.wgsl");
 
+/// What a finished 3D picture is seen through: haze, a lens, a grade, and the picture as a drawing.
+pub const LENS: &str = include_str!("lens.wgsl");
+const DRAWING: &str = "
+@fragment
+fn fs_drawing(@builtin(position) clip: vec4<f32>) -> @location(0) vec4<f32> {
+  return draw(clip.xy);
+}
+";
 const LIT: &str = include_str!("lit.wgsl");
 const SURFACE: &str = include_str!("surface.wgsl");
 const PLAIN_SHADE: &str = "\nfn shade(px: Pixel) -> vec4<f32> { return px.color; }\n";
@@ -39,6 +47,17 @@ pub fn lit_source() -> String {
 /// calls `shade`, and the program's WGSL that declares it.
 pub fn surface_source(wgsl: &str) -> String {
     [lit_source().as_str(), SURFACE, wgsl].concat()
+}
+
+/// The module that draws a whole picture its own way: the lens, whose helpers it may call, and the program's WGSL that
+/// declares `draw`, the colour of the picture at a pixel.
+pub fn drawing_source(wgsl: &str) -> String {
+    [LENS, DRAWING, wgsl].concat()
+}
+
+/// Whether the WGSL of a drawing makes a module every host runs.
+pub fn check_drawing(wgsl: &str) -> Result<(), String> {
+    crate::shader_check::check_module("drawing", wgsl, || drawing_source(wgsl))
 }
 
 /// The identity of a program's WGSL, read for every material a canvas maps or paints each frame.

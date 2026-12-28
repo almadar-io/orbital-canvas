@@ -364,7 +364,9 @@ fn compose_kept(
         None => 1.0,
     };
     let show_grid = opt_bool(fields, "showGrid", "canvas")?.unwrap_or(true);
-    let post = post_settings(opt_object(fields, "post", "canvas")?, cell)?;
+    let post_fields = opt_object(fields, "post", "canvas")?;
+    let post = post_settings(post_fields, cell)?;
+    let drawing = stage::drawing(post_fields)?;
     let environment = match opt_object(fields, "lighting", "canvas")? {
         Some(l) => stage::environment(l)?,
         None => None,
@@ -590,6 +592,7 @@ fn compose_kept(
         time,
         fog,
         sky,
+        drawing,
     })
 }
 

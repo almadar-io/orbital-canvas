@@ -2223,6 +2223,7 @@ impl Renderer3D {
                 );
             }
             if let Some(lens) = &mut self.lens {
+                lens.draw_as(&self.device, scene.drawing.as_ref());
                 lens.see(
                     &self.device,
                     &self.queue,

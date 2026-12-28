@@ -2260,6 +2260,14 @@ fn ink_comes_with_the_post_settings_and_says_what_is_wrong() {
         let said = message(ink(wrong));
         assert!(said.starts_with(&format!("canvas.post.ink.{field}: ")), "{said}");
     }
+    let own = |wgsl: &str| ink(json!({"color": "#000000", "width": 2, "wgsl": wgsl}));
+    let calm = "fn draw(at: vec2<f32>) -> vec4<f32> { return mix(seen_at(at), vec4<f32>(lens.ink.rgb, 1.0), line_at(at)); }";
+    assert_eq!(own(calm).unwrap().drawing.unwrap().as_str(), calm);
+    assert!(ink(json!({"color": "#000000", "width": 2})).unwrap().drawing.is_none(), "control: none is stated");
+    for wrong in ["fn other() -> f32 { return 1.0; }", "fn draw(at: vec2<f32>) -> vec4<f32> { return nothing; }"] {
+        let said = message(own(wrong));
+        assert!(said.starts_with("canvas.post.ink.wgsl: "), "{said}");
+    }
     let both = message(post(json!({"ink": {"color": "#000000", "width": 2}, "focus": {"at": 6, "blur": 8}})));
     assert!(both.starts_with("canvas.post.ink: "), "{both}");
 }

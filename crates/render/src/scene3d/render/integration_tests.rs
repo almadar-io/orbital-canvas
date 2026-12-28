@@ -40,6 +40,7 @@ fn scene(meshes: Vec<MeshInstance>) -> Scene3D {
         time: 0.0,
         fog: None,
         sky: None,
+        drawing: None,
     }
 }
 
@@ -1952,8 +1953,32 @@ fn ink_draws_a_line_where_a_shape_ends_and_none_across_a_flat_floor() {
     let (plain, inked) = (seen(None), seen(Some(ink)));
     let changed = |y: u32| pixel(&plain, SIZE / 2, y) != pixel(&inked, SIZE / 2, y);
     let lines = (0..SIZE).filter(|&y| changed(y)).count() as u32;
-    assert!((1..SIZE / 8).contains(&lines), "a line, not a wash: {lines} of {SIZE} rows");
+    // the wall has two edges, and the thinnest line is three rows of the half-size depth
+    assert!((1..=2 * 6).contains(&lines), "a line, not a wash: {lines} of {SIZE} rows");
     assert!(!changed(SIZE - 2) && !changed(SIZE / 4), "flat floor and wall stay as they are");
+    // the depth is read from a picture half as large: the line still lies on the edge it marks
+    let edge = |y: u32| y + 1 < SIZE && luma(pixel(&plain, SIZE / 2, y)).abs_diff(luma(pixel(&plain, SIZE / 2, y + 1))) > 8;
+    for y in (0..SIZE).filter(|&y| changed(y)) {
+        assert!((y.saturating_sub(4)..=y + 4).any(edge), "row {y} has a line and no edge near it");
+    }
+}
+
+#[test]
+fn ink_draws_the_picture_the_way_the_program_says() {
+    use orbital_canvas_base::scene3d::model::InkSettings;
+    let Some(mut r) = renderer() else { return };
+    let mut s = floor_and_wall(0.0);
+    let ink = InkSettings { color: [0.0, 0.0, 1.0], width: 12.0, detail: 0.0, paint: 0.0, tones: 0.0, hatch: 0.0 };
+    s.post = Some(PostSettings { ink: Some(ink), ..Default::default() });
+    let mut middle = |wgsl: Option<&str>| {
+        s.drawing = wgsl.map(Into::into);
+        pixel(&draw(&mut r, &s), SIZE / 2, SIZE / 4)
+    };
+    let own = "fn draw(at: vec2<f32>) -> vec4<f32> { return vec4<f32>(seen_at(at).brg, 1.0); }";
+    let (before, turned, after) = (middle(None), middle(Some(own)), middle(None));
+    assert!(before[0] > 100 && before[1] < 40, "control: the wall is red: {before:?}");
+    assert!(turned[1] > 100 && turned[0] < 40, "its colours are turned: {turned:?}");
+    assert_eq!(before, after, "and stay as they are without it");
 }
 
 /// A wall seen from the front, a lamp before it at `lamp`, and a small block between the lamp and the wall's middle.

@@ -4,6 +4,7 @@
 
 use glam::Mat4;
 use orbital_canvas_base::scene3d::model::PostSettings;
+use orbital_canvas_base::shaders::Wgsl;
 
 const FORMAT: wgpu::TextureFormat = super::post::HDR_FORMAT;
 const FAR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
@@ -51,6 +52,9 @@ struct Targets {
 
 pub struct Lens {
     layout: wgpu::BindGroupLayout,
+    pipeline_layout: wgpu::PipelineLayout,
+    /// The program's own drawing, by its WGSL's key: made when it is first shown.
+    drawing: Option<(u64, wgpu::RenderPipeline)>,
     far: wgpu::RenderPipeline,
     air: wgpu::RenderPipeline,
     lens: wgpu::RenderPipeline,
@@ -81,11 +85,41 @@ fn texture(device: &wgpu::Device, (width, height): (u32, u32), format: wgpu::Tex
         .create_view(&Default::default())
 }
 
+fn pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    entry: &str,
+    targets: &[Option<wgpu::ColorTargetState>],
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("scene3d lens"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_whole"),
+            buffers: &[],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(entry),
+            targets,
+            compilation_options: Default::default(),
+        }),
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        multiview: None,
+        cache: None,
+    })
+}
+
 impl Lens {
     pub fn new(device: &wgpu::Device) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("scene3d lens"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("lens.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(orbital_canvas_base::shaders::LENS.into()),
         });
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
@@ -123,29 +157,7 @@ impl Lens {
             bind_group_layouts: &[&layout],
             push_constant_ranges: &[],
         });
-        let pipeline = |entry: &str, targets: &[Option<wgpu::ColorTargetState>]| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("scene3d lens"),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vs_whole"),
-                    buffers: &[],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(entry),
-                    targets,
-                    compilation_options: Default::default(),
-                }),
-                primitive: Default::default(),
-                depth_stencil: None,
-                multisample: Default::default(),
-                multiview: None,
-                cache: None,
-            })
-        };
+        let pipeline = |entry: &str, targets: &[Option<wgpu::ColorTargetState>]| pipeline(device, &pipeline_layout, &shader, entry, targets);
         Self {
             far: pipeline("fs_far", &[Some(FORMAT.into())]),
             air: pipeline("fs_air", &[Some(FORMAT.into())]),
@@ -165,6 +177,8 @@ impl Lens {
                 ..Default::default()
             }),
             layout,
+            pipeline_layout,
+            drawing: None,
             targets: None,
         }
     }
@@ -190,6 +204,20 @@ impl Lens {
     /// The depth the scene without its mirrors is drawn into, for a view of `size`.
     pub fn behind(&mut self, device: &wgpu::Device, size: (u32, u32)) -> wgpu::TextureView {
         self.targets(device, size).behind.clone()
+    }
+
+    /// Take the program's own drawing for the frames that follow, or none.
+    pub fn draw_as(&mut self, device: &wgpu::Device, wgsl: Option<&Wgsl>) {
+        if self.drawing.as_ref().map(|(key, _)| *key) == wgsl.map(Wgsl::key) {
+            return;
+        }
+        self.drawing = wgsl.map(|wgsl| {
+            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("scene3d drawing"),
+                source: wgpu::ShaderSource::Wgsl(orbital_canvas_base::shaders::drawing_source(wgsl).into()),
+            });
+            (wgsl.key(), pipeline(device, &self.pipeline_layout, &shader, "fs_drawing", &[Some(FORMAT.into())]))
+        });
     }
 
     pub fn see(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, sight: Sight, post: &PostSettings) {
@@ -321,7 +349,8 @@ impl Lens {
             self.run("scene3d blur source", device, encoder, &self.take, [scene, depth, shadow.0, air], shadow.1, &[seen, far]);
             self.run("scene3d blur", device, encoder, &self.blur, [seen, depth, shadow.0, far], shadow.1, &[&t.out]);
         } else {
-            self.run("scene3d lens", device, encoder, &self.lens, [scene, depth, shadow.0, air], shadow.1, &[&t.out]);
+            let lens = self.drawing.as_ref().map_or(&self.lens, |(_, drawing)| drawing);
+            self.run("scene3d lens", device, encoder, lens, [scene, depth, shadow.0, air], shadow.1, &[&t.out]);
         }
         Some(t.out.clone())
     }

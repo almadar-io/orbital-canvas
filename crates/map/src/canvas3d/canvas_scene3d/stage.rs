@@ -75,7 +75,7 @@ fn seen_through(
     let ink = match opt_object(post, "ink", "canvas.post")? {
         Some(i) => {
             let path = "canvas.post.ink";
-            check_keys(i, &["color", "width", "detail", "paint", "tones", "hatch"], path)?;
+            check_keys(i, &["color", "width", "detail", "paint", "tones", "hatch", "wgsl"], path)?;
             let share = |key: &str| match least(i, key, path, Some(0.0), false)? {
                 value if value > 1.0 => Err(bad(&join(path, key), "must be from 0 to 1")),
                 value => Ok(value as f32),
@@ -99,6 +99,14 @@ fn seen_through(
         return Err(bad("canvas.post.ink", "cannot stand beside focus: a drawing has no lens"));
     }
     Ok((air, focus, grade, ink))
+}
+
+/// The WGSL of `post.ink`, checked with the helpers it is appended to.
+pub(super) fn drawing(post: Option<&Fields>) -> Result<Option<orbital_canvas_base::shaders::Wgsl>, CanvasSceneError> {
+    let Some(ink) = post.map(|p| opt_object(p, "ink", "canvas.post")).transpose()?.flatten() else { return Ok(None) };
+    let Some(wgsl) = opt_str(ink, "wgsl", "canvas.post.ink")? else { return Ok(None) };
+    orbital_canvas_base::shaders::check_drawing(wgsl).map_err(|e| bad("canvas.post.ink.wgsl", e))?;
+    Ok(Some(orbital_canvas_base::shaders::held_material(wgsl)))
 }
 
 pub(super) fn post_settings(

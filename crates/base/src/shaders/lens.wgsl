@@ -194,15 +194,21 @@ fn patch_at(pixel: vec2<f32>, own: vec4<f32>) -> vec4<f32> {
 
 // Depth is straight along any flat surface on the view, so where it bends a shape ends or folds.
 fn line_at(pixel: vec2<f32>) -> f32 {
-  let size = vec2<f32>(textureDimensions(depth_map));
+  let size = vec2<f32>(textureDimensions(scene_map));
   let here = depth_at(pixel / size);
   var bend = 0.0;
   var change = 0.0;
-  // a neighbour is at least one pixel away, or a thin line is lost in a small picture
-  let reach = max(0.5 * lens.ink.w, 1.0);
+  // the depth picture may be coarser than the scene: both neighbours lie the same whole number of its places away, at
+  // least one, or a thin line is lost and flat ground seems to bend
+  let coarse = size / vec2<f32>(textureDimensions(depth_map));
+  let reach = max(0.5 * lens.ink.w / coarse.y, 1.0);
   for (var i = 0; i < 4; i++) {
     let angle = f32(i) * 0.7853982;
-    let off = vec2<f32>(cos(angle), sin(angle)) * reach;
+    let off = round(vec2<f32>(cos(angle), sin(angle)) * reach) * coarse;
+    // beyond the picture's border nothing is known, so nothing ends there
+    if (any(min(pixel - off, pixel + off) < vec2<f32>(0.0)) || any(max(pixel - off, pixel + off) >= size)) {
+      continue;
+    }
     let sides = depth_at((pixel + off) / size) + depth_at((pixel - off) / size);
     bend = max(bend, abs(sides - 2.0 * here) / max(1.0 - max(here, 0.5 * sides), 1e-5));
     if (lens.strokes.x > 0.0) {

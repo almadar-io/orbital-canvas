@@ -41,6 +41,7 @@ fn scene(meshes: Vec<MeshInstance>, lights: Lights, shadows: bool) -> Scene3D {
         time: 0.0,
         fog: None,
         sky: None,
+        drawing: None,
     }
 }
 

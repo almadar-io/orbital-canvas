@@ -12,7 +12,13 @@ Every open gap this repo owns lives here. This file is the source of truth; the 
   Evidence: latent.
   Validate-preventable: no.
 
-Next code: `G-ORBITAL-GAME-RENDERER-054`
+Next code: `G-ORBITAL-GAME-RENDERER-055`
+
+- **G-ORBITAL-GAME-RENDERER-054** [mechanical] — Two tests of the render crate disturb each other through the process-wide pass meter. Owner: orbital-canvas (`crates/render/src/device/pass_times.rs` statics `ON` and `METER`). Symptom: in the full suite `pass_times::tests::a_measured_picture_names_its_passes_and_an_unmeasured_one_leaves_nothing` finds a gpu job of another test among its items, and `gpu::tests::steps_in_a_row_share_a_pass_and_each_sees_the_one_before_and_a_write_between_them_starts_another` counts 20 passes instead of 1 while measuring is on. Reproduction: `cargo test -p orbital-canvas-render` (2026-12-28); each passes when run alone. Prevention rung: none, a fault of the tests: every test that measures or counts passes has to hold one lock.
+  Pillar: none. Severity: medium.
+  Root cause: one-off.
+  Evidence: observed.
+  Validate-preventable: no.
 
 - **G-ORBITAL-GAME-RENDERER-051** [mechanical] — An asset fetch that never answers keeps a canvas page asking for frames for ever. Owner: orbital-canvas (`src/host/frame.rs` `wants_frames` reads `asset::pending() > 0`; `crates/paint/src/load/asset.rs` fetch has no deadline). Symptom: the page keeps waking and painting while idle. Reproduction: by reading; serve one image URL that never answers. Prevention rung: (3) verifiers: a host test with a fetch that stays pending.
   Pillar: none. Severity: medium.

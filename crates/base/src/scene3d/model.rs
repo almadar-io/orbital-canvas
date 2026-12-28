@@ -39,6 +39,9 @@ pub struct Scene3D {
     /// A vertical gradient drawn behind everything, over `background`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sky: Option<Sky>,
+    /// The program's own WGSL for `post.ink`: it declares `fn draw(at: vec2<f32>) -> vec4<f32>` for the whole picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawing: Option<crate::shaders::Wgsl>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
