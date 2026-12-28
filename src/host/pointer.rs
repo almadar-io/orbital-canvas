@@ -18,6 +18,14 @@ pub(crate) struct Touch {
     pub(crate) y: f32,
 }
 
+/// A further finger holding a region of its own, and whether it is over that region now.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FingerPress {
+    id: i64,
+    region: String,
+    over: bool,
+}
+
 pub(super) fn contains(r: &packet::Rect, x: f32, y: f32) -> bool {
     x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h
 }
@@ -212,6 +220,9 @@ impl SceneHost {
             return self.input_3d(event_type, x, y, button);
         }
         let (x, y) = self.to_packet_units(x, y);
+        if self.finger_press(event_type, pointer_id, x, y) {
+            return true;
+        }
         let before = self.touches.len();
         match self.track_touch(event_type, pointer_id, x, y) {
             TouchRoute::Primary => {}
@@ -228,6 +239,58 @@ impl SceneHost {
         let accepted = self.input_primary(event_type, x, y, button, key);
         self.touch_payload = None;
         accepted
+    }
+
+    /// `fingers: "each"` (declared on the canvas): a further finger that lands on another region than the one under
+    /// press presses that region, and its moves and release are that region's. False when the event is not such a
+    /// finger's.
+    fn finger_press(&mut self, event_type: &str, id: i64, x: f32, y: f32) -> bool {
+        if let Some(at) = self.finger_presses.iter().position(|p| p.id == id) {
+            let region = self.finger_presses[at].region.clone();
+            match event_type {
+                "touch-move" => {
+                    let over = self.region_at(x, y).is_some_and(|r| r.id == region);
+                    if over != self.finger_presses[at].over {
+                        self.finger_presses[at].over = over;
+                        self.emit_pointer(&region, x, y, if over { |e| &e.enter } else { |e| &e.leave }, false);
+                    }
+                    self.emit_pointer(&region, x, y, |e| &e.moved, true);
+                }
+                "touch-up" => {
+                    self.finger_presses.remove(at);
+                    self.emit_pointer(&region, x, y, |e| &e.up, true);
+                }
+                "touch-cancel" => {
+                    self.finger_presses.remove(at);
+                    self.emit_pointer(&region, x, y, |e| &e.leave, false);
+                }
+                _ => {}
+            }
+            return true;
+        }
+        if event_type != "touch-down"
+            || self.primary_pointer.is_none_or(|primary| primary == id)
+            || self.declared("fingers") != Some("each")
+        {
+            return false;
+        }
+        let Some(region) = self.region_at(x, y).map(|r| r.id.clone()) else {
+            return false;
+        };
+        if self.captured.as_ref().is_none_or(|held| *held == region) {
+            return false;
+        }
+        if self.finger_presses.iter().all(|p| p.region != region) {
+            self.emit_pointer(&region, x, y, |e| &e.down, true);
+            self.finger_presses.push(FingerPress { id, region, over: true });
+        }
+        true
+    }
+
+    /// A string the canvas declares.
+    fn declared(&self, name: &str) -> Option<&str> {
+        let node = self.frame()?;
+        node.get("props").unwrap_or(node).get(name)?.as_str()
     }
 
     /// Update the held pointers for one event and say who it belongs to.
@@ -481,13 +544,7 @@ impl SceneHost {
     pub(super) fn pointer_moved(&mut self, x: f32, y: f32) {
         self.hover_to(x, y);
         // `pointerMoves: "captured"` (declared on the canvas) sends a move only while a press holds capture.
-        let captured_only = self.frame().is_some_and(|node| {
-            node.get("props")
-                .unwrap_or(node)
-                .get("pointerMoves")
-                .and_then(serde_json::Value::as_str)
-                == Some("captured")
-        });
+        let captured_only = self.declared("pointerMoves") == Some("captured");
         let target = if captured_only {
             self.captured.clone()
         } else {

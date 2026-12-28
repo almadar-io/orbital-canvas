@@ -169,6 +169,8 @@ pub struct SceneHost {
     /// The region under the pointer, the region holding a press, and the last pointer position.
     pub(crate) hovered: Option<String>,
     pub(crate) captured: Option<String>,
+    /// The further fingers that press a region of their own (`fingers: "each"`).
+    pub(crate) finger_presses: Vec<pointer::FingerPress>,
     pub(crate) pointer: Option<(f32, f32)>,
     /// Whether a drawable paints a material that reads the clock.
     pub(crate) live_material: bool,
@@ -264,6 +266,7 @@ impl SceneHost {
             motion_reported: None,
             hovered: None,
             captured: None,
+            finger_presses: Vec::new(),
             pointer: None,
             live_material: false,
             liveness: frame::Liveness::default(),

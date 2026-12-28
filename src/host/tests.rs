@@ -3297,6 +3297,62 @@ fn the_primary_lifting_first_reports_the_pointer_still_down_and_then_goes_quiet(
     );
 }
 
+fn two_controls(fingers: Option<&str>) -> SceneHost {
+    let control = |id: &str, x: i32| {
+        serde_json::json!({"type": "draw-shape", "id": id, "shape": "rect", "anchor": "top-left",
+            "position": {"x": x, "y": 0}, "width": 100, "height": 100, "fill": "#000000", "hit": true})
+    };
+    let mut scene = serde_json::json!({
+        "type": "canvas", "mode": "2d", "projection": "free", "camera": {"zoom": 1}, "pointerMoves": "captured",
+        "pointerMoveEvent": "MOVE", "pointerLeaveEvent": "LEAVE", "pointerDownEvent": "DOWN", "pointerUpEvent": "UP",
+        "drawables": [control("walk", 0), control("strike", 200)]
+    });
+    if let Some(fingers) = fingers {
+        scene["fingers"] = serde_json::json!(fingers);
+    }
+    let mut r = SceneHost::new();
+    r.set_scene(scene).unwrap();
+    r
+}
+
+fn told(emits: &[mappers::scene::Emit]) -> Vec<String> {
+    emits.iter().map(|e| format!("{} {}", e.event, e.payload["target"].as_str().unwrap_or("?"))).collect()
+}
+
+#[test]
+fn with_fingers_each_a_second_finger_presses_the_region_under_it() {
+    let mut r = two_controls(Some("each"));
+    assert_eq!(told(&touch(&mut r, "touch-down", 50.0, 50.0, 1)), ["DOWN walk"]);
+    let second = touch(&mut r, "touch-down", 250.0, 50.0, 2);
+    assert_eq!(told(&second), ["DOWN strike"]);
+    assert!(second[0].payload.get("touches").is_none(), "each finger is a gesture of its own");
+    assert_eq!(told(&touch(&mut r, "touch-move", 270.0, 50.0, 2)), ["MOVE strike"]);
+    let first = touch(&mut r, "touch-move", 60.0, 50.0, 1);
+    assert_eq!(told(&first), ["MOVE walk"]);
+    assert!(first[0].payload.get("touches").is_none());
+    assert_eq!(told(&touch(&mut r, "touch-move", 350.0, 50.0, 2)), ["LEAVE strike", "MOVE strike"]);
+    assert_eq!(told(&touch(&mut r, "touch-up", 60.0, 50.0, 1)), ["UP walk"], "the first may lift first");
+    assert_eq!(told(&touch(&mut r, "touch-move", 250.0, 50.0, 2)), ["MOVE strike"]);
+    assert_eq!(told(&touch(&mut r, "touch-up", 250.0, 50.0, 2)), ["UP strike"]);
+    assert_eq!(told(&touch(&mut r, "touch-down", 250.0, 50.0, 3)), ["LEAVE walk", "DOWN strike"], "an ordinary first press again");
+}
+
+#[test]
+fn with_fingers_each_two_fingers_on_one_region_are_still_one_gesture() {
+    let mut r = two_controls(Some("each"));
+    touch(&mut r, "touch-down", 20.0, 50.0, 1);
+    let second = touch(&mut r, "touch-down", 80.0, 50.0, 2);
+    assert_eq!(told(&second), ["DOWN walk"]);
+    assert_eq!(second[0].payload["touches"], pairs(&[(1, 20.0, 50.0), (2, 80.0, 50.0)]));
+}
+
+#[test]
+fn control_without_fingers_a_second_finger_belongs_to_the_first_ones_region() {
+    let mut r = two_controls(None);
+    touch(&mut r, "touch-down", 50.0, 50.0, 1);
+    assert_eq!(told(&touch(&mut r, "touch-down", 250.0, 50.0, 2)), ["DOWN walk"]);
+}
+
 #[test]
 fn a_second_finger_with_no_capture_sends_nothing_and_starts_no_tap() {
     let mut r = pointer_host(vec![region("a", 0.0, 0.0, 100.0, 100.0, 0.0)]);
