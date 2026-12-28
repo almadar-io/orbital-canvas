@@ -194,6 +194,11 @@ pub struct Stamp {
 }
 
 impl Stamp {
+    /// The query set and the index of the start, the end lying behind it: for a pass another library opens.
+    pub fn marks(self) -> (wgpu::QuerySet, u32) {
+        (self.set, self.first)
+    }
+
     pub fn render(&self) -> wgpu::RenderPassTimestampWrites<'_> {
         wgpu::RenderPassTimestampWrites {
             query_set: &self.set,
