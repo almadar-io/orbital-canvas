@@ -748,8 +748,12 @@ impl GpuHost {
                         groups,
                         dispatch,
                     } => {
-                        let stamp = crate::pass_times::pass_with(|| pass_name(*ids));
-                        let mut pass = match open.take().filter(|_| stamp.is_none()) {
+                        let apart = crate::pass_times::apart();
+                        let stamp = (apart || open.is_none())
+                            .then(|| crate::pass_times::pass_with(|| if apart { pass_name(*ids) } else { "dispatches".into() }))
+                            .flatten();
+                        let alone = apart && stamp.is_some();
+                        let mut pass = match open.take().filter(|_| !alone) {
                             Some(pass) => pass,
                             None => {
                                 #[cfg(test)]
@@ -767,8 +771,7 @@ impl GpuHost {
                             pass.set_bind_group(*slot, group, &[]);
                         }
                         pass.dispatch_workgroups(dispatch[0], dispatch[1], dispatch[2]);
-                        // a timed pass times one dispatch
-                        open = stamp.is_none().then_some(pass);
+                        open = (!alone).then_some(pass);
                     }
                     Cmd::Render {
                         ids,

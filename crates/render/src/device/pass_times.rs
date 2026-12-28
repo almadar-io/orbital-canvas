@@ -15,6 +15,9 @@ const SECTION: u32 = 64;
 /// 32 sets, and a refused set would fail the submission it times.
 const SETS: usize = 4;
 const SECTIONS: u32 = 4096 / (SECTION * 2);
+/// Of so many jobs one has each dispatch timed in a pass of its own, the others are timed whole: a phone's driver keeps
+/// memory for every pass, and all of them apart filled 5 GB in ten seconds of a fight.
+const APART: u64 = 32;
 /// The most submissions kept until the host takes them; the oldest goes first and is counted.
 const KEPT: usize = 512;
 
@@ -31,12 +34,17 @@ pub struct PassTime {
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphicsTimes {
-    /// `picture` for a drawn frame, `job` for a program's `gpu/submit`.
+    /// `picture` for a drawn frame, `job` for a program's `gpu/submit`, `window` for a native window's own drawing.
     pub kind: &'static str,
     /// When it was handed to the card, on the host's clock.
     pub start_ns: u64,
+    /// What encoding it took the host before that.
+    pub encode_ns: u64,
     /// From the start of its first pass to the end of its last, on the card.
     pub ns: u64,
+    /// From `start_ns` until the host heard the card had finished: what is past `ns` it waited for the card, or the host
+    /// for the news.
+    pub heard_ns: u64,
     pub passes: Vec<PassTime>,
     pub untimed: u32,
 }
@@ -57,6 +65,8 @@ struct Meter {
     clock: Option<Arc<dyn CostMeter>>,
     /// Counts the times it was switched: a submission of an earlier switch reports to nobody.
     round: u64,
+    /// The jobs begun since it was switched.
+    jobs: u64,
     done: VecDeque<GraphicsTimes>,
     dropped: u64,
     notice: Option<&'static str>,
@@ -104,6 +114,7 @@ static METER: Mutex<Meter> = Mutex::new(Meter {
     made: Vec::new(),
     clock: None,
     round: 0,
+    jobs: 0,
     done: VecDeque::new(),
     dropped: 0,
     notice: None,
@@ -116,6 +127,10 @@ fn meter() -> MutexGuard<'static, Meter> {
 struct Open {
     kind: &'static str,
     round: u64,
+    /// Whether each dispatch gets a pass of its own.
+    apart: bool,
+    /// When the host began to encode it.
+    begun_ns: u64,
     clock: Arc<dyn CostMeter>,
     device: wgpu::Device,
     sections: Vec<Section>,
@@ -136,6 +151,7 @@ pub fn measure(clock: Option<Arc<dyn CostMeter>>) {
     ON.store(clock.is_some(), std::sync::atomic::Ordering::Release);
     meter.clock = clock;
     meter.round += 1;
+    meter.jobs = 0;
     meter.done.clear();
     meter.dropped = 0;
     meter.notice = None;
@@ -174,9 +190,13 @@ pub fn begin(device: &wgpu::Device, kind: &'static str) {
         meter.notice = Some("this graphics device has no timestamp-query: its passes are not timed");
         return;
     }
+    let apart = kind == "job" && meter.jobs % APART == 0;
+    meter.jobs += u64::from(kind == "job");
     let open = Open {
         kind,
+        apart,
         round: meter.round,
+        begun_ns: clock.now_ns(),
         clock,
         device: device.clone(),
         sections: Vec::new(),
@@ -244,19 +264,26 @@ pub fn pass_with(name: impl FnOnce() -> String) -> Option<Stamp> {
     })
 }
 
+/// Whether the open submission times each dispatch apart; otherwise dispatches in a row are timed as the one pass they share.
+pub fn apart() -> bool {
+    ON.load(std::sync::atomic::Ordering::Acquire) && OPEN.with(|slot| slot.borrow().as_ref().is_some_and(|open| open.apart))
+}
+
 /// The submission was handed to `queue`: its times are read back once the card has run it.
 pub fn end(device: &wgpu::Device, queue: &wgpu::Queue) {
     let Some(open) = OPEN.with(|slot| slot.borrow_mut().take()) else { return };
-    let Open { kind, round, clock, mut sections, names, untimed, .. } = open;
+    let Open { kind, round, clock, begun_ns, mut sections, names, untimed, .. } = open;
     if names.is_empty() {
         meter().dropped += u64::from(untimed > 0);
         return;
     }
     let start_ns = clock.now_ns();
+    let encode_ns = start_ns.saturating_sub(begun_ns);
     let (device, after) = (device.clone(), queue.clone());
     // Metal does not order a resolve behind the passes before it: resolved at once, the last ones answered with the marks
     // of the submission before.
     queue.on_submitted_work_done(move || {
+        let heard_ns = clock.now_ns().saturating_sub(start_ns);
         let queue = after;
         let bytes = u64::from(SECTION) * 16;
         let size = sections.len() as u64 * bytes;
@@ -296,7 +323,7 @@ pub fn end(device: &wgpu::Device, queue: &wgpu::Queue) {
                 meter.done.pop_front();
                 meter.dropped += 1;
             }
-            meter.done.push_back(GraphicsTimes { kind, start_ns, ns, passes, untimed });
+            meter.done.push_back(GraphicsTimes { kind, start_ns, encode_ns, ns, heard_ns, passes, untimed });
         });
     });
 }
@@ -344,6 +371,22 @@ mod tests {
         }
         fn allocations(&self) -> (u64, u64) {
             (0, 0)
+        }
+    }
+
+    /// One nanosecond passes each time it is read.
+    #[derive(Default)]
+    struct Ticking(std::sync::atomic::AtomicU64);
+
+    impl CostMeter for Ticking {
+        fn now_ns(&self) -> u64 {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+        }
+        fn allocations(&self) -> (u64, u64) {
+            (0, 0)
+        }
+        fn counts_allocations(&self) -> bool {
+            false
         }
     }
 
@@ -424,6 +467,23 @@ mod tests {
         assert_eq!((&items[0]["type"], &items[0]["graphics"]["kind"]), (&"trace".into(), &"picture".into()));
         assert_eq!(items[0]["graphics"]["startNs"], 7);
         assert!(take_items().is_empty(), "taken once");
+        measure(None);
+        measure(Some(Arc::new(Ticking::default())));
+        picture();
+        let told = take_items();
+        let told = &told[0]["graphics"];
+        assert_eq!((&told["startNs"], &told["encodeNs"], &told["heardNs"]), (&2.into(), &1.into(), &1.into()), "{told}");
+        measure(None);
+        measure(Some(Arc::new(Seven)));
+        let timed_apart = || {
+            begin(device, "job");
+            let is = apart();
+            OPEN.with(|slot| slot.borrow_mut().take());
+            is
+        };
+        // Jobs of other tests may count in between.
+        let some = (0..APART * 4).filter(|_| timed_apart()).count();
+        assert!((1..=8).contains(&some), "{some} of {} jobs were timed dispatch by dispatch", APART * 4);
         let wide = SECTION as usize * 2 + 22;
         for _ in 0..SETS * SECTIONS as usize {
             under_way(&vec!["crowd"; wide]);

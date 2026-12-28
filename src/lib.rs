@@ -37,6 +37,7 @@ pub use renderer::SharedDeviceRenderer;
 pub use orbital_core_base::canvas_wire;
 
 pub(crate) use host::queued_event;
+pub use host::pictures::{CardFree, PicturesUnderWay};
 pub use host::{
     AccessAction, Canvas, ContrastFinding, ContrastProbe, InputEvent, KeyMods, PointerKind, PointerSource, QueuedEvent, SceneHost, TAP_SLOP,
 };

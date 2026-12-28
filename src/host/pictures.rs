@@ -1,4 +1,4 @@
-//! How many pictures a page may have under way on the graphics card.
+//! How many pictures a page or a window may have under way on the graphics card.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -9,8 +9,9 @@ use std::task::{Context, Poll, Waker};
 /// One picture at a time: the next is drawn when the card has finished the last. A page that sends pictures faster
 /// than the card draws them only makes a queue, and everything else sent to the card (a scene's own compute work)
 /// waits behind it.
-#[derive(Default)]
 pub struct PicturesUnderWay {
+    /// How many may be under way together.
+    most: u64,
     sent: u64,
     card: Arc<Card>,
     owed: bool,
@@ -25,10 +26,17 @@ struct Card {
     waiting: Mutex<Option<Waker>>,
 }
 
-/// Resolves when the card has finished every picture sent before it was asked for.
+/// Resolves when the card has finished enough pictures for a held-back one to be sent.
 pub struct CardFree {
     card: Arc<Card>,
     sent: u64,
+}
+
+impl CardFree {
+    /// Whether the card has finished them now.
+    pub fn is_free(&self) -> bool {
+        self.card.done.load(Ordering::Acquire) >= self.sent
+    }
 }
 
 impl Future for CardFree {
@@ -36,17 +44,28 @@ impl Future for CardFree {
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
         *self.card.waiting.lock().unwrap_or_else(PoisonError::into_inner) = Some(cx.waker().clone());
-        if self.card.done.load(Ordering::Acquire) >= self.sent {
+        if self.is_free() {
             return Poll::Ready(());
         }
         Poll::Pending
     }
 }
 
+impl Default for PicturesUnderWay {
+    fn default() -> Self {
+        Self::at_most(1)
+    }
+}
+
 impl PicturesUnderWay {
+    /// At most `most` pictures together: with two, the card draws one while the next is prepared.
+    pub fn at_most(most: u64) -> Self {
+        Self { most: most.max(1), sent: 0, card: Arc::default(), owed: false, waited: false }
+    }
+
     /// Whether a picture may be sent now; if not, it is owed until one was sent.
     pub fn may_send(&mut self) -> bool {
-        self.owed = self.sent > self.card.done.load(Ordering::Acquire);
+        self.owed = self.sent >= self.card.done.load(Ordering::Acquire) + self.most;
         !self.owed
     }
 
@@ -72,7 +91,7 @@ impl PicturesUnderWay {
             return None;
         }
         self.waited = true;
-        Some(CardFree { card: self.card.clone(), sent: self.sent })
+        Some(CardFree { card: self.card.clone(), sent: (self.sent + 1).saturating_sub(self.most) })
     }
 
     /// Whether a picture was held back and none has been sent since.
@@ -127,6 +146,20 @@ mod tests {
         let _finished = pictures.sent();
         assert!(!pictures.may_send());
         assert!(pictures.card_free().is_some(), "the next picture under way is waited for anew");
+    }
+
+    #[test]
+    fn with_two_under_way_the_third_waits_for_the_first() {
+        let mut pictures = PicturesUnderWay::at_most(2);
+        let first = pictures.sent();
+        assert!(pictures.may_send());
+        let _second = pictures.sent();
+        assert!(!pictures.may_send());
+        let free = pictures.card_free().expect("one is held back");
+        assert!(!free.is_free());
+        first();
+        assert!(free.is_free());
+        assert!(pictures.may_send());
     }
 
     #[test]

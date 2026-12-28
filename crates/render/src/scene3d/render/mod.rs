@@ -2531,9 +2531,10 @@ impl Renderer3D {
             a: bg[3] as f64,
         };
         let output = scene_view.as_ref().unwrap_or(&target_view);
-        let (view, resolve) = match &targets.color {
-            Some(msaa) => (msaa, Some(output)),
-            None => (output, None),
+        // The samples are never read again once resolved: kept, a phone's card writes all of them to memory each picture.
+        let (view, resolve, store) = match &targets.color {
+            Some(msaa) => (msaa, Some(output), wgpu::StoreOp::Discard),
+            None => (output, None, wgpu::StoreOp::Store),
         };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("scene3d lit"),
@@ -2543,7 +2544,7 @@ impl Renderer3D {
                 resolve_target: resolve,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(clear),
-                    store: wgpu::StoreOp::Store,
+                    store,
                 },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
