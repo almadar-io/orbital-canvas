@@ -2242,6 +2242,29 @@ fn air_focus_and_grade_come_with_the_post_settings() {
 }
 
 #[test]
+fn ink_comes_with_the_post_settings_and_says_what_is_wrong() {
+    use orbital_canvas_base::scene3d::model::InkSettings;
+    let post = |post: Value| scene(json!({"drawables": [], "post": post}));
+    let ink = |ink: Value| post(json!({"ink": ink}));
+    assert_eq!(
+        ink(json!({"color": "#000000", "width": 2, "tones": 3, "hatch": 0.5})).unwrap().post.unwrap().ink,
+        Some(InkSettings { color: [0.0; 3], width: 2.0, detail: 0.0, paint: 0.0, tones: 3.0, hatch: 0.5 })
+    );
+    for (wrong, field) in [
+        (json!({"width": 2}), "color"),
+        (json!({"color": "#000000"}), "width"),
+        (json!({"color": "#000000", "width": 2, "tones": 1}), "tones"),
+        (json!({"color": "#000000", "width": 2, "hatch": 1.5}), "hatch"),
+        (json!({"color": "#000000", "width": 2, "detail": -1}), "detail"),
+    ] {
+        let said = message(ink(wrong));
+        assert!(said.starts_with(&format!("canvas.post.ink.{field}: ")), "{said}");
+    }
+    let both = message(post(json!({"ink": {"color": "#000000", "width": 2}, "focus": {"at": 6, "blur": 8}})));
+    assert!(both.starts_with("canvas.post.ink: "), "{both}");
+}
+
+#[test]
 fn surfaces_light_each_other_where_a_box_says_so() {
     let lit = |bounce: Value| scene(json!({"drawables": [], "lighting": {"bounce": bounce}}));
     let set = lit(json!({"from": [1, 2, 3], "to": [-1, 0, -3], "points": [3, 2, 4]})).unwrap().lights.bounce.unwrap();

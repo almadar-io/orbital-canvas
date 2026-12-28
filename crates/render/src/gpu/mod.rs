@@ -157,6 +157,8 @@ pub struct GpuHost {
     /// The map-read buffer a read of a copy-src buffer copies through, kept between reads. A read takes it out of the
     /// slot, so concurrent reads never share one; it never outgrows the largest read, which fits in a program buffer.
     staging: Mutex<Option<wgpu::Buffer>>,
+    #[cfg(test)]
+    compute_passes: std::sync::atomic::AtomicUsize,
 }
 
 impl Default for GpuHost {
@@ -174,6 +176,8 @@ impl GpuHost {
             }),
             shared: Mutex::new(None),
             staging: Mutex::new(None),
+            #[cfg(test)]
+            compute_passes: Default::default(),
         }
     }
 

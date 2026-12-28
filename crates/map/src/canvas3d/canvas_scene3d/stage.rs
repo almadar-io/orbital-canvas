@@ -3,7 +3,8 @@
 use super::*;
 
 /// `post`: Effects3D mounts bloom and vignette with these defaults when the key is present.
-/// `post.air`, `post.focus` and `post.grade`: what lies between the scene and the eye.
+/// `post.air`, `post.focus`, `post.grade` and `post.ink`: what lies between the scene and the eye.
+#[allow(clippy::type_complexity)]
 fn seen_through(
     post: &Fields,
     cell: f64,
@@ -12,10 +13,11 @@ fn seen_through(
         Option<orbital_canvas_base::scene3d::model::AirSettings>,
         Option<orbital_canvas_base::scene3d::model::FocusSettings>,
         Option<orbital_canvas_base::scene3d::model::GradeSettings>,
+        Option<orbital_canvas_base::scene3d::model::InkSettings>,
     ),
     CanvasSceneError,
 > {
-    use orbital_canvas_base::scene3d::model::{AirSettings, FocusSettings, GradeSettings};
+    use orbital_canvas_base::scene3d::model::{AirSettings, FocusSettings, GradeSettings, InkSettings};
     let least = |f: &Fields, key: &str, path: &str, unset: Option<f64>, above: bool| {
         let value = match (opt_number(f, key, path)?, unset) {
             (Some(value), _) | (None, Some(value)) => value,
@@ -70,7 +72,33 @@ fn seen_through(
         }
         None => None,
     };
-    Ok((air, focus, grade))
+    let ink = match opt_object(post, "ink", "canvas.post")? {
+        Some(i) => {
+            let path = "canvas.post.ink";
+            check_keys(i, &["color", "width", "detail", "paint", "tones", "hatch"], path)?;
+            let share = |key: &str| match least(i, key, path, Some(0.0), false)? {
+                value if value > 1.0 => Err(bad(&join(path, key), "must be from 0 to 1")),
+                value => Ok(value as f32),
+            };
+            let tones = least(i, "tones", path, Some(0.0), false)?;
+            if tones.fract() != 0.0 || tones == 1.0 {
+                return Err(bad(&join(path, "tones"), "must be 0 or a whole number from 2"));
+            }
+            Some(InkSettings {
+                color: opt_rgb(i, "color", path)?.ok_or_else(|| bad(&join(path, "color"), "is required"))?,
+                width: least(i, "width", path, None, false)? as f32,
+                detail: share("detail")?,
+                paint: least(i, "paint", path, Some(0.0), false)? as f32,
+                tones: tones as f32,
+                hatch: share("hatch")?,
+            })
+        }
+        None => None,
+    };
+    if ink.is_some() && focus.is_some() {
+        return Err(bad("canvas.post.ink", "cannot stand beside focus: a drawing has no lens"));
+    }
+    Ok((air, focus, grade, ink))
 }
 
 pub(super) fn post_settings(
@@ -81,7 +109,7 @@ pub(super) fn post_settings(
         BloomSettings, OcclusionSettings, PostSettings, VignetteSettings,
     };
     let Some(post) = post else { return Ok(None) };
-    check_keys(post, &["bloom", "vignette", "occlusion", "air", "focus", "grade", "steady"], "canvas.post")?;
+    check_keys(post, &["bloom", "vignette", "occlusion", "air", "focus", "grade", "ink", "steady"], "canvas.post")?;
     let bloom = match opt_object(post, "bloom", "canvas.post")? {
         Some(b) => {
             check_keys(
@@ -126,12 +154,12 @@ pub(super) fn post_settings(
         }
         None => None,
     };
-    let (air, focus, grade) = seen_through(post, cell)?;
+    let (air, focus, grade, ink) = seen_through(post, cell)?;
     let steady = above_zero(post, "steady", "canvas.post")?;
     if steady.is_some_and(|s| s >= 1.0) {
         return Err(bad("canvas.post.steady", "must be under 1, or a picture never changes"));
     }
-    let settings = PostSettings { bloom, vignette, occlusion, air, focus, grade, steady };
+    let settings = PostSettings { bloom, vignette, occlusion, air, focus, grade, ink, steady };
     Ok((settings != PostSettings::default()).then_some(settings))
 }
 

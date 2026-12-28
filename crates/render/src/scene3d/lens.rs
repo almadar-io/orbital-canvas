@@ -1,6 +1,6 @@
 //! What lies between the scene and the eye, drawn on the linear picture before bloom: haze near the ground with the
 //! sun's shafts in it (`post.air`), a lens sharp at one distance (`post.focus`) and the colour of a place
-//! (`post.grade`). Also how far the opaque scene lies from the camera, for the surfaces that mirror it.
+//! (`post.grade`), and the picture as a drawing (`post.ink`). Also how far the opaque scene lies from the camera, for the surfaces that mirror it.
 
 use glam::Mat4;
 use orbital_canvas_base::scene3d::model::PostSettings;
@@ -22,6 +22,8 @@ struct Uniform {
     grade: [f32; 4],
     shade: [f32; 4],
     light: [f32; 4],
+    ink: [f32; 4],
+    strokes: [f32; 4],
 }
 
 /// The view a frame is seen through, and its sun.
@@ -61,7 +63,7 @@ pub struct Lens {
 
 /// Whether a frame with these settings is seen through anything.
 pub fn wanted(post: &PostSettings) -> bool {
-    post.air.is_some() || post.focus.is_some() || post.grade.is_some()
+    post.air.is_some() || post.focus.is_some() || post.grade.is_some() || post.ink.is_some()
 }
 
 fn texture(device: &wgpu::Device, (width, height): (u32, u32), format: wgpu::TextureFormat) -> wgpu::TextureView {
@@ -199,6 +201,7 @@ impl Lens {
         }
         let air = post.air;
         let grade = post.grade;
+        let per_mille = 0.001 * self.targets.as_ref().map_or(0.0, |t| t.size.1 as f32);
         let [r, g, b, _] = sight.sun;
         let [x, y, z, _] = sight.to_light;
         queue.write_buffer(
@@ -214,12 +217,11 @@ impl Lens {
                 shape: air.map_or([0.0, 1.0, 1.0, 0.0], |a| {
                     [a.base, a.height, a.reach, sight.shadow.unwrap_or(0.0)]
                 }),
-                focus: post.focus.map_or([0.0; 4], |f| {
-                    let high = self.targets.as_ref().map_or(0.0, |t| t.size.1 as f32);
-                    [f.at, f.range, f.blur * 0.001 * high, 0.0]
-                }),
+                focus: post.focus.map_or([0.0; 4], |f| [f.at, f.range, f.blur * per_mille, 0.0]),
                 grade: grade.map_or([0.0; 4], |g| [g.exposure, g.contrast, g.saturation, 1.0]),
                 shade: grade.map_or([1.0; 4], |g| [g.shade[0], g.shade[1], g.shade[2], 1.0]),
+                ink: post.ink.map_or([0.0; 4], |i| [i.color[0], i.color[1], i.color[2], i.width * per_mille]),
+                strokes: post.ink.map_or([0.0; 4], |i| [i.detail, i.paint * per_mille, i.tones, i.hatch]),
                 light: grade.map_or([1.0; 4], |g| [g.light[0], g.light[1], g.light[2], 1.0]),
             }),
         );

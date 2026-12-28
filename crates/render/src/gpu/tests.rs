@@ -729,3 +729,36 @@ fn a_live_buffer_resolves_for_drawing_and_control_released_or_on_another_device_
         Some(super::drawable::DrawableGpuError::NotLive { id })
     );
 }
+
+/// Each dispatch needs what the one before it wrote.
+const TWICE_AND_ONE: &str = "
+@group(0) @binding(0) var<storage, read_write> n: array<u32>;
+@compute @workgroup_size(1)
+fn main() { n[0] = n[0] * 2u + 1u; }
+";
+
+#[test]
+fn steps_in_a_row_share_a_pass_and_each_sees_the_one_before_and_a_write_between_them_starts_another() {
+    let Some((host, device)) = open() else { return };
+    let made = |op, args: &[Value], key| handle(&call(&host, op, args).unwrap(), key);
+    let n = buffer(&host, &device, 4, &["storage", "copy-src", "copy-dst"]).unwrap();
+    let shader = made(OsOp::GpuShaderCreate, &[device.clone(), text(TWICE_AND_ONE)], "shader");
+    let desc = record([("kind", text("compute")), ("shader", shader), ("entry", text("main"))]);
+    let pipeline = made(OsOp::GpuPipelineCreate, &[device.clone(), desc], "pipeline");
+    let entries = Value::array(vec![record([("binding", Value::Int(0)), ("buffer", n.clone())])]);
+    let group = made(OsOp::GpuBindGroupCreate, &[pipeline.clone(), Value::Int(0), entries], "bindGroup");
+    let step = record([(
+        "compute",
+        record([("pipeline", pipeline), ("bindGroups", Value::array(vec![group])), ("dispatch", ints(&[1, 1, 1]))]),
+    )]);
+    let passes = || host.compute_passes.swap(0, std::sync::atomic::Ordering::Relaxed);
+
+    let mut steps = vec![step.clone(); 20];
+    steps.push(read_cmd(&n, 0, 4));
+    assert_eq!(u32s(&job(&host, &device, steps).unwrap()[0]), [(1 << 20) - 1]);
+    assert_eq!(passes(), 1, "twenty steps in a row");
+
+    let between = vec![step.clone(), step.clone(), write_cmd(&n, 0, u32_bytes(&[5])), step.clone(), step, read_cmd(&n, 0, 4)];
+    assert_eq!(u32s(&job(&host, &device, between).unwrap()[0]), [23], "the write lands between the steps");
+    assert_eq!(passes(), 2, "the write ends the pass before it");
+}

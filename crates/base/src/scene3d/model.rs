@@ -92,6 +92,8 @@ pub struct PostSettings {
     pub focus: Option<FocusSettings>,
     #[serde(default)]
     pub grade: Option<GradeSettings>,
+    #[serde(default)]
+    pub ink: Option<InkSettings>,
     /// How much of a picture comes from the ones before it, from 0 to under 1: more calms finer flicker and settles
     /// later. `None` draws each on its own.
     #[serde(default)]
@@ -127,6 +129,19 @@ pub struct GradeSettings {
     pub saturation: f32,
     pub shade: [f32; 3],
     pub light: [f32; 3],
+}
+
+/// The picture as a drawing: `color` lines, `width` thousandths of the view's height wide, where a shape ends and, by
+/// `detail` from 0 to 1, where its colours change. `paint` thousandths of the view's height are gathered into one
+/// patch, light falls in `tones` flat steps and `hatch` from 0 to 1 strokes the dark; 0 leaves each as it is.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct InkSettings {
+    pub color: [f32; 3],
+    pub width: f32,
+    pub detail: f32,
+    pub paint: f32,
+    pub tones: f32,
+    pub hatch: f32,
 }
 
 /// Where surfaces come close to each other less light from all around reaches them: `radius` world units is how near

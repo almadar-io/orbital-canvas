@@ -684,7 +684,12 @@ impl GpuHost {
             let mut encoder = ctx
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            // Dispatches in a row share a pass: a pass each costs a driver memory it keeps, and time to open and end.
+            let mut open: Option<wgpu::ComputePass<'static>> = None;
             for (command, at) in commands.iter().zip(&slots) {
+                if !matches!(command, Cmd::Compute { .. }) {
+                    open = None;
+                }
                 match command {
                     Cmd::WriteBuffer {
                         buffer,
@@ -744,15 +749,26 @@ impl GpuHost {
                         dispatch,
                     } => {
                         let stamp = crate::pass_times::pass_with(|| pass_name(*ids));
-                        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                            label: None,
-                            timestamp_writes: stamp.as_ref().map(crate::pass_times::Stamp::compute),
-                        });
+                        let mut pass = match open.take().filter(|_| stamp.is_none()) {
+                            Some(pass) => pass,
+                            None => {
+                                #[cfg(test)]
+                                self.compute_passes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                encoder
+                                    .begin_compute_pass(&wgpu::ComputePassDescriptor {
+                                        label: None,
+                                        timestamp_writes: stamp.as_ref().map(crate::pass_times::Stamp::compute),
+                                    })
+                                    .forget_lifetime()
+                            }
+                        };
                         pass.set_pipeline(pipeline);
                         for (slot, group) in groups {
                             pass.set_bind_group(*slot, group, &[]);
                         }
                         pass.dispatch_workgroups(dispatch[0], dispatch[1], dispatch[2]);
+                        // a timed pass times one dispatch
+                        open = stamp.is_none().then_some(pass);
                     }
                     Cmd::Render {
                         ids,
@@ -861,6 +877,7 @@ impl GpuHost {
                     Cmd::Stamp { set, index } => encoder.write_timestamp(set, *index),
                 }
             }
+            drop(open);
             ctx.queue.submit(std::iter::once(encoder.finish()));
             crate::pass_times::end(&ctx.device, &ctx.queue);
             if maps.is_empty() {

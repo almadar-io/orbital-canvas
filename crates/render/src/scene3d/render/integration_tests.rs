@@ -1938,6 +1938,24 @@ fn a_grade_and_a_lens_change_only_what_they_name() {
     assert!(soft > sharp + 2, "sharp {sharp} soft {soft}");
 }
 
+#[test]
+fn ink_draws_a_line_where_a_shape_ends_and_none_across_a_flat_floor() {
+    use orbital_canvas_base::scene3d::model::InkSettings;
+    let Some(mut r) = renderer() else { return };
+    let mut s = floor_and_wall(0.0);
+    s.meshes[0].material.color = [1.0; 3];
+    let ink = InkSettings { color: [0.0, 0.0, 1.0], width: 12.0, detail: 0.0, paint: 0.0, tones: 0.0, hatch: 0.0 };
+    let mut seen = |ink: Option<InkSettings>| {
+        s.post = Some(PostSettings { ink, ..Default::default() });
+        draw(&mut r, &s)
+    };
+    let (plain, inked) = (seen(None), seen(Some(ink)));
+    let changed = |y: u32| pixel(&plain, SIZE / 2, y) != pixel(&inked, SIZE / 2, y);
+    let lines = (0..SIZE).filter(|&y| changed(y)).count() as u32;
+    assert!((1..SIZE / 8).contains(&lines), "a line, not a wash: {lines} of {SIZE} rows");
+    assert!(!changed(SIZE - 2) && !changed(SIZE / 4), "flat floor and wall stay as they are");
+}
+
 /// A wall seen from the front, a lamp before it at `lamp`, and a small block between the lamp and the wall's middle.
 fn wall_behind_a_block(lamp: [f32; 3], casts: bool) -> Scene3D {
     let mut wall = instance(

@@ -20,6 +20,10 @@ struct Lens {
   grade: vec4<f32>,
   shade: vec4<f32>,
   light: vec4<f32>,
+  // rgb: the lines' colour, w: their width in pixels
+  ink: vec4<f32>,
+  // x: how much lines follow the colours, y: a patch's radius in pixels, z: steps of light, w: strokes in the dark
+  strokes: vec4<f32>,
 };
 
 @group(0) @binding(0) var scene_map: texture_2d<f32>;
@@ -147,9 +151,93 @@ fn graded(seen: vec4<f32>) -> vec4<f32> {
   return vec4<f32>(c * mix(lens.shade.rgb, lens.light.rgb, smoothstep(0.0, 0.5, bright)), seen.a);
 }
 
+fn seen_at(pixel: vec2<f32>) -> vec4<f32> {
+  return hazed(pixel / vec2<f32>(textureDimensions(scene_map)));
+}
+
+// light as evenly as the eye counts it, from 0 to about 1
+fn shown(c: vec3<f32>) -> f32 {
+  let bright = max(dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0);
+  return sqrt(bright / (1.0 + 0.15 * bright));
+}
+
+// the calmest of the four corners around a place, so a patch keeps its edge and loses its grain (Kuwahara)
+fn patch_at(pixel: vec2<f32>, own: vec4<f32>) -> vec4<f32> {
+  if (lens.strokes.y < 1.0) {
+    return own;
+  }
+  let gap = lens.strokes.y / 3.0;
+  var best = own;
+  var least = 1e9;
+  for (var corner = 0; corner < 4; corner++) {
+    let way = vec2<f32>(f32(corner & 1) * 2.0 - 1.0, f32(corner >> 1u) * 2.0 - 1.0);
+    var sum = vec4<f32>(0.0);
+    var squares = 0.0;
+    var levels = 0.0;
+    for (var i = 0; i < 4; i++) {
+      for (var j = 0; j < 4; j++) {
+        let tap = seen_at(pixel + way * vec2<f32>(f32(i), f32(j)) * gap);
+        let level = shown(tap.rgb);
+        sum += tap;
+        levels += level;
+        squares += level * level;
+      }
+    }
+    let unrest = squares / 16.0 - levels * levels / 256.0;
+    if (unrest < least) {
+      least = unrest;
+      best = sum / 16.0;
+    }
+  }
+  return best;
+}
+
+// Depth is straight along any flat surface on the view, so where it bends a shape ends or folds.
+fn line_at(pixel: vec2<f32>) -> f32 {
+  let size = vec2<f32>(textureDimensions(depth_map));
+  let here = depth_at(pixel / size);
+  var bend = 0.0;
+  var change = 0.0;
+  let reach = 0.5 * lens.ink.w;
+  for (var i = 0; i < 4; i++) {
+    let angle = f32(i) * 0.7853982;
+    let off = vec2<f32>(cos(angle), sin(angle)) * reach;
+    let sides = depth_at((pixel + off) / size) + depth_at((pixel - off) / size);
+    bend = max(bend, abs(sides - 2.0 * here) / max(1.0 - max(here, 0.5 * sides), 1e-5));
+    if (lens.strokes.x > 0.0) {
+      change = max(change, abs(shown(seen_at(pixel + off).rgb) - shown(seen_at(pixel - off).rgb)));
+    }
+  }
+  return max(smoothstep(0.02, 0.06, bend), lens.strokes.x * smoothstep(0.10, 0.28, change));
+}
+
+fn drawn(pixel: vec2<f32>, own: vec4<f32>) -> vec4<f32> {
+  if (lens.ink.w + lens.strokes.y + lens.strokes.z + lens.strokes.w <= 0.0) {
+    return graded(own);
+  }
+  var c = graded(patch_at(pixel, own));
+  let level = shown(c.rgb);
+  if (lens.strokes.z > 0.0) {
+    let step = level * lens.strokes.z;
+    let flat_level = (floor(step) + smoothstep(0.42, 0.58, fract(step))) / lens.strokes.z;
+    c = vec4<f32>(c.rgb * pow(max(flat_level, 0.35 / lens.strokes.z) / max(level, 1e-3), 2.0), c.a);
+  }
+  if (lens.strokes.w > 0.0) {
+    let gap = max(f32(textureDimensions(scene_map).y) * 0.007, 4.0);
+    let across = abs(fract((pixel.x + pixel.y) / gap) - 0.5) * 2.0;
+    let thick = clamp(0.75 - 2.2 * level, 0.0, 0.7);
+    c = vec4<f32>(mix(c.rgb, lens.ink.rgb, lens.strokes.w * c.a * smoothstep(1.0 - thick, 1.0 - thick + 0.25, across) * step(0.001, thick)), c.a);
+  }
+  if (lens.ink.w > 0.0) {
+    let line = line_at(pixel);
+    c = vec4<f32>(mix(c.rgb, lens.ink.rgb, line), max(c.a, line));
+  }
+  return c;
+}
+
 @fragment
 fn fs_lens(@builtin(position) clip: vec4<f32>) -> @location(0) vec4<f32> {
-  return graded(hazed(clip.xy / vec2<f32>(textureDimensions(scene_map))));
+  return drawn(clip.xy, seen_at(clip.xy));
 }
 
 struct Taken {
