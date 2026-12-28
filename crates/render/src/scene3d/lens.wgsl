@@ -198,7 +198,8 @@ fn line_at(pixel: vec2<f32>) -> f32 {
   let here = depth_at(pixel / size);
   var bend = 0.0;
   var change = 0.0;
-  let reach = 0.5 * lens.ink.w;
+  // a neighbour is at least one pixel away, or a thin line is lost in a small picture
+  let reach = max(0.5 * lens.ink.w, 1.0);
   for (var i = 0; i < 4; i++) {
     let angle = f32(i) * 0.7853982;
     let off = vec2<f32>(cos(angle), sin(angle)) * reach;

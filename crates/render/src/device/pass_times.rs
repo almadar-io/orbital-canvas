@@ -151,6 +151,18 @@ pub fn take() -> Taken {
     }
 }
 
+/// What [`take`] gives, as the items a trace carries (EXEC-COST-1); what was dropped, and why there are none, is logged.
+pub fn take_items() -> Vec<serde_json::Value> {
+    let taken = take();
+    if let Some(notice) = taken.notice {
+        tracing::warn!("{notice}");
+    }
+    if taken.dropped > 0 {
+        tracing::warn!(dropped = taken.dropped, "graphics times nobody took in time were dropped");
+    }
+    taken.times.iter().map(|times| serde_json::json!({ "type": "trace", "graphics": times })).collect()
+}
+
 /// A submission of `kind` starts: the passes this thread encodes until [`end`] belong to it.
 pub fn begin(device: &wgpu::Device, kind: &'static str) {
     if !ON.load(std::sync::atomic::Ordering::Acquire) {
@@ -401,6 +413,12 @@ mod tests {
         measure(Some(Arc::new(Seven)));
         picture();
         let taken = take();
+        picture();
+        let items = take_items();
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!((&items[0]["type"], &items[0]["graphics"]["kind"]), (&"trace".into(), &"picture".into()));
+        assert_eq!(items[0]["graphics"]["startNs"], 7);
+        assert!(take_items().is_empty(), "taken once");
         let wide = SECTION as usize * 2 + 22;
         for _ in 0..SETS * SECTIONS as usize {
             under_way(&vec!["crowd"; wide]);

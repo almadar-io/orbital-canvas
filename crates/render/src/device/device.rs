@@ -21,12 +21,14 @@ fn slot() -> MutexGuard<'static, Option<SharedDevice>> {
     SLOT.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Features canvas asks for when the adapter has them; everything else stays off.
+/// Features canvas asks for when the adapter has them; everything else stays off. A window that shares its device opens
+/// it with these too.
+pub const WANTED_FEATURES: wgpu::Features = wgpu::Features::TIMESTAMP_QUERY
+    .union(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)
+    .union(wgpu::Features::FLOAT32_FILTERABLE);
+
 fn wanted_features(adapter: &wgpu::Adapter) -> wgpu::Features {
-    adapter.features()
-        & (wgpu::Features::TIMESTAMP_QUERY
-            | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS
-            | wgpu::Features::FLOAT32_FILTERABLE)
+    adapter.features() & WANTED_FEATURES
 }
 
 fn new_instance() -> wgpu::Instance {
