@@ -133,36 +133,29 @@ pub(super) async fn scoped_beside<T>(device: &wgpu::Device, f: impl FnOnce() -> 
 }
 
 /// Let the device run its callbacks until `done` settles. The browser event loop does that by itself.
+///
+/// A blocking `poll(wait)` notices finished work about 1.5 ms late on Metal, so this polls without blocking and sleeps
+/// between polls, from 20 µs doubling to 500 µs: short work is seen within tens of microseconds, long work costs a few
+/// polls per millisecond.
 pub(super) fn drive<T>(device: &wgpu::Device, done: &Receiver<T>) -> Result<(), OsError> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        poll_until(device, || done.settled())
+        let mut pause = std::time::Duration::from_micros(20);
+        loop {
+            device
+                .poll(wgpu::PollType::Poll)
+                .map_err(|e| io_error(format!("device poll failed: {e}")))?;
+            if done.settled() {
+                return Ok(());
+            }
+            std::thread::sleep(pause);
+            pause = (pause * 2).min(std::time::Duration::from_micros(500));
+        }
     }
     #[cfg(target_arch = "wasm32")]
     {
         let _ = (device, done);
         Ok(())
-    }
-}
-
-/// Run the device's callbacks until `done`, holding none of the device's locks between polls, so other work is still
-/// submitted meanwhile.
-///
-/// A blocking `poll(wait)` notices finished work about 1.5 ms late on Metal, so this polls without blocking and sleeps
-/// between polls, from 20 µs doubling to 500 µs: short work is seen within tens of microseconds, long work costs a few
-/// polls per millisecond.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn poll_until(device: &wgpu::Device, done: impl Fn() -> bool) -> Result<(), OsError> {
-    let mut pause = std::time::Duration::from_micros(20);
-    loop {
-        device
-            .poll(wgpu::PollType::Poll)
-            .map_err(|e| io_error(format!("device poll failed: {e}")))?;
-        if done() {
-            return Ok(());
-        }
-        std::thread::sleep(pause);
-        pause = (pause * 2).min(std::time::Duration::from_micros(500));
     }
 }
 

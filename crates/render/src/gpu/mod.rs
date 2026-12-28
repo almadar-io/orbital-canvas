@@ -12,8 +12,6 @@
 mod create;
 pub mod drawable;
 mod io;
-#[cfg(not(target_arch = "wasm32"))]
-pub use io::poll_until;
 mod names;
 mod signal;
 mod submit;
