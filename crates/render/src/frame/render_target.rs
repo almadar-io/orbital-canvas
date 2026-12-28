@@ -18,6 +18,14 @@ pub fn density_within(points: (u32, u32), density: f32, limit: u32) -> f32 {
     density.min((limit as f32 / longest).max(1.0))
 }
 
+/// The pixel density a picture laid out in `points` is painted at on a surface of `size` pixels: its pixels per point. A
+/// picture whose shape is not the surface's (the last layout, drawn once on a surface that was just turned) is
+/// stretched over it and painted no denser than its tighter side.
+pub fn density_on(size: (u32, u32), points: (f32, f32)) -> f32 {
+    let (across, down) = (size.0 as f32 / points.0.max(1.0), size.1 as f32 / points.1.max(1.0));
+    if (across - down).abs() * points.1.max(1.0) <= across.max(down) { across } else { across.min(down) }
+}
+
 /// A hash of what a target paints: its size, its commands (or the key the walk took of them), the clock when it is live or holds a live material, the
 /// font and asset generations, and the version of every target its children read.
 pub(crate) fn content_hash(
@@ -222,6 +230,21 @@ impl Drop for TargetStore {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_picture_laid_out_for_the_other_way_up_is_painted_no_denser_than_its_tighter_side() {
+        // the phone of 2026-12-28: an upright layout on a surface just turned; 6.09 asked 7800x4875 of a 1280x800 box
+        assert_eq!(super::density_on((2340, 1080), (384.0, 750.0)), 1.44);
+        assert_eq!(super::density_on((1080, 2340), (832.0, 384.0)), 1080.0 / 832.0);
+    }
+
+    #[test]
+    fn control_a_picture_of_the_surfaces_shape_keeps_its_exact_width_density() {
+        assert_eq!(super::density_on((2340, 1080), (832.0, 384.0)), 2340.0 / 832.0);
+        // points are whole, so the sides differ by up to a point
+        assert_eq!(super::density_on((1080, 2108), (384.0, 750.0)), 1080.0 / 384.0);
+        assert_eq!(super::density_on((64, 64), (0.0, 0.0)), 64.0);
+    }
+
     #[test]
     fn a_texture_that_fits_keeps_its_density() {
         assert_eq!(super::density_within((400, 300), 2.0, 2048), 2.0);

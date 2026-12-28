@@ -517,7 +517,7 @@ impl SharedDeviceRenderer {
         let target = frame_texture.as_ref().unwrap_or(final_target);
         let width = packet.width.max(1.0) as u32;
         let height = packet.height.max(1.0) as u32;
-        let density = target.width() as f32 / packet.width.max(1.0);
+        let density = crate::render_target::density_on((target.width(), target.height()), (packet.width, packet.height));
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
         crate::pass_times::begin(&self.device, "picture");
         let mut encoder = self

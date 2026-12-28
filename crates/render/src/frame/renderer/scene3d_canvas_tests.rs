@@ -234,3 +234,20 @@ fn a_scene_without_an_embedded_scene_makes_no_target_and_an_embedded_one_reuses_
         "one target is two textures at most: {created:?}"
     );
 }
+
+#[test]
+fn a_scene_in_a_picture_of_another_shape_takes_no_more_pixels_than_the_tighter_side_shows() {
+    let Some(mut r) = super::svg_sprite_tests::renderer() else {
+        return;
+    };
+    let mut packet = map_at(&spinning_box(), 1000.0);
+    if super::svg_sprite_tests::draw(&mut r, &packet, 64).is_none() {
+        return;
+    }
+    let alike = r.targets_painted().1;
+    packet.width = 16.0;
+    super::svg_sprite_tests::draw(&mut r, &packet, 64).expect("GPU readback");
+    let turned = r.targets_painted().1 - alike;
+    assert!(alike > 0, "control: the scene is painted into a target");
+    assert!(turned <= alike, "{turned} pixels for a stretched picture, {alike} for its own shape");
+}

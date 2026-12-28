@@ -1217,6 +1217,7 @@ impl Renderer3D {
         if fits {
             return;
         }
+        tracing::info!(target: "almadar::scene3d", width, height, ?format, samples, "scene targets made");
         let color = (samples > 1).then(|| {
             self.device
                 .create_texture(&wgpu::TextureDescriptor {
