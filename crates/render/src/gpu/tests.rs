@@ -739,6 +739,7 @@ fn main() { n[0] = n[0] * 2u + 1u; }
 
 #[test]
 fn steps_in_a_row_share_a_pass_and_each_sees_the_one_before_and_a_write_between_them_starts_another() {
+    let _alone = crate::pass_times::alone();
     let Some((host, device)) = open() else { return };
     let made = |op, args: &[Value], key| handle(&call(&host, op, args).unwrap(), key);
     let n = buffer(&host, &device, 4, &["storage", "copy-src", "copy-dst"]).unwrap();

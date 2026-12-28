@@ -120,6 +120,13 @@ static METER: Mutex<Meter> = Mutex::new(Meter {
     notice: None,
 });
 
+/// Held by a test that measures, and by one whose passes measuring would change: measuring holds for the whole process.
+#[cfg(test)]
+pub(crate) fn alone() -> MutexGuard<'static, ()> {
+    static ALONE: Mutex<()> = Mutex::new(());
+    ALONE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn meter() -> MutexGuard<'static, Meter> {
     METER.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
@@ -449,11 +456,31 @@ mod tests {
             queue.submit([encoder.finish()]);
             end(device, queue);
         };
-        // Once for the passes, once for reading their marks back.
-        let finish = || (0..2).for_each(|_| drop(device.poll(wgpu::PollType::Wait).expect("the card finishes")));
+        let _alone = alone();
+        // A poll on another test's thread may be the one that hears the card: the marks are read once every section is free.
+        let finish = || {
+            for _ in 0..5_000 {
+                device.poll(wgpu::PollType::Wait).expect("the card finishes");
+                let meter = meter();
+                let made = meter.made.iter().find(|(of, _)| *of == **device).map_or(0, |m| m.1) * SECTIONS as usize;
+                if meter.free.iter().filter(|section| section.device == **device).count() == made {
+                    return;
+                }
+                drop(meter);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            panic!("the marks of a picture were never read");
+        };
         let picture = || {
             under_way(&["first", "second", "second"]);
             finish();
+        };
+        // Pictures of other tests are measured too, and read the same clock.
+        let own_items = || -> Vec<serde_json::Value> {
+            let own = |item: &serde_json::Value| {
+                item["graphics"]["passes"].as_array().is_some_and(|passes| passes.iter().any(|p| p["name"] == "first"))
+            };
+            take_items().into_iter().filter(own).collect()
         };
         measure(None);
         picture();
@@ -462,17 +489,18 @@ mod tests {
         picture();
         let taken = take();
         picture();
-        let items = take_items();
+        let items = own_items();
         assert_eq!(items.len(), 1, "{items:?}");
         assert_eq!((&items[0]["type"], &items[0]["graphics"]["kind"]), (&"trace".into(), &"picture".into()));
         assert_eq!(items[0]["graphics"]["startNs"], 7);
-        assert!(take_items().is_empty(), "taken once");
+        assert!(own_items().is_empty(), "taken once");
         measure(None);
         measure(Some(Arc::new(Ticking::default())));
         picture();
-        let told = take_items();
+        let told = own_items();
         let told = &told[0]["graphics"];
-        assert_eq!((&told["startNs"], &told["encodeNs"], &told["heardNs"]), (&2.into(), &1.into(), &1.into()), "{told}");
+        let [start, encode, heard] = ["startNs", "encodeNs", "heardNs"].map(|field| told[field].as_u64().unwrap_or(0));
+        assert!(encode >= 1 && start > encode && heard >= 1, "{told}");
         measure(None);
         measure(Some(Arc::new(Seven)));
         let timed_apart = || {
@@ -499,8 +527,13 @@ mod tests {
             );
             assert!(crowd.ns < 1_000_000_000, "marks of the picture before are not counted: {crowd:?}");
         }
-        let mut held: Vec<Section> = std::iter::from_fn(|| meter().section(device)).collect();
-        picture();
+        let mut held: Vec<Section> = Vec::new();
+        while held.len() < SETS * SECTIONS as usize {
+            held.extend(std::iter::from_fn(|| meter().section(device)));
+            device.poll(wgpu::PollType::Poll).expect("the card answers");
+        }
+        take();
+        under_way(&["first", "second", "second"]);
         let without = take();
         meter().free.append(&mut held);
         measure(None);

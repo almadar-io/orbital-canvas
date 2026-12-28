@@ -235,6 +235,8 @@ struct Draw {
     slot: usize,
     mesh: u64,
     depth: f32,
+    /// How far its farthest point lies, by the depth before it is divided: right for points behind the camera too.
+    reach: f32,
     list: List,
     mirrors: bool,
     transparent: bool,
@@ -366,6 +368,9 @@ pub struct Renderer3D {
     /// How many meshes the last frame's shadow and lit passes drew.
     #[cfg(test)]
     drawn: (usize, usize),
+    /// The meshes of the last picture in the order they were drawn, by their place in the scene.
+    #[cfg(test)]
+    painted: Vec<usize>,
 }
 
 fn uniform_entry(
@@ -782,6 +787,8 @@ impl Renderer3D {
             glow,
             #[cfg(test)]
             drawn: (0, 0),
+            #[cfg(test)]
+            painted: Vec::new(),
         }
     }
 
@@ -2056,6 +2063,7 @@ impl Renderer3D {
                 slot: i,
                 mesh,
                 depth: view_proj.project_point3(center).z,
+                reach: corners.as_ref().map_or(&[center][..], |c| &c[..]).iter().fold(f32::MIN, |far, &c| far.max((view_proj * c.extend(1.0)).z)),
                 list,
                 mirrors: mirrors > 0.0,
                 transparent: m.is_transparent(),
@@ -2263,15 +2271,16 @@ impl Renderer3D {
             .unwrap_or(&self.all_open)
             .clone();
 
-        // Opaque front to back, transmissive front to back, then transparent back to front.
+        // Opaque front to back by its farthest point, so that a ground comes after what stands on it and hides part of it;
+        // transmissive front to back, then transparent back to front.
         let mut order: Vec<usize> = (0..draws.len()).filter(|&d| draws[d].seen).collect();
         order.sort_by(|&a, &b| {
             let (da, db) = (&draws[a], &draws[b]);
             da.list.cmp(&db.list).then_with(|| {
-                if da.list == List::Transparent {
-                    db.depth.total_cmp(&da.depth)
-                } else {
-                    da.depth.total_cmp(&db.depth)
+                match da.list {
+                    List::Opaque => da.reach.total_cmp(&db.reach),
+                    List::Transmissive => da.depth.total_cmp(&db.depth),
+                    List::Transparent => db.depth.total_cmp(&da.depth),
                 }
             })
         });
@@ -2282,6 +2291,7 @@ impl Renderer3D {
                 .filter(|d| d.cast_shadow && !d.transparent)
                 .count();
             self.drawn = (shadowed, order.len());
+            self.painted = order.iter().map(|&d| draws[d].slot).collect();
         }
         let mut map_groups: Vec<Option<wgpu::BindGroup>> = Vec::with_capacity(draws.len());
         for draw in &draws {

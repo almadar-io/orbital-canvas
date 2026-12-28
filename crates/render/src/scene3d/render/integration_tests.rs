@@ -1304,6 +1304,19 @@ fn what_is_out_of_view_is_not_drawn_and_what_only_casts_a_shadow_into_it_still_d
 }
 
 #[test]
+fn a_wide_ground_is_painted_after_what_stands_on_it() {
+    let Some(mut r) = renderer() else { return };
+    let put = |size: [f32; 3], at: [f32; 3]| {
+        instance(geometry::cuboid(size[0], size[1], size[2]).unwrap(), Mat4::from_translation(at.into()), Material::default())
+    };
+    let ground = put([40.0, 0.2, 40.0], [0.0, -1.1, 0.0]);
+    let (near, far) = (put([0.5; 3], [0.0, -0.5, 1.0]), put([0.5; 3], [0.0, -0.5, -2.0]));
+    let given = scene(vec![ground, far, near]);
+    draw(&mut r, &given);
+    assert_eq!(r.painted, [2, 1, 0], "the nearer box, the farther one, then the ground that reaches past both");
+}
+
+#[test]
 fn a_box_is_out_of_view_only_when_it_all_lies_beyond_one_side() {
     let view = Mat4::perspective_rh(1.0, 1.0, 0.1, 50.0);
     let at = |x: f32, y: f32, z: f32, half: f32| {
