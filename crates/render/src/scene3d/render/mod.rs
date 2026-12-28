@@ -2,6 +2,7 @@
 //! cached by content, and the frame renders multisampled into any target texture of the renderer's device.
 
 use super::environment::{Environment, Source};
+use super::bounce::{self, Bounced};
 use super::lens::{self, Lens, Sight};
 use super::steady::Steady;
 use super::occlusion::Occlusion;
@@ -52,6 +53,9 @@ struct FrameUniform {
     fog_range: [f32; 4],
     point_shadow: [[f32; 4]; MAX_POINTS],
     point_size: [[f32; 4]; MAX_POINTS / 4],
+    bounce_low: [f32; 4],
+    bounce_high: [f32; 4],
+    bounce_points: [f32; 4],
 }
 
 #[repr(C)]
@@ -346,6 +350,7 @@ pub struct Renderer3D {
     occlusion: Option<Occlusion>,
     lens: Option<Lens>,
     steady: Option<Steady>,
+    bounced: Option<Bounced>,
     /// The place on the page the next picture is for.
     place: String,
     /// One white texel: every place is open to the light from all around.
@@ -480,6 +485,7 @@ impl Renderer3D {
                 detail_entry(7),
                 detail_entry(8),
                 depth_entry(9),
+                detail_entry(10),
             ],
         });
         let shadow_frame_layout =
@@ -763,6 +769,7 @@ impl Renderer3D {
             occlusion: None,
             lens: None,
             steady: None,
+            bounced: None,
             place: String::new(),
             all_open,
             eye_frame_buffer,
@@ -1250,6 +1257,90 @@ impl Renderer3D {
         Ok(())
     }
 
+    /// The points of a bounce box that are due each draw the scene in six small pictures, which are then gathered.
+    fn look_round(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        scene: &Scene3D,
+        frame: &FrameUniform,
+        due: &bounce::Due,
+        draw: impl Fn(&Self, &mut wgpu::RenderPass<'_>),
+        [shadow, lamps]: [&wgpu::TextureView; 2],
+    ) -> Result<(), Render3DError> {
+        let (Some(grid), Some(bounced)) = (scene.lights.bounce, &self.bounced) else {
+            return Ok(());
+        };
+        let length = std::mem::size_of::<FrameUniform>() as u64;
+        let stride = length.next_multiple_of(u64::from(self.device.limits().min_uniform_buffer_offset_alignment));
+        let mut bytes = Vec::with_capacity((stride * u64::from(due.count) * 6) as usize);
+        for i in due.first..due.first + due.count {
+            let at = bounce::point_at(&grid, i);
+            for view in lamp_views(at, scene.camera.near, scene.camera.far) {
+                let mut seen = *frame;
+                seen.view_proj = view.to_cols_array_2d();
+                seen.camera_pos = [at.x, at.y, at.z, 1.0];
+                seen.options = [frame.options[0], 0.0, 0.0, 0.0];
+                seen.fog_color[3] = 0.0;
+                seen.bounce_low[3] = 0.0;
+                seen.bounce_points[3] = 1.0;
+                bytes.extend_from_slice(bytemuck::bytes_of(&seen));
+                bytes.resize(bytes.len().next_multiple_of(stride as usize), 0);
+            }
+        }
+        let frames = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("scene3d bounce frames"),
+            size: bytes.len() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        self.queue.write_buffer(&frames, 0, &bytes);
+        let groups = (0..u64::from(due.count) * 6)
+            .map(|i| {
+                let one = wgpu::BufferBinding {
+                    buffer: &frames,
+                    offset: i * stride,
+                    size: wgpu::BufferSize::new(length),
+                };
+                let nothing = self.transmission.placeholder_view();
+                self.frame_group(one, [shadow, lamps, &self.all_open], None, nothing, &self.all_open, &self.all_open)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let name = "scene3d bounce";
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some(name),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &due.seen,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &due.depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: crate::pass_times::pass(name).as_ref().map(crate::pass_times::Stamp::render),
+            occlusion_query_set: None,
+        });
+        for (i, group) in groups.iter().enumerate() {
+            let i = i as u32;
+            let (left, top) = (i % 6 * bounce::SIDE, (due.first + i / 6) * bounce::SIDE);
+            pass.set_viewport(left as f32, top as f32, bounce::SIDE as f32, bounce::SIDE as f32, 0.0, 1.0);
+            pass.set_scissor_rect(left, top, bounce::SIDE, bounce::SIDE);
+            pass.set_bind_group(0, group, &[]);
+            draw(self, &mut pass);
+        }
+        drop(pass);
+        bounced.gather(&self.device, encoder, due);
+        Ok(())
+    }
+
     /// Names the place on the page the next picture is for: pictures of one place follow each other.
     pub fn show_at(&mut self, place: &str) {
         if self.place != place {
@@ -1360,8 +1451,8 @@ impl Renderer3D {
 
     fn frame_group(
         &self,
-        uniform: &wgpu::Buffer,
-        [shadow, lamps]: [&wgpu::TextureView; 2],
+        uniform: wgpu::BufferBinding<'_>,
+        [shadow, lamps, bounced]: [&wgpu::TextureView; 3],
         environment: Option<&SurroundingsKey>,
         transmission: &wgpu::TextureView,
         open: &wgpu::TextureView,
@@ -1380,7 +1471,7 @@ impl Renderer3D {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: uniform.as_entire_binding(),
+                    resource: wgpu::BindingResource::Buffer(uniform),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -1411,6 +1502,10 @@ impl Renderer3D {
                 wgpu::BindGroupEntry {
                     binding: 9,
                     resource: wgpu::BindingResource::TextureView(lamps),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: wgpu::BindingResource::TextureView(bounced),
                 },
             ],
         }))
@@ -1564,6 +1659,9 @@ impl Renderer3D {
             fog_range: scene.fog.map_or([0.0; 4], |f| [f.near, f.far, 0.0, 0.0]),
             point_shadow: [[-1.0, 0.0, 0.0, 0.0]; MAX_POINTS],
             point_size: [[0.0; 4]; MAX_POINTS / 4],
+            bounce_low: [0.0; 4],
+            bounce_high: [0.0; 4],
+            bounce_points: [0.0; 4],
         };
         if let Some(light) = scene.lights.directional {
             let to_light =
@@ -1578,6 +1676,11 @@ impl Renderer3D {
         for (i, p) in scene.lights.points.iter().enumerate() {
             frame.point_pos[i] = [p.position[0], p.position[1], p.position[2], p.distance];
             frame.point_color[i] = color3(p.color, p.intensity, p.decay);
+        }
+        if let Some(b) = scene.lights.bounce {
+            frame.bounce_low = [b.low[0], b.low[1], b.low[2], 1.0];
+            frame.bounce_high = [b.high[0], b.high[1], b.high[2], 0.0];
+            frame.bounce_points = [b.points[0] as f32, b.points[1] as f32, b.points[2] as f32, 0.0];
         }
         // each lamp with shadows: its six views and the side of their pictures, all lamps sharing the widest
         let mut lamps: Vec<[Mat4; 6]> = Vec::new();
@@ -2216,6 +2319,29 @@ impl Renderer3D {
                 }
             }
         }
+        let bounce_view = match scene.lights.bounce {
+            None => self.all_open.clone(),
+            Some(grid) => {
+                let thrown: Vec<usize> = (0..draws.len())
+                    .filter(|&i| draws[i].list == List::Opaque && !draws[i].glow)
+                    .collect();
+                let key = |draw: &Draw| pipeline_key(draw, bounce::FORMAT, 1, draw.side);
+                for &i in &thrown {
+                    self.pipeline(key(&draws[i]));
+                }
+                let loaded = map_groups.iter().flatten().count();
+                let due = self
+                    .bounced
+                    .get_or_insert_with(|| Bounced::new(&self.device, &self.queue, lamp_views(Vec3::ZERO, 1.0, 2.0)))
+                    .due(&self.device, &self.place, self.clock, grid, (draws.len(), loaded));
+                self.look_round(encoder, scene, &frame, &due, |renderer, pass| {
+                    for &i in &thrown {
+                        renderer.draw_mesh(pass, &draws[i], &object_group, &bones_group, map_groups[i].as_ref(), key(&draws[i]));
+                    }
+                }, [&shadow_view, &lamp_view])?;
+                due.light
+            }
+        };
         let grid_key = GridKey {
             format: lit_format,
             samples,
@@ -2301,8 +2427,8 @@ impl Renderer3D {
         // three's renderTransmissionPass: the opaque list, then double-sided transmissive back faces.
         let transmission_view = if transmissive {
             let opaque_group = self.frame_group(
-                &self.linear_frame_buffer,
-                [&shadow_view, &lamp_view],
+                self.linear_frame_buffer.as_entire_buffer_binding(),
+                [&shadow_view, &lamp_view, &bounce_view],
                 with_environment.as_ref().map(|(key, _)| key),
                 self.transmission.placeholder_view(),
                 &self.all_open,
@@ -2342,8 +2468,8 @@ impl Renderer3D {
                 .collect();
             if !back_faces.is_empty() {
                 let back_group = self.frame_group(
-                    &self.linear_frame_buffer,
-                    [&shadow_view, &lamp_view],
+                    self.linear_frame_buffer.as_entire_buffer_binding(),
+                    [&shadow_view, &lamp_view, &bounce_view],
                     with_environment.as_ref().map(|(key, _)| key),
                     &self.transmission.opaque_view()?,
                     &self.all_open,
@@ -2375,8 +2501,8 @@ impl Renderer3D {
             None
         };
         let frame_group = self.frame_group(
-            &self.frame_buffer,
-            [&shadow_view, &lamp_view],
+            self.frame_buffer.as_entire_buffer_binding(),
+            [&shadow_view, &lamp_view, &bounce_view],
             with_environment.as_ref().map(|(key, _)| key),
             transmission_view
                 .as_ref()
@@ -2522,6 +2648,9 @@ impl Renderer3D {
         let clock = self.clock;
         if let Some(steady) = &mut self.steady {
             steady.prune(clock.saturating_sub(KEEP_FRAMES));
+        }
+        if let Some(bounced) = &mut self.bounced {
+            bounced.prune(clock.saturating_sub(KEEP_FRAMES));
         }
         self.meshes
             .retain(|_, mesh| clock - mesh.last_used <= KEEP_FRAMES);

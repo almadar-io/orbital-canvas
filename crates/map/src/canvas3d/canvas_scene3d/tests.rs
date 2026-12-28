@@ -2225,6 +2225,23 @@ fn air_focus_and_grade_come_with_the_post_settings() {
 }
 
 #[test]
+fn surfaces_light_each_other_where_a_box_says_so() {
+    let lit = |bounce: Value| scene(json!({"drawables": [], "lighting": {"bounce": bounce}}));
+    let set = lit(json!({"from": [1, 2, 3], "to": [-1, 0, -3], "points": [3, 2, 4]})).unwrap().lights.bounce.unwrap();
+    assert!((0..3).all(|i| set.high[i] > set.low[i]), "{set:?}");
+    assert_eq!(set.points, [3, 2, 4]);
+    for (wrong, field) in [
+        (json!({"to": [1, 1, 1], "points": [2, 2, 2]}), "from"),
+        (json!({"from": [0, 0, 0], "to": [1, 0, 1], "points": [2, 2, 2]}), "to"),
+        (json!({"from": [0, 0, 0], "to": [1, 1, 1], "points": [1, 2, 2]}), "points"),
+        (json!({"from": [0, 0, 0], "to": [1, 1, 1], "points": [16, 16, 2]}), "points"),
+    ] {
+        let said = message(lit(wrong));
+        assert!(said.starts_with(&format!("canvas.lighting.bounce.{field}: ")), "{said}");
+    }
+}
+
+#[test]
 fn a_steady_picture_states_its_share_of_the_ones_before() {
     let post = |steady: Value| scene(json!({"drawables": [], "post": {"steady": steady}}));
     assert_eq!(post(json!(0.9)).unwrap().post.unwrap().steady, Some(0.9));

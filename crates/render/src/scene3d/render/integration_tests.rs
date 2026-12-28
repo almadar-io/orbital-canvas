@@ -2192,3 +2192,39 @@ fn last_of(r: &mut Renderer3D, s: &Scene3D, at: (u32, u32), bright: bool) {
     let seen = luma(pixel(&draw(r, s), at.0, at.1));
     assert!(if bright { seen > 700 } else { seen < 5 }, "{seen}");
 }
+
+#[test]
+fn a_red_wall_throws_red_light_on_what_no_lamp_reaches() {
+    let Some(mut r) = renderer() else { return };
+    // the lamp shines past the box at the wall; the side of the box towards the camera lies in the dark
+    let room = |red: bool, bounce: Option<[u32; 3]>| {
+        let mut s = scene(vec![
+            instance(geometry::cuboid(1.5, 1.5, 1.0).unwrap(), Mat4::IDENTITY, Material::default()),
+            instance(
+                geometry::plane(8.0, 8.0).unwrap(),
+                Mat4::from_translation(Vec3::new(-3.0, 0.0, 1.0)) * Mat4::from_rotation_y(std::f32::consts::FRAC_PI_2),
+                Material { color: if red { [0.8, 0.02, 0.02] } else { [0.0; 3] }, ..Material::default() },
+            ),
+        ]);
+        s.lights.points = vec![PointLight {
+            color: [1.0; 3],
+            intensity: 80.0,
+            position: [3.0, 0.0, 0.0],
+            distance: 0.0,
+            decay: 2.0,
+            shadow: None,
+        }];
+        s.lights.bounce = bounce.map(|points| Bounce { low: [-2.0; 3], high: [2.0; 3], points });
+        s
+    };
+    let middle = |r: &mut Renderer3D, s: &Scene3D| pixel(&draw(r, s), SIZE / 2, SIZE / 2);
+    assert_eq!(luma(middle(&mut r, &room(true, None))), 0, "without it that side is black");
+    let lit = middle(&mut r, &room(true, Some([3, 3, 3])));
+    assert!(lit[0] > 25 && lit[0] > lit[1] + 15, "{lit:?}");
+    // the wall turns black: the points look again one a picture, and the red goes
+    let mut last = lit;
+    for _ in 0..27 {
+        last = middle(&mut r, &room(false, Some([3, 3, 3])));
+    }
+    assert!(last[0] < lit[0] / 3, "{lit:?} then {last:?}");
+}

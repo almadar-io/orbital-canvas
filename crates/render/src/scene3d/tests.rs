@@ -79,6 +79,7 @@ fn sun(shadow: bool) -> Lights {
             }),
         }),
         points: Vec::new(),
+        bounce: None,
     }
 }
 

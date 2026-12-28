@@ -533,6 +533,7 @@ pub(super) fn lights(
             "directional",
             "hemisphere",
             "points",
+            "bounce",
             "environment",
             "toneMapping",
         ],
@@ -674,8 +675,31 @@ pub(super) fn lights(
             });
         }
     }
+    let bounce = match opt_object(l, "bounce", path)? {
+        None => None,
+        Some(b) => {
+            let path = "canvas.lighting.bounce";
+            check_keys(b, &["from", "to", "points"], path)?;
+            let three = |key: &str| -> Result<[f64; 3], CanvasSceneError> {
+                let value = present(b, key).ok_or_else(|| bad(&join(path, key), "is required"))?;
+                triple(value, &join(path, key))
+            };
+            let (from, to) = (place.world(three("from")?).to_array(), place.world(three("to")?).to_array());
+            let (low, high): ([f32; 3], [f32; 3]) =
+                (std::array::from_fn(|i| from[i].min(to[i]) as f32), std::array::from_fn(|i| from[i].max(to[i]) as f32));
+            if (0..3).any(|i| high[i] <= low[i]) {
+                return Err(bad(&join(path, "to"), "must lie apart from `from` along every edge"));
+            }
+            let along = three("points")?;
+            if along.iter().any(|n| n.fract() != 0.0 || *n < 2.0) || along.iter().product::<f64>() > 256.0 {
+                return Err(bad(&join(path, "points"), "must be whole numbers from 2 up, at most 256 points in all"));
+            }
+            Some(Bounce { low, high, points: along.map(|n| n as u32) })
+        }
+    };
     Ok((
         Lights {
+            bounce,
             ambient: Some(ambient),
             hemisphere: Some(hemisphere),
             directional: Some(directional),

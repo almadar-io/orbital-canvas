@@ -15,7 +15,7 @@ use orbital_canvas_base::scene3d::animation::{
 };
 use orbital_canvas_base::scene3d::geometry;
 use orbital_canvas_base::scene3d::model::{
-    srgb_to_linear, srgb_to_linear_rgb, AmbientLight, BoneSource, Camera, CopyRows, CopySource, DirectionalLight, EnvironmentKind,
+    srgb_to_linear, srgb_to_linear_rgb, AmbientLight, BoneSource, Bounce, Camera, CopyRows, CopySource, DirectionalLight, EnvironmentKind,
     Flat, Fog, Grid, HemisphereLight, Lay, Lights, Material, MaterialKind, MeshData, MeshInstance, NormalMap, Over, PointLight,
     PointShadow, Projection, Scene3D, ShaderBlend, ShadowSettings, Side, Sky, SurfaceShader, ToneMapping,
 };

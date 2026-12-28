@@ -3,6 +3,7 @@
 
 pub mod environment;
 pub mod glow;
+mod bounce;
 pub mod lens;
 mod steady;
 pub mod mipmap;

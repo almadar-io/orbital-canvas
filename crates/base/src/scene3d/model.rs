@@ -237,6 +237,18 @@ pub struct Lights {
     pub hemisphere: Option<HemisphereLight>,
     pub directional: Option<DirectionalLight>,
     pub points: Vec<PointLight>,
+    /// Where surfaces light each other; `None` where they do not.
+    #[serde(default)]
+    pub bounce: Option<Bounce>,
+}
+
+/// A box in which surfaces throw light at each other, measured at `points` places along each of its edges. A place
+/// outside it takes what its nearest side takes.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct Bounce {
+    pub low: [f32; 3],
+    pub high: [f32; 3],
+    pub points: [u32; 3],
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]

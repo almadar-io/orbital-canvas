@@ -32,6 +32,11 @@ struct Frame {
   point_shadow: array<vec4<f32>, 8>,
   // how wide each point light is, four to a row; 0 is a point
   point_size: array<vec4<f32>, 2>,
+  // the box of points that measure bounced light: its low corner, w: 1 when there is one
+  bounce_low: vec4<f32>,
+  bounce_high: vec4<f32>,
+  // xyz: the points along each edge, w: 1 while one of them looks round
+  bounce_points: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;

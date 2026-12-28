@@ -49,6 +49,8 @@ const ALPHA_TEST: f32 = 0.1;
 @group(0) @binding(8) var far_map: texture_2d<f32>;
 // what each lamp with shadows sees: three of its six directions side by side, the other three below
 @group(0) @binding(9) var lamp_map: texture_depth_2d;
+// the light arriving at each measuring point, a row each, on a surface facing +x -x +y -y +z -z
+@group(0) @binding(10) var bounce_map: texture_2d<f32>;
 @group(1) @binding(0) var<uniform> object: Object;
 @group(2) @binding(0) var color_map: texture_2d<f32>;
 @group(2) @binding(1) var color_sampler: sampler;
@@ -467,6 +469,37 @@ fn direct(s: Surface, n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, radiance: vec3<f
   return out;
 }
 
+// what the surfaces round a place throw at it: read from the eight points about it
+fn bounced(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+  if (frame.bounce_low.w < 0.5) {
+    return vec3<f32>(0.0);
+  }
+  let points = vec3<i32>(frame.bounce_points.xyz);
+  let size = frame.bounce_high.xyz - frame.bounce_low.xyz;
+  let at = clamp((world - frame.bounce_low.xyz) / size, vec3<f32>(0.0), vec3<f32>(1.0)) * vec3<f32>(points - 1);
+  let first = min(vec3<i32>(at), points - 2);
+  let within = at - vec3<f32>(first);
+  let side = select(vec3<i32>(0), vec3<i32>(1), n < vec3<f32>(0.0));
+  let share = n * n;
+  var sum = vec3<f32>(0.0);
+  var weights = 0.0;
+  for (var i = 0; i < 8; i = i + 1) {
+    let corner = vec3<i32>(i & 1, (i >> 1u) & 1, (i >> 2u) & 1);
+    let cell = first + corner;
+    let near = mix(1.0 - within, within, vec3<f32>(corner));
+    let place = frame.bounce_low.xyz + size * vec3<f32>(cell) / vec3<f32>(points - 1);
+    // a point behind the surface sees what the surface does not
+    let ahead = 0.5 + 0.5 * dot(normalize(place - world + n * 1e-3), n);
+    let w = near.x * near.y * near.z * (ahead * ahead + 0.02) + 1e-5;
+    let row = cell.x + points.x * (cell.y + points.y * cell.z);
+    sum = sum + w * (share.x * textureLoad(bounce_map, vec2<i32>(side.x, row), 0).rgb
+      + share.y * textureLoad(bounce_map, vec2<i32>(2 + side.y, row), 0).rgb
+      + share.z * textureLoad(bounce_map, vec2<i32>(4 + side.z, row), 0).rgb);
+    weights = weights + w;
+  }
+  return sum / weights;
+}
+
 fn bell(width: f32, x: f32) -> f32 {
   return exp(-0.5 * x * x / (width * width)) / (sqrt(2.0 * PI) * width);
 }
@@ -780,6 +813,7 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
     let weight = 0.5 * n.y + 0.5;
     indirect = indirect + mix(frame.hemi_ground.rgb, frame.hemi_sky.rgb, weight);
   }
+  indirect = indirect + bounced(in.world, n);
   let open = mix(1.0, surface_texel.r, object.lay.y)
     * textureSampleLevel(open_map, cube_uv_sampler, in.clip.xy / (vec2<f32>(textureDimensions(open_map)) * 2.0), 0.0).r;
   diffuse = diffuse + open * indirect * s.diffuse / PI;
@@ -845,5 +879,7 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
     diffuse = mix(diffuse, t.rgb, transmission);
     alpha = base.a * mix(1.0, t.a, transmission);
   }
-  return fogged(finish(diffuse + spec + object.emissive.rgb * in.tint.rgb, alpha), in.world, (flags & FLAG_ADDITIVE) != 0u);
+  // what glows is a lamp's to throw about, so a point that measures bounced light does not count it again
+  let own = select(object.emissive.rgb * in.tint.rgb, vec3<f32>(0.0), frame.bounce_points.w > 0.5);
+  return fogged(finish(diffuse + spec + own, alpha), in.world, (flags & FLAG_ADDITIVE) != 0u);
 }
