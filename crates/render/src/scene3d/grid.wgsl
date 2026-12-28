@@ -48,9 +48,10 @@ fn fs_grid(in: GridOut) -> @location(0) vec4<f32> {
   let fade_origin = grid.camera_on_plane.xyz * grid.camera_on_plane.w;
   let dist = distance(fade_origin, in.world);
   let d = 1.0 - min(dist / grid.lines.z, 1.0);
-  let color = mix(grid.cell_color.rgb, grid.section_color.rgb, min(1.0, grid.lines.y * g2));
+  let tone = mix(grid.cell_color, grid.section_color, min(1.0, grid.lines.y * g2));
+  let color = tone.rgb;
   var alpha = (g1 + g2) * pow(d, grid.lines.w);
-  alpha = mix(0.75 * alpha, alpha, g2);
+  alpha = mix(0.75 * alpha, alpha, g2) * tone.a;
   if (alpha <= 0.0) {
     discard;
   }

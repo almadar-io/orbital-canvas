@@ -28,6 +28,23 @@ fn scene_at(props: Value, elapsed_ms: f64) -> Result<Scene3D, CanvasSceneError> 
     scene_from_canvas_node_at(&canvas, 800.0, 600.0, &SceneTheme::default(), elapsed_ms)
 }
 
+#[test]
+fn a_grid_tone_with_alpha_draws_and_keeps_its_alpha() {
+    let mut theme = SceneTheme::default();
+    theme
+        .tones
+        .insert("grid".into(), "rgba(30,34,53,0.10)".into());
+    theme.tones.insert("axis".into(), "#ffffff".into());
+    let node = json!({"type": "canvas", "mode": "3d"});
+    let grid = scene_from_canvas_node_themed(&node, 800.0, 600.0, &theme)
+        .unwrap()
+        .grid
+        .unwrap();
+    let alpha = |color: &[f32]| color.get(3).copied().unwrap();
+    assert!((alpha(&grid.cell_color) - 0.10).abs() < 0.01);
+    assert!((alpha(&grid.section_color) - 1.0).abs() < TOL);
+}
+
 fn message(result: Result<Scene3D, CanvasSceneError>) -> String {
     match result {
         Err(CanvasSceneError::Unsupported3DContract(m)) => m,

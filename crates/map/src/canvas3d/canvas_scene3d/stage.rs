@@ -179,10 +179,10 @@ pub(super) fn grid(
     cell: f64,
     theme: &SceneTheme,
 ) -> Result<Grid, CanvasSceneError> {
-    let tone = |name: &str| -> Result<[f32; 3], CanvasSceneError> {
+    let tone = |name: &str| -> Result<[f32; 4], CanvasSceneError> {
         match theme.tones.get(name) {
-            Some(css) => rgb(&Value::String(css.clone()), &format!("theme tone {name}")),
-            None => Ok([1.0, 1.0, 1.0]),
+            Some(css) => rgba(&Value::String(css.clone()), &format!("theme tone {name}")),
+            None => Ok([1.0; 4]),
         }
     };
     let (span_x, span_z) = (bounds.max_x - bounds.min_x, bounds.max_z - bounds.min_z);

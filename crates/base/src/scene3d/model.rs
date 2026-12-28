@@ -192,11 +192,11 @@ pub struct Grid {
     pub size: [f32; 2],
     pub cell_size: f32,
     pub cell_thickness: f32,
-    /// Linear RGB.
-    pub cell_color: [f32; 3],
+    /// Linear RGBA; the alpha scales the line's opacity.
+    pub cell_color: [f32; 4],
     pub section_size: f32,
     pub section_thickness: f32,
-    pub section_color: [f32; 3],
+    pub section_color: [f32; 4],
     pub fade_distance: f32,
     pub fade_strength: f32,
     pub fade_from: f32,

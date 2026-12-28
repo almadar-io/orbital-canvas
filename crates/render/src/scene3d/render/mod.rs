@@ -2359,13 +2359,8 @@ impl Renderer3D {
                         g.fade_distance,
                         g.fade_strength,
                     ],
-                    cell_color: [g.cell_color[0], g.cell_color[1], g.cell_color[2], 1.0],
-                    section_color: [
-                        g.section_color[0],
-                        g.section_color[1],
-                        g.section_color[2],
-                        1.0,
-                    ],
+                    cell_color: g.cell_color,
+                    section_color: g.section_color,
                     camera_on_plane: [eye.x, center.y, eye.z, g.fade_from],
                 };
                 self.queue

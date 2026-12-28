@@ -410,10 +410,10 @@ fn a_grid_draws_lines_on_the_ground_seen_from_above_and_control_not_from_below()
         size: [20.0, 20.0],
         cell_size: 1.0,
         cell_thickness: 1.0,
-        cell_color: [1.0, 1.0, 1.0],
+        cell_color: [1.0; 4],
         section_size: 5.0,
         section_thickness: 1.5,
-        section_color: [1.0, 1.0, 1.0],
+        section_color: [1.0; 4],
         fade_distance: 50.0,
         fade_strength: 1.0,
         fade_from: 1.0,
@@ -430,6 +430,32 @@ fn a_grid_draws_lines_on_the_ground_seen_from_above_and_control_not_from_below()
         0,
         "control: drei draws only the side facing up"
     );
+}
+
+#[test]
+fn a_grid_colors_alpha_scales_its_lines_and_control_an_opaque_one_is_full() {
+    let Some(mut r) = renderer() else { return };
+    let mut peak = |alpha: f32| {
+        let mut s = scene(Vec::new(), Lights::default(), false);
+        s.grid = Some(Grid {
+            center: [0.0, 0.0, 0.0],
+            size: [20.0, 20.0],
+            cell_size: 1.0,
+            cell_thickness: 1.0,
+            cell_color: [1.0, 1.0, 1.0, alpha],
+            section_size: 5.0,
+            section_thickness: 1.5,
+            section_color: [1.0, 1.0, 1.0, alpha],
+            fade_distance: 50.0,
+            fade_strength: 1.0,
+            fade_from: 1.0,
+        });
+        s.camera = camera([0.0, 6.0, 0.01], [0.0, 0.0, 0.0]);
+        draw(&mut r, &s, 1).chunks(4).map(|p| p[0]).max().unwrap()
+    };
+    let (clear, faint, full) = (peak(0.0), peak(0.2), peak(1.0));
+    assert!(clear <= 40, "a clear grid draws no line: {clear}");
+    assert!(clear < faint && faint < full, "{clear} {faint} {full}");
 }
 
 #[test]
