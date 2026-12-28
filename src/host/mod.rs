@@ -188,6 +188,8 @@ pub struct SceneHost {
     pub(crate) pointer_kind: PointerKind,
     /// The modifier keys the host reported as held (shift, alt, ctrl, meta), carried on every pointer event.
     pub(crate) modifiers: [bool; 4],
+    /// The held keys whose release the canvas declared (`keyUpMap`): the key code and the event its release sends.
+    pub(crate) held_keys: Vec<(String, String)>,
     /// The page scroll of a canvas that declares `scroll`.
     pub(crate) page_scroll: PageScroll,
     owed: frame::Owed,
@@ -274,6 +276,7 @@ impl SceneHost {
             touch_payload: None,
             pointer_kind: PointerKind::Mouse,
             modifiers: [false; 4],
+            held_keys: Vec::new(),
             page_scroll: PageScroll::default(),
             owed: frame::Owed::default(),
         }
@@ -632,6 +635,7 @@ mod audit;
 mod canvas;
 mod events;
 mod frame;
+mod keys;
 pub mod pictures;
 mod pointer;
 mod retire;
