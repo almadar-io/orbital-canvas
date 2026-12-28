@@ -114,7 +114,7 @@ pub struct PostStack {
     scene: Option<((u32, u32), wgpu::TextureView)>,
 }
 
-fn hdr_texture(
+pub(super) fn hdr_texture(
     device: &wgpu::Device,
     (width, height): (u32, u32),
     label: &str,

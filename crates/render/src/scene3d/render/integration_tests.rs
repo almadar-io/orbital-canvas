@@ -2110,3 +2110,85 @@ fn hair_shines_across_its_strands_and_lets_light_through() {
     assert!(through[0] > 20 && through[0] > through[2] + 10, "{through:?}");
     assert_eq!(luma(wall(0.0, 200.0, behind)), 0, "what is not hair lets none through");
 }
+
+#[test]
+fn a_steady_picture_calms_bars_finer_than_a_pixel() {
+    let Some(mut r) = renderer() else { return };
+    // how much the picture changes from one to the next while the bars move by a twentieth of a pixel
+    let mut flicker = |steady: Option<f32>| {
+        let mut before: Option<Vec<u8>> = None;
+        let mut changed = 0;
+        for i in 0..24 {
+            let bars = (0..40).map(|b| {
+                let x = (b as f32 - 20.0) * 0.17 + i as f32 * 0.005;
+                instance(
+                    geometry::plane(0.02, 5.0).unwrap(),
+                    Mat4::from_translation(Vec3::new(x, 0.0, 0.0)),
+                    Material { kind: MaterialKind::Basic, ..Material::default() },
+                )
+            });
+            let mut s = scene(bars.collect());
+            s.post = Some(PostSettings { steady, ..PostSettings::default() });
+            let picture = draw(&mut r, &s);
+            // the first pictures are still settling
+            if let Some(b) = before.filter(|_| i > 12) {
+                changed += (0..SIZE).map(|x| luma(pixel(&b, x, SIZE / 2)).abs_diff(luma(pixel(&picture, x, SIZE / 2)))).sum::<u32>();
+            }
+            before = Some(picture);
+        }
+        changed
+    };
+    let (alone, steady) = (flicker(None), flicker(Some(0.9)));
+    assert!(alone > 0 && steady * 2 < alone, "alone {alone} steady {steady}");
+}
+
+#[test]
+fn a_steady_picture_keeps_no_trail_and_follows_the_camera() {
+    let Some(mut r) = renderer() else { return };
+    let ball = |x: f32| {
+        let mut s = scene(vec![instance(
+            geometry::sphere(0.8, 32, 16).unwrap(),
+            Mat4::from_translation(Vec3::new(x, 0.0, 0.0)),
+            Material { kind: MaterialKind::Basic, ..Material::default() },
+        )]);
+        s.post = Some(PostSettings { steady: Some(0.9), ..PostSettings::default() });
+        s
+    };
+    let left = (SIZE / 5, SIZE / 2);
+    for _ in 0..8 {
+        draw(&mut r, &ball(-2.0));
+    }
+    assert!(luma(pixel(&draw(&mut r, &ball(-2.0)), left.0, left.1)) > 700, "a ball that stays is there");
+    assert!(luma(pixel(&draw(&mut r, &ball(2.0)), left.0, left.1)) < 20, "one that left is gone at once");
+    // two scenes drawn in turn, each with its own past
+    for _ in 0..8 {
+        for (place, x) in [("one", -2.0), ("two", 2.0)] {
+            r.show_at(place);
+            last_of(&mut r, &ball(x), left, x < 0.0);
+        }
+    }
+    r.show_at("");
+    // the camera slides past a ball: its picture stays as sharp as one drawn alone
+    let slid = |steady: bool, x: f32| {
+        let mut s = ball(0.0);
+        s.camera.eye[0] = x;
+        s.camera.target[0] = x;
+        if !steady {
+            s.post = None;
+        }
+        s
+    };
+    let mut last = Vec::new();
+    for i in 0..16 {
+        last = draw(&mut r, &slid(true, i as f32 * 0.05));
+    }
+    let alone = draw(&mut r, &slid(false, 0.75));
+    let off: u32 = (0..SIZE).map(|x| luma(pixel(&last, x, SIZE / 2)).abs_diff(luma(pixel(&alone, x, SIZE / 2)))).sum();
+    assert!(off < 2 * 765, "{off}");
+}
+
+/// Draws `s` and checks whether something bright stands at `at`.
+fn last_of(r: &mut Renderer3D, s: &Scene3D, at: (u32, u32), bright: bool) {
+    let seen = luma(pixel(&draw(r, s), at.0, at.1));
+    assert!(if bright { seen > 700 } else { seen < 5 }, "{seen}");
+}

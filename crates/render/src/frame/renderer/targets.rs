@@ -64,7 +64,9 @@ impl SharedDeviceRenderer {
             time_ms: packet.time_ms,
             ..GameRenderPacket::default()
         };
+        let outer = self.painting.replace(id.to_owned());
         self.render_commands_to_texture(&child, commands, &slot.texture);
+        self.painting = outer;
         self.targets.painted(id, hash);
         self.targets_painted.0 += 1;
         self.targets_painted.1 += u64::from(size.0) * u64::from(size.1);

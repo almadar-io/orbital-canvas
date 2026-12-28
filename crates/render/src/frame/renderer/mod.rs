@@ -108,6 +108,8 @@ pub struct SharedDeviceRenderer {
     /// referenced by this frame's draw list and must not be evicted.
     frame_epoch: u64,
     render_depth: usize,
+    /// The target being painted; `None` for the picture itself.
+    painting: Option<String>,
     /// Commands the last frames skipped as wholly outside their target.
     #[cfg(test)]
     pub(super) culled: usize,
@@ -236,6 +238,7 @@ impl SharedDeviceRenderer {
             use_clock: 0,
             frame_epoch: 0,
             render_depth: 0,
+            painting: None,
             #[cfg(test)]
             culled: 0,
             scene3d_error: None,
@@ -531,6 +534,7 @@ impl SharedDeviceRenderer {
                 let renderer = self.scene3d.get_or_insert_with(|| {
                     crate::scene3d::Renderer3D::new(self.device.clone(), self.queue.clone())
                 });
+                renderer.show_at(self.painting.as_deref().unwrap_or_default());
                 match renderer.encode(&mut encoder, scene, target, 4) {
                     Ok(()) => {
                         load_3d = true;

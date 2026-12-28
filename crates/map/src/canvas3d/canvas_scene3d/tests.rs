@@ -2225,6 +2225,15 @@ fn air_focus_and_grade_come_with_the_post_settings() {
 }
 
 #[test]
+fn a_steady_picture_states_its_share_of_the_ones_before() {
+    let post = |steady: Value| scene(json!({"drawables": [], "post": {"steady": steady}}));
+    assert_eq!(post(json!(0.9)).unwrap().post.unwrap().steady, Some(0.9));
+    for wrong in [0, 1] {
+        assert!(message(post(json!(wrong))).starts_with("canvas.post.steady: "));
+    }
+}
+
+#[test]
 fn corner_shadows_come_with_the_post_settings() {
     use orbital_canvas_base::scene3d::model::OcclusionSettings;
     let post = |occlusion: Value| scene(json!({"drawables": [], "post": {"occlusion": occlusion}}));

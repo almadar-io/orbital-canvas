@@ -92,6 +92,10 @@ pub struct PostSettings {
     pub focus: Option<FocusSettings>,
     #[serde(default)]
     pub grade: Option<GradeSettings>,
+    /// How much of a picture comes from the ones before it, from 0 to under 1: more calms finer flicker and settles
+    /// later. `None` draws each on its own.
+    #[serde(default)]
+    pub steady: Option<f32>,
 }
 
 /// Haze that lies near the ground: `dense` is the share one world unit takes at the height `base`, falling off with

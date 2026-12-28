@@ -3,6 +3,7 @@
 
 use super::environment::{Environment, Source};
 use super::lens::{self, Lens, Sight};
+use super::steady::Steady;
 use super::occlusion::Occlusion;
 use super::mipmap::{mip_level_count, MipmapError, MipmapGenerator};
 use super::post::{self, PostStack};
@@ -344,6 +345,9 @@ pub struct Renderer3D {
     /// Made when a scene first asks for it.
     occlusion: Option<Occlusion>,
     lens: Option<Lens>,
+    steady: Option<Steady>,
+    /// The place on the page the next picture is for.
+    place: String,
     /// One white texel: every place is open to the light from all around.
     all_open: wgpu::TextureView,
     /// The frame uniform of the depth the camera sees.
@@ -758,6 +762,8 @@ impl Renderer3D {
             surroundings: HashMap::new(),
             occlusion: None,
             lens: None,
+            steady: None,
+            place: String::new(),
             all_open,
             eye_frame_buffer,
             no_environment,
@@ -1244,6 +1250,13 @@ impl Renderer3D {
         Ok(())
     }
 
+    /// Names the place on the page the next picture is for: pictures of one place follow each other.
+    pub fn show_at(&mut self, place: &str) {
+        if self.place != place {
+            place.clone_into(&mut self.place);
+        }
+    }
+
     fn post_stack(&mut self, format: wgpu::TextureFormat) -> &mut PostStack {
         if self.post.as_ref().map(|p| p.format()) != Some(format) {
             self.post = None;
@@ -1461,7 +1474,7 @@ impl Renderer3D {
         // @react-three/postprocessing mounts its composer only around an effect
         let effects = scene
             .post
-            .filter(|p| p.bloom.is_some() || p.vignette.is_some() || lens::wanted(p));
+            .filter(|p| p.bloom.is_some() || p.vignette.is_some() || lens::wanted(p) || p.steady.is_some());
         // a WebGL2 device, which runs no compute, cannot read a depth texel by its place either
         let reads_depth = self.device.limits().max_compute_workgroups_per_dimension > 0;
         let mut depth_view = None;
@@ -1475,7 +1488,18 @@ impl Renderer3D {
             Some(kind) => self.surroundings(kind, encoder)?.map(|key| (key, kind.strength())),
         };
         let aspect = width as f32 / height.max(1) as f32;
-        let view_proj = view_projection(scene, aspect);
+        let steady = scene.post.and_then(|p| p.steady).filter(|_| reads_depth);
+        let whole_view = view_projection(scene, aspect);
+        let view_proj = match steady {
+            None => whole_view,
+            Some(_) => self.steady.get_or_insert_with(|| Steady::new(&self.device)).off(
+                &self.device,
+                &self.place,
+                self.clock,
+                (width, height),
+                whole_view,
+            ),
+        };
         let view = Mat4::look_at_rh(
             Vec3::from(scene.camera.eye),
             Vec3::from(scene.camera.target),
@@ -2051,7 +2075,7 @@ impl Renderer3D {
         let occlusion = scene.post.and_then(|p| p.occlusion).filter(|_| reads_depth);
         let seen_through = scene.post.filter(|p| reads_depth && lens::wanted(p));
         let mirrors = draws.iter().any(|d| d.seen && d.mirrors);
-        if occlusion.is_some() || seen_through.is_some() || mirrors {
+        if occlusion.is_some() || seen_through.is_some() || steady.is_some() || mirrors {
             let near: Vec<&Draw> = draws
                 .iter()
                 .filter(|d| d.seen && (d.list == List::Opaque || d.mirrors))
@@ -2450,6 +2474,19 @@ impl Renderer3D {
         }
         drop(pass);
 
+        let scene_view = match (steady, &depth_view, &scene_view, &mut self.steady) {
+            (Some(share), Some(depth), Some(scene_view), Some(steady)) => steady.blend(
+                &self.device,
+                &self.queue,
+                encoder,
+                &self.place,
+                share,
+                (whole_view, view_proj),
+                scene_view,
+                depth,
+            ),
+            _ => scene_view,
+        };
         let scene_view = match (seen_through, &depth_view, &scene_view, &self.lens) {
             (Some(post), Some(depth), Some(scene_view), Some(lens)) => lens.through(
                 &self.device,
@@ -2483,6 +2520,9 @@ impl Renderer3D {
         }
 
         let clock = self.clock;
+        if let Some(steady) = &mut self.steady {
+            steady.prune(clock.saturating_sub(KEEP_FRAMES));
+        }
         self.meshes
             .retain(|_, mesh| clock - mesh.last_used <= KEEP_FRAMES);
         self.maps.retain(|_, entry| clock - entry.2 <= KEEP_FRAMES);

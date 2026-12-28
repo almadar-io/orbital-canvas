@@ -81,7 +81,7 @@ pub(super) fn post_settings(
         BloomSettings, OcclusionSettings, PostSettings, VignetteSettings,
     };
     let Some(post) = post else { return Ok(None) };
-    check_keys(post, &["bloom", "vignette", "occlusion", "air", "focus", "grade"], "canvas.post")?;
+    check_keys(post, &["bloom", "vignette", "occlusion", "air", "focus", "grade", "steady"], "canvas.post")?;
     let bloom = match opt_object(post, "bloom", "canvas.post")? {
         Some(b) => {
             check_keys(
@@ -127,7 +127,11 @@ pub(super) fn post_settings(
         None => None,
     };
     let (air, focus, grade) = seen_through(post, cell)?;
-    let settings = PostSettings { bloom, vignette, occlusion, air, focus, grade };
+    let steady = above_zero(post, "steady", "canvas.post")?;
+    if steady.is_some_and(|s| s >= 1.0) {
+        return Err(bad("canvas.post.steady", "must be under 1, or a picture never changes"));
+    }
+    let settings = PostSettings { bloom, vignette, occlusion, air, focus, grade, steady };
     Ok((settings != PostSettings::default()).then_some(settings))
 }
 
