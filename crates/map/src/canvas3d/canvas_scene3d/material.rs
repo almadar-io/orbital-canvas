@@ -215,6 +215,7 @@ pub(super) fn material(
         mirrors: share(m, "mirrors", path)?.unwrap_or(0.0),
         skin: above_zero(m, "skin", path)?.unwrap_or(0.0),
         hair: roughness_of_hair(m, "hair", path)?.unwrap_or(0.0),
+        alpha_test: 0.0,
         name: None,
     })
 }

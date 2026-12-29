@@ -564,6 +564,10 @@ pub struct Material {
     /// shine. They run along v of its texture coordinates. 0 is a surface that is not hair.
     #[serde(default)]
     pub hair: f32,
+    /// Where its picture covers less than this, up to 1, nothing is drawn and no shadow falls (glTF's `alphaCutoff`).
+    /// 0 cuts nothing out.
+    #[serde(default)]
+    pub alpha_test: f32,
     /// What a model calls it.
     #[serde(default)]
     pub name: Option<String>,
@@ -598,6 +602,7 @@ impl Default for Material {
             mirrors: 0.0,
             skin: 0.0,
             hair: 0.0,
+            alpha_test: 0.0,
             name: None,
         }
     }

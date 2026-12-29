@@ -1112,17 +1112,16 @@ fn read_material(
     if m.emissive_texture().is_some() {
         return Err(undrawn("emissiveTexture"));
     }
-    match m.alpha_mode() {
-        ::gltf::material::AlphaMode::Opaque => {}
-        ::gltf::material::AlphaMode::Mask => {
-            return Err(undrawn("alphaMode MASK (three's alphaTest)"))
-        }
+    let alpha_test = match m.alpha_mode() {
+        ::gltf::material::AlphaMode::Opaque => 0.0,
+        // the test reads the picture alone, so the factor's alpha goes to the other side of it
+        ::gltf::material::AlphaMode::Mask => m.alpha_cutoff().unwrap_or(0.5) / pbr.base_color_factor()[3].max(1e-6),
         ::gltf::material::AlphaMode::Blend => {
             return Err(undrawn(
                 "alphaMode BLEND (three's transparent pass without depth writes)",
             ))
         }
-    }
+    };
     let picture = |key: &str, texture: ::gltf::Texture, tex_coord: u32| {
         let tex_field = format!("{field}.{key}");
         if tex_coord != 0 {
@@ -1215,6 +1214,7 @@ fn read_material(
         mirrors: 0.0,
         skin: 0.0,
         hair: 0.0,
+        alpha_test,
         name: m.name().map(str::to_owned),
     })
 }

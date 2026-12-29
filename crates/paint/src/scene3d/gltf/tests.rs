@@ -321,11 +321,11 @@ fn clip_time_loops_like_loop_repeat() {
 
 #[test]
 fn control_undrawn_material_features_error_by_name_and_garbage_is_invalid() {
-    let masked = Model::from_glb(&rig(json!({"alphaMode": "MASK"})), "m.glb").unwrap_err();
+    let blended = Model::from_glb(&rig(json!({"alphaMode": "BLEND"})), "m.glb").unwrap_err();
     assert_eq!(
-        masked,
+        blended,
         GltfError::Unsupported {
-            field: "glTF materials[0].alphaMode MASK (three's alphaTest)".into(),
+            field: "glTF materials[0].alphaMode BLEND (three's transparent pass without depth writes)".into(),
             why: "not yet drawn by orbital-canvas".into()
         }
     );
@@ -339,6 +339,20 @@ fn control_undrawn_material_features_error_by_name_and_garbage_is_invalid() {
         Model::from_glb(b"not a glb", "m.glb"),
         Err(GltfError::Invalid(_))
     ));
+}
+
+#[test]
+fn a_masked_material_cuts_out_what_its_alpha_covers_less_than_its_cutoff() {
+    let cut = |material| {
+        let model = Model::from_glb(&rig(material), "m.glb").unwrap();
+        let material = model.pose(None, 0.0).unwrap()[0].material.clone();
+        (material.alpha_test, material.is_transparent())
+    };
+    assert_eq!(cut(json!({"alphaMode": "MASK"})), (0.5, false), "glTF's own cutoff");
+    assert_eq!(cut(json!({"alphaMode": "MASK", "alphaCutoff": 0.25})), (0.25, false));
+    let faint = json!({"alphaMode": "MASK", "pbrMetallicRoughness": {"baseColorFactor": [1.0, 1.0, 1.0, 0.8]}});
+    assert_eq!(cut(faint), (0.625, false), "the factor's alpha counts before the test");
+    assert_eq!(cut(json!({"alphaCutoff": 0.25})), (0.0, false), "control: an opaque material cuts nothing");
 }
 
 #[test]

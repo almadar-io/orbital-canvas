@@ -368,6 +368,7 @@ fn a_material_with_every_field_maps_each_one() {
             mirrors: 0.0,
             skin: 0.0,
             hair: 0.0,
+            alpha_test: 0.0,
             name: None,
         }
     );
@@ -1105,11 +1106,11 @@ fn a_broken_model_draws_the_three_error_box_and_an_undrawn_one_errors_by_name() 
     );
 
     use orbital_canvas_paint::scene3d::gltf::fixtures::rig;
-    let masked = "test://canvas-scene3d/masked.glb";
-    register_model(masked, rig(json!({"alphaMode": "MASK"})));
+    let blended = "test://canvas-scene3d/blended.glb";
+    register_model(blended, rig(json!({"alphaMode": "BLEND"})));
     assert_eq!(
-        message(scene(model_sprite(masked, json!({})))),
-        "drawables[0].asset.url: test://canvas-scene3d/masked.glb: glTF materials[0].alphaMode MASK (three's alphaTest): not yet drawn by orbital-canvas"
+        message(scene(model_sprite(blended, json!({})))),
+        "drawables[0].asset.url: test://canvas-scene3d/blended.glb: glTF materials[0].alphaMode BLEND (three's transparent pass without depth writes): not yet drawn by orbital-canvas"
     );
     let faded = message(scene(model_sprite(broken, json!({"opacity": 0.5}))));
     assert_eq!(

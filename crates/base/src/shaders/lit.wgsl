@@ -12,7 +12,7 @@ struct Object {
   // with FLAG_QUAD, the unit quad's local rect (min x, min y, width, height) and the map rect its UVs span
   quad: vec4<f32>,
   uv_rect: vec4<f32>,
-  // a shader material's two parameter vectors
+  // a shader material's two parameter vectors; else x: mirrors, y: skin, z: hair, w: the cover under which a texel is cut out
   custom_a: vec4<f32>,
   custom_b: vec4<f32>,
   // x: world units a repeat of the pictures spans (0: they follow the UVs), y: how much the surface map's red dims
@@ -233,6 +233,52 @@ fn vs_shadow_copies(in: CopyIn) -> @builtin(position) vec4<f32> {
 @vertex
 fn vs_shadow_points(in: PointIn) -> @builtin(position) vec4<f32> {
   return frame.light_view_proj * world_position(in.moved.xyz);
+}
+
+struct CutShadow {
+  @builtin(position) clip: vec4<f32>,
+  @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_shadow_cut(in: VertexIn) -> CutShadow {
+  return CutShadow(frame.light_view_proj * world_position(in.position), in.uv);
+}
+
+@vertex
+fn vs_shadow_cut_skinned(in: SkinnedIn) -> CutShadow {
+  return CutShadow(frame.light_view_proj * world_position(posed(vec4<f32>(in.position, 1.0), in.joints, in.weights)), in.uv);
+}
+
+@vertex
+fn vs_shadow_cut_copies(in: CopyIn) -> CutShadow {
+  if ((u32(object.params.w) & FLAG_WHOLE) != 0u) {
+    return CutShadow(frame.light_view_proj * vec4<f32>(copied(in, world_position(in.position)), 1.0), in.uv);
+  }
+  return CutShadow(frame.light_view_proj * world_position(copied(in, vec4<f32>(in.position, 1.0))), in.uv);
+}
+
+@vertex
+fn vs_shadow_cut_points(in: PointIn) -> CutShadow {
+  return CutShadow(frame.light_view_proj * world_position(in.moved.xyz), in.uv);
+}
+
+// Golus 2017, "Anti-aliased Alpha Test": how much of a pixel is left by the cutout. The cover is sharpened to an edge one
+// pixel wide, and raised in the smaller copies of the picture, whose averaging would thin fine strands away.
+fn kept_share(cover: f32, uv: vec2<f32>) -> f32 {
+  let size = vec2<f32>(textureDimensions(color_map, 0));
+  let across = dpdx(uv) * size;
+  let down = dpdy(uv) * size;
+  let smaller = max(0.0, 0.5 * log2(max(max(dot(across, across), dot(down, down)), 1e-8)));
+  let raised = cover * (1.0 + 0.25 * smaller);
+  return clamp((raised - object.custom_a.w) / max(fwidth(raised), 1e-4) + 0.5, 0.0, 1.0);
+}
+
+@fragment
+fn fs_shadow_cut(in: CutShadow) {
+  if (kept_share(textureSample(color_map, color_sampler, in.uv).a, in.uv) < 0.5) {
+    discard;
+  }
 }
 
 // the share of nine taps round `at` that nothing nearer than `depth` covers, each kept between `low` and `high`
@@ -710,8 +756,30 @@ fn mirrored(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, roughness: f32) -> vec
   return vec4<f32>(textureSampleLevel(transmission_map, transmission_sampler, clamp(at, vec2<f32>(0.0), vec2<f32>(1.0)), blur).rgb, found * edge.x * edge.y);
 }
 
+struct Cut {
+  @location(0) color: vec4<f32>,
+  @builtin(sample_mask) samples: u32,
+};
+
 @fragment
 fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+  return shaded(in, front);
+}
+
+@fragment
+fn fs_cutout(in: VertexOut, @builtin(front_facing) front: bool) -> Cut {
+  let share = kept_share(textureSample(color_map, color_sampler, in.uv).a, in.uv);
+  let color = shaded(in, front);
+  // the first sample comes third, so that a picture with one sample per pixel keeps what is more than half there
+  var samples = array<u32, 5>(0u, 2u, 6u, 7u, 15u);
+  let kept = samples[u32(round(share * 4.0))];
+  if (kept == 0u) {
+    discard;
+  }
+  return Cut(vec4<f32>(color.rgb, 1.0), kept);
+}
+
+fn shaded(in: VertexOut, front: bool) -> vec4<f32> {
   let flags = u32(object.params.w);
   let flat_shaded = (flags & FLAG_FLAT) != 0u;
   var texel = textureSample(color_map, color_sampler, in.uv);

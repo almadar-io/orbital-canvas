@@ -2194,6 +2194,40 @@ fn hair_shines_across_its_strands_and_lets_light_through() {
 }
 
 #[test]
+fn a_cutout_leaves_out_its_picture_and_its_shadow_where_the_cover_is_thin() {
+    let Some(mut r) = renderer() else { return };
+    let url = "test://scene3d/strands.png";
+    // the left half covers nothing, the right half everything
+    let strands = image::RgbaImage::from_fn(8, 8, |x, _| image::Rgba([255, 255, 255, if x < 4 { 0 } else { 255 }]));
+    let mut bytes = Vec::new();
+    strands.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).expect("png");
+    orbital_canvas_paint::asset::register_asset(url, bytes.into(), Some("image/png"));
+    let mut seen = |alpha_test: f32| {
+        let mut card = instance(
+            geometry::plane(2.0, 2.0).unwrap(),
+            Mat4::from_translation(Vec3::new(0.0, 0.0, 1.0)),
+            Material { map: Some(url.into()), alpha_test, color: [1.0, 0.0, 0.0], ..Material::default() },
+        );
+        card.cast_shadow = true;
+        let mut wall = instance(geometry::plane(8.0, 8.0).unwrap(), Mat4::IDENTITY, Material::default());
+        wall.receive_shadow = true;
+        let mut s = wall_behind_a_block([0.0, 0.0, 6.0], true);
+        s.meshes = vec![wall, card];
+        draw(&mut r, &s)
+    };
+    let (left, right) = ((SIZE / 2 - SIZE / 16, SIZE / 2), (SIZE / 2 + SIZE / 16, SIZE / 2));
+    // the card shines a little white, the wall is white all over
+    let red = |p: [u8; 4]| p[0] > 40 && u32::from(p[1]) * 4 < u32::from(p[0]);
+    let whole = seen(0.0);
+    let both = [pixel(&whole, left.0, left.1), pixel(&whole, right.0, right.1)];
+    assert!(both.into_iter().all(red), "control: nothing is cut out: {both:?}");
+    let cut = seen(0.5);
+    let (wall, strand) = (pixel(&cut, left.0, left.1), pixel(&cut, right.0, right.1));
+    assert!(red(strand), "{strand:?}");
+    assert!(wall[1] > 40 && !red(wall), "through the thin half the wall shows, lit: {wall:?}");
+}
+
+#[test]
 fn a_steady_picture_calms_bars_finer_than_a_pixel() {
     let Some(mut r) = renderer() else { return };
     // how much the picture changes from one to the next while the bars move by a twentieth of a pixel

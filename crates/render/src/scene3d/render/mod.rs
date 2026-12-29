@@ -195,6 +195,8 @@ struct PipelineKey {
     motion: Motion,
     /// A shader material's module, by the hash of its WGSL; the lit module without one.
     surface: Option<u64>,
+    /// Leaves out the samples its picture does not cover.
+    cutout: bool,
 }
 
 /// three's `WebGLRenderList` lists, in drawing order.
@@ -257,6 +259,9 @@ struct Draw {
     /// Draws its glow tile: a quad sampling the glow atlas.
     glow: bool,
     surface: Option<u64>,
+    cutout: bool,
+    /// The pictures of a cutout, which its shadow reads too.
+    cut: Option<wgpu::BindGroup>,
 }
 
 impl Draw {
@@ -303,6 +308,8 @@ pub struct Renderer3D {
     lit_layout: wgpu::PipelineLayout,
     lit_skinned_layout: wgpu::PipelineLayout,
     shadow_pipeline: wgpu::RenderPipeline,
+    /// The shadows of cutouts, by how they move.
+    shadow_cut_pipelines: [wgpu::RenderPipeline; 4],
     shadow_skinned_pipeline: wgpu::RenderPipeline,
     shadow_copies_pipeline: wgpu::RenderPipeline,
     shadow_points_pipeline: wgpu::RenderPipeline,
@@ -567,7 +574,8 @@ impl Renderer3D {
         let shadow_pipeline_of =
             |layout: &wgpu::PipelineLayout,
              entry: &str,
-             buffers: &[wgpu::VertexBufferLayout<'_>]| {
+             buffers: &[wgpu::VertexBufferLayout<'_>],
+             fragment: Option<&str>| {
                 device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some("scene3d shadow"),
                     layout: Some(layout),
@@ -577,7 +585,12 @@ impl Renderer3D {
                         buffers,
                         compilation_options: Default::default(),
                     },
-                    fragment: None,
+                    fragment: fragment.map(|entry| wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some(entry),
+                        targets: &[],
+                        compilation_options: Default::default(),
+                    }),
                     primitive: wgpu::PrimitiveState {
                         cull_mode: None,
                         ..Default::default()
@@ -594,18 +607,34 @@ impl Renderer3D {
                     cache: None,
                 })
             };
-        let shadow_pipeline = shadow_pipeline_of(&shadow_layout, "vs_shadow", &[vertex_layout()]);
+        let shadow_pipeline = shadow_pipeline_of(&shadow_layout, "vs_shadow", &[vertex_layout()], None);
         let shadow_skinned_pipeline = shadow_pipeline_of(
             &shadow_skinned_layout,
             "vs_shadow_skinned",
             &[vertex_layout(), bend_layout()],
+            None,
         );
         let shadow_moved = |entry: &str, motion: Motion| {
             let buffers: Vec<_> = std::iter::once(vertex_layout()).chain(motion.buffer()).collect();
-            shadow_pipeline_of(&shadow_layout, entry, &buffers)
+            shadow_pipeline_of(&shadow_layout, entry, &buffers, None)
         };
         let shadow_copies_pipeline = shadow_moved("vs_shadow_copies", Motion::Copies);
         let shadow_points_pipeline = shadow_moved("vs_shadow_points", Motion::Points);
+        let shadow_cut_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("scene3d cutout shadow"),
+            bind_group_layouts: &[&shadow_frame_layout, &object_layout, &map_layout],
+            push_constant_ranges: &[],
+        });
+        let shadow_cut = |layout: &wgpu::PipelineLayout, entry: &str, motion: Motion| {
+            let buffers: Vec<_> = std::iter::once(vertex_layout()).chain(motion.buffer()).collect();
+            shadow_pipeline_of(layout, entry, &buffers, Some("fs_shadow_cut"))
+        };
+        let shadow_cut_pipelines = [
+            shadow_cut(&shadow_cut_layout, "vs_shadow_cut", Motion::Still),
+            shadow_cut(&shadow_skinned_layout, "vs_shadow_cut_skinned", Motion::Bones),
+            shadow_cut(&shadow_cut_layout, "vs_shadow_cut_copies", Motion::Copies),
+            shadow_cut(&shadow_cut_layout, "vs_shadow_cut_points", Motion::Points),
+        ];
         let bones_buffer = bones_buffer(&device, BONES_WINDOW);
         let grid_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("scene3d grid shader"),
@@ -735,6 +764,7 @@ impl Renderer3D {
             lit_layout,
             lit_skinned_layout,
             shadow_pipeline,
+            shadow_cut_pipelines,
             shadow_skinned_pipeline,
             shadow_copies_pipeline,
             shadow_points_pipeline,
@@ -826,6 +856,7 @@ impl Renderer3D {
             .collect();
         let (shader, fragment_entry) = match key.surface {
             Some(surface) => (&self.surfaces[&surface], "fs_surface"),
+            None if key.cutout => (&self.shader, "fs_cutout"),
             None => (&self.shader, "fs_main"),
         };
         self.pipelines.entry(key).or_insert_with(|| {
@@ -1428,7 +1459,6 @@ impl Renderer3D {
             timestamp_writes: crate::pass_times::pass("scene3d shadow").as_ref().map(crate::pass_times::Stamp::render),
             occlusion_query_set: None,
         });
-        pass.set_bind_group(2, &self.white_map, &[]);
         for (frame, square, draws) in parts {
             let frame_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("scene3d shadow frame"),
@@ -1445,12 +1475,18 @@ impl Renderer3D {
             }
             for draw in draws {
                 let mesh = &self.meshes[&draw.mesh];
-                pass.set_pipeline(match draw.motion() {
-                    Motion::Still => &self.shadow_pipeline,
-                    Motion::Bones => &self.shadow_skinned_pipeline,
-                    Motion::Copies => &self.shadow_copies_pipeline,
-                    Motion::Points => &self.shadow_points_pipeline,
+                let [still, bent, copied, points] = &self.shadow_cut_pipelines;
+                pass.set_pipeline(match (draw.motion(), draw.cut.is_some()) {
+                    (Motion::Still, false) => &self.shadow_pipeline,
+                    (Motion::Bones, false) => &self.shadow_skinned_pipeline,
+                    (Motion::Copies, false) => &self.shadow_copies_pipeline,
+                    (Motion::Points, false) => &self.shadow_points_pipeline,
+                    (Motion::Still, true) => still,
+                    (Motion::Bones, true) => bent,
+                    (Motion::Copies, true) => copied,
+                    (Motion::Points, true) => points,
                 });
+                pass.set_bind_group(2, draw.cut.as_ref().unwrap_or(&self.white_map), &[]);
                 pass.set_bind_group(1, objects, &[(draw.slot as u64 * OBJECT_STRIDE) as u32]);
                 self.draw_geometry(&mut pass, mesh, draw, bones);
             }
@@ -1912,7 +1948,7 @@ impl Renderer3D {
                 ],
                 quad: glow_tile.map_or([0.0, 0.0, 1.0, 1.0], |(rect, _)| rect),
                 uv_rect: glow_tile.map_or([0.0, 0.0, 1.0, 1.0], |(_, uv)| uv),
-                custom_a: surface.map_or([mirrors, m.skin, m.hair, 0.0], |s| s.a),
+                custom_a: surface.map_or([mirrors, m.skin, m.hair, m.alpha_test], |s| s.a),
                 custom_b: surface.map_or([0.0; 4], |s| s.b),
                 lay: [
                     m.lay.map_or(0.0, |l| l.tile),
@@ -2091,6 +2127,8 @@ impl Renderer3D {
                 seen: within(&view_proj),
                 glow: glow_tile.is_some(),
                 surface: surface.map(|s| self.surface(&s.wgsl)),
+                cutout: m.alpha_test > 0.0 && surface.is_none() && glow_tile.is_none(),
+                cut: None,
             });
         }
         // a glow sorts with the shape the mapper emits right after it, and draws first: the sort is stable
@@ -2135,6 +2173,20 @@ impl Renderer3D {
                 }),
             }],
         });
+
+        let mut map_groups: Vec<Option<wgpu::BindGroup>> = Vec::with_capacity(draws.len());
+        for draw in &mut draws {
+            let group = match (&draw.map, &glow_frame) {
+                (_, Some((_, _, _, glow_group))) if draw.glow => Some(glow_group.clone()),
+                _ if draw.detail.iter().any(Option::is_some) => {
+                    Some(self.detailed_map(draw, encoder)?)
+                }
+                (Some((url, nearest)), _) => self.map(url, *nearest, encoder)?.cloned(),
+                _ => None,
+            };
+            draw.cut = group.clone().filter(|_| draw.cutout);
+            map_groups.push(group);
+        }
 
         // Shadow pass.
         let shadow_view = match shadow {
@@ -2297,18 +2349,6 @@ impl Renderer3D {
                 .count();
             self.drawn = (shadowed, order.len());
             self.painted = order.iter().map(|&d| draws[d].slot).collect();
-        }
-        let mut map_groups: Vec<Option<wgpu::BindGroup>> = Vec::with_capacity(draws.len());
-        for draw in &draws {
-            let group = match (&draw.map, &glow_frame) {
-                (_, Some((_, _, _, glow_group))) if draw.glow => Some(glow_group.clone()),
-                _ if draw.detail.iter().any(Option::is_some) => {
-                    Some(self.detailed_map(draw, encoder)?)
-                }
-                (Some((url, nearest)), _) => self.map(url, *nearest, encoder)?.cloned(),
-                _ => None,
-            };
-            map_groups.push(group);
         }
         let transmissive = draws.iter().any(|d| d.seen && d.list == List::Transmissive);
         for draw in &draws {
@@ -2754,6 +2794,7 @@ fn pipeline_key(draw: &Draw, format: wgpu::TextureFormat, samples: u32, side: Si
         transparent: draw.transparent,
         additive: draw.additive,
         surface: draw.surface,
+        cutout: draw.cutout,
     }
 }
 
