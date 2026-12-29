@@ -2236,6 +2236,24 @@ fn a_fold_across_a_lock_of_hair_does_not_show_in_its_shine() {
 }
 
 #[test]
+fn a_picture_leans_strands_of_hair_along_themselves_and_moves_their_shine() {
+    let Some(mut r) = renderer() else { return };
+    // the lamp stands 45 degrees above: strands leant up by half of that throw its shine at the camera
+    let mut wall = |lean: Option<f32>| {
+        let normal_map = lean.map(|up| {
+            let map = format!("test://scene3d/strands-lean-{up}.png");
+            register_flat_png(&map, [0.0, up.to_radians().sin(), up.to_radians().cos()].map(|c| (c * 127.5 + 127.5).round() as u8));
+            NormalMap { map, scale: 1.0 }
+        });
+        let s = lit_plane(Material { hair: 0.3, color: [0.1, 0.03, 0.01], normal_map, ..Material::default() }, [0.0, 4.0, 4.0]);
+        i64::from(luma(pixel(&draw(&mut r, &s), SIZE / 2, SIZE / 2)))
+    };
+    let (none, flat, up, down) = (wall(None), wall(Some(0.0)), wall(Some(22.5)), wall(Some(-22.5)));
+    assert!((none - flat).abs() <= 3, "a flat picture changes nothing: {none} {flat}");
+    assert!(up * 2 > flat * 3 && flat > down, "up {up}, flat {flat}, down {down}");
+}
+
+#[test]
 fn a_cutout_leaves_out_its_picture_and_its_shadow_where_the_cover_is_thin() {
     let Some(mut r) = renderer() else { return };
     let url = "test://scene3d/strands.png";

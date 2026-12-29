@@ -874,7 +874,10 @@ fn shaded(in: VertexOut, front: bool) -> vec4<f32> {
   // laid onto the round surface the normals describe, or every triangle of a bent lock shines by itself
   let round_n = normalize(in.normal);
   let lies = along_v - round_n * dot(round_n, along_v);
-  s.strand = lies * inverseSqrt(max(dot(lies, lies), 1e-30));
+  let laid = lies * inverseSqrt(max(dot(lies, lies), 1e-30));
+  // Scheuermann 2004: the picture leans each strand a little along itself, or a whole lock shines as one patch
+  let leant = laid - n * dot(n, laid);
+  s.strand = leant * inverseSqrt(max(dot(leant, leant), 1e-30));
 
   var diffuse = vec3<f32>(0.0);
   var spec = vec3<f32>(0.0);
