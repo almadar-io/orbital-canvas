@@ -871,7 +871,10 @@ fn shaded(in: VertexOut, front: bool) -> vec4<f32> {
   s.wrap = select(vec3<f32>(0.0), vec3<f32>(0.25, 0.09, 0.05), reach > 0.0);
   let along_v = (down * uv_across.x - across * uv_down.x) * sign(uv_across.x * uv_down.y - uv_across.y * uv_down.x);
   s.hair = select(0.0, object.custom_a.z, kind == 1u && dot(along_v, along_v) > 0.0);
-  s.strand = along_v * inverseSqrt(max(dot(along_v, along_v), 1e-30));
+  // laid onto the round surface the normals describe, or every triangle of a bent lock shines by itself
+  let round_n = normalize(in.normal);
+  let lies = along_v - round_n * dot(round_n, along_v);
+  s.strand = lies * inverseSqrt(max(dot(lies, lies), 1e-30));
 
   var diffuse = vec3<f32>(0.0);
   var spec = vec3<f32>(0.0);

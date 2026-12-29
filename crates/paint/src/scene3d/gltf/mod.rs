@@ -385,7 +385,7 @@ impl Model {
     pub fn from_glb(bytes: &[u8], url: &str) -> Result<Model, GltfError> {
         let gltf = parse(bytes).map_err(|e| GltfError::Invalid(e.to_string()))?;
         let document = &gltf.document;
-        if let Some(ext) = document.extensions_used().map(|e| e.to_string()).next() {
+        if let Some(ext) = document.extensions_used().find(|e| *e != "KHR_materials_transmission") {
             return Err(unsupported(
                 format!("glTF extension {ext}"),
                 "not yet drawn by orbital-canvas",
@@ -1112,6 +1112,13 @@ fn read_material(
     if m.emissive_texture().is_some() {
         return Err(undrawn("emissiveTexture"));
     }
+    let transmission = match m.transmission() {
+        Some(t) if t.transmission_texture().is_some() => {
+            return Err(undrawn("extensions.KHR_materials_transmission.transmissionTexture"))
+        }
+        Some(t) => t.transmission_factor(),
+        None => 0.0,
+    };
     let alpha_test = match m.alpha_mode() {
         ::gltf::material::AlphaMode::Opaque => 0.0,
         // the test reads the picture alone, so the factor's alpha goes to the other side of it
@@ -1188,14 +1195,14 @@ fn read_material(
     };
     let [r, g, b, _] = pbr.base_color_factor();
     Ok(Material {
-        kind: MaterialKind::Standard,
+        kind: if transmission > 0.0 { MaterialKind::Physical } else { MaterialKind::Standard },
         color: [r, g, b],
         opacity: 1.0,
         metalness: pbr.metallic_factor(),
         roughness: pbr.roughness_factor(),
         emissive: m.emissive_factor(),
         emissive_intensity: 1.0,
-        transmission: 0.0,
+        transmission,
         ior: 1.5,
         flat_shading: false,
         side: if m.double_sided() {
@@ -1353,7 +1360,7 @@ pub mod fixtures {
         (json, bin)
     }
 
-    fn rig_parts(material: serde_json::Value) -> (serde_json::Value, Vec<u8>) {
+    pub fn rig_parts(material: serde_json::Value) -> (serde_json::Value, Vec<u8>) {
         let s = std::f32::consts::FRAC_1_SQRT_2;
         let mut bin = Vec::new();
         bin.extend(f32s(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]));

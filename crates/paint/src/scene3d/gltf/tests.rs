@@ -342,6 +342,23 @@ fn control_undrawn_material_features_error_by_name_and_garbage_is_invalid() {
 }
 
 #[test]
+fn glass_lets_through_what_its_file_says() {
+    let read = |material| {
+        let (mut file, bin) = rig_parts(material);
+        file["extensionsUsed"] = json!(["KHR_materials_transmission"]);
+        Model::from_glb(&glb(&file, &bin), "m.glb").map(|model| {
+            let material = model.pose(None, 0.0).unwrap()[0].material.clone();
+            (material.kind, material.transmission)
+        })
+    };
+    let glass = json!({"extensions": {"KHR_materials_transmission": {"transmissionFactor": 0.95}}});
+    assert!(matches!(read(glass), Ok((MaterialKind::Physical, t)) if t == 0.95));
+    assert!(matches!(read(json!({})), Ok((MaterialKind::Standard, t)) if t == 0.0), "control: a plain material");
+    let pictured = json!({"extensions": {"KHR_materials_transmission": {"transmissionTexture": {"index": 0}}}});
+    assert!(matches!(read(pictured), Err(GltfError::Unsupported { .. })), "a picture of it is not drawn yet");
+}
+
+#[test]
 fn a_masked_material_cuts_out_what_its_alpha_covers_less_than_its_cutoff() {
     let cut = |material| {
         let model = Model::from_glb(&rig(material), "m.glb").unwrap();

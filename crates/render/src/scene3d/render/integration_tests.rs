@@ -2194,6 +2194,48 @@ fn hair_shines_across_its_strands_and_lets_light_through() {
 }
 
 #[test]
+fn a_fold_across_a_lock_of_hair_does_not_show_in_its_shine() {
+    let Some(mut r) = renderer() else { return };
+    // two leaves bent back from a fold across the middle, lit as one round lock by the normals they share
+    let mut lock = orbital_canvas_base::scene3d::model::MeshData {
+        positions: Vec::new(),
+        normals: Vec::new(),
+        uvs: Vec::new(),
+        indices: vec![0, 2, 1, 1, 2, 3, 2, 4, 3, 3, 4, 5],
+    };
+    for (y, z, up, v) in [(2.0, -1.0, 0.6, 0.0), (0.0, 0.0, 0.0, 0.5), (-2.0, -1.0, -0.6, 1.0)] {
+        for (x, u) in [(-2.0, 0.0), (2.0, 1.0)] {
+            lock.positions.push([x, y, z]);
+            lock.normals.push([0.0, up, 0.8]);
+            lock.uvs.push([u, v]);
+        }
+    }
+    lock.normals[2] = [0.0, 0.0, 1.0];
+    lock.normals[3] = [0.0, 0.0, 1.0];
+    let mut s = scene(vec![instance(
+        lock,
+        Mat4::IDENTITY,
+        Material { hair: 0.3, color: [0.1, 0.03, 0.01], ..Material::default() },
+    )]);
+    s.lights.points = vec![PointLight {
+        color: [1.0; 3],
+        intensity: 200.0,
+        position: [0.0, 3.0, 5.0],
+        distance: 0.0,
+        decay: 2.0,
+        shadow: None,
+    }];
+    let seen = draw(&mut r, &s);
+    let row = |y: u32| i64::from(luma(pixel(&seen, SIZE / 2, y)));
+    let mid = SIZE / 2;
+    // the light falls off along the lock by itself: over the fold no faster than on either side of it
+    let (over, beside) = ((row(mid - 2) - row(mid + 2)).abs(), (row(mid - 6) - row(mid - 2)).abs().max((row(mid + 2) - row(mid + 6)).abs()));
+    let column: Vec<i64> = (mid - 8..mid + 8).map(row).collect();
+    assert!(row(mid - 2) > 60, "the lock is lit: {column:?}");
+    assert!(over * 2 < beside * 3, "the fold shows, {over} over it and {beside} beside: {column:?}");
+}
+
+#[test]
 fn a_cutout_leaves_out_its_picture_and_its_shadow_where_the_cover_is_thin() {
     let Some(mut r) = renderer() else { return };
     let url = "test://scene3d/strands.png";
