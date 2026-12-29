@@ -396,8 +396,19 @@ fn a_materials_surface_pictures_are_read_and_registered_with_the_model() {
     let plain = Model::from_glb(&rig(json!({})), "m.glb").unwrap();
     let m = &plain.pose(None, 0.0).unwrap()[0].material;
     assert_eq!((m.normal_map.clone(), m.surface_map.clone()), (None, None));
+    assert_eq!(m.occlusion, 0.0);
     assert!(matches!(
         Model::from_glb(&rig(json!({"occlusionTexture": {"index": 0}})), "m.glb"),
         Err(GltfError::Unsupported { .. })
     ));
+    let shaded = Model::from_glb(
+        &rig(json!({
+            "pbrMetallicRoughness": {"metallicRoughnessTexture": {"index": 0}},
+            "occlusionTexture": {"index": 0, "strength": 0.75}
+        })),
+        "m.glb",
+    )
+    .unwrap();
+    let m = &shaded.pose(None, 0.0).unwrap()[0].material;
+    assert_eq!((m.surface_map.is_some(), m.occlusion), (true, 0.75));
 }

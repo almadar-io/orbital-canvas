@@ -1106,9 +1106,6 @@ fn read_material(
     let pbr = m.pbr_metallic_roughness();
     let undrawn =
         |key: &str| unsupported(format!("{field}.{key}"), "not yet drawn by orbital-canvas");
-    if m.occlusion_texture().is_some() {
-        return Err(undrawn("occlusionTexture"));
-    }
     if m.emissive_texture().is_some() {
         return Err(undrawn("emissiveTexture"));
     }
@@ -1193,6 +1190,19 @@ fn read_material(
         }),
         None => None,
     };
+    let occlusion = match m.occlusion_texture() {
+        Some(info) => {
+            let shade = picture("occlusionTexture", info.texture(), info.tex_coord())?;
+            if shade != surface_map {
+                return Err(unsupported(
+                    format!("{field}.occlusionTexture"),
+                    "drawn by orbital-canvas only as the red of the metallicRoughnessTexture's own picture",
+                ));
+            }
+            info.strength()
+        }
+        None => 0.0,
+    };
     let [r, g, b, _] = pbr.base_color_factor();
     Ok(Material {
         kind: if transmission > 0.0 { MaterialKind::Physical } else { MaterialKind::Standard },
@@ -1213,7 +1223,7 @@ fn read_material(
         map,
         normal_map,
         surface_map,
-        occlusion: 0.0,
+        occlusion,
         lay: None,
         over: None,
         shader: None,
