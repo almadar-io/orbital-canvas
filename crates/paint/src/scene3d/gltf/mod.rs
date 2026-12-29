@@ -385,7 +385,7 @@ impl Model {
     pub fn from_glb(bytes: &[u8], url: &str) -> Result<Model, GltfError> {
         let gltf = parse(bytes).map_err(|e| GltfError::Invalid(e.to_string()))?;
         let document = &gltf.document;
-        if let Some(ext) = document.extensions_used().find(|e| *e != "KHR_materials_transmission") {
+        if let Some(ext) = document.extensions_used().find(|e| !["KHR_materials_transmission", "KHR_materials_emissive_strength"].contains(e)) {
             return Err(unsupported(
                 format!("glTF extension {ext}"),
                 "not yet drawn by orbital-canvas",
@@ -1211,7 +1211,7 @@ fn read_material(
         metalness: pbr.metallic_factor(),
         roughness: pbr.roughness_factor(),
         emissive: m.emissive_factor(),
-        emissive_intensity: 1.0,
+        emissive_intensity: m.emissive_strength().unwrap_or(1.0),
         transmission,
         ior: 1.5,
         flat_shading: false,

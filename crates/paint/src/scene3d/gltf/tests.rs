@@ -359,6 +359,24 @@ fn glass_lets_through_what_its_file_says() {
 }
 
 #[test]
+fn a_glow_is_as_strong_as_its_file_says() {
+    let read = |material, used: &str| {
+        let (mut file, bin) = rig_parts(material);
+        file["extensionsUsed"] = json!([used]);
+        Model::from_glb(&glb(&file, &bin), "m.glb").map(|model| {
+            let material = model.pose(None, 0.0).unwrap()[0].material.clone();
+            (material.emissive, material.emissive_intensity)
+        })
+    };
+    let known = "KHR_materials_emissive_strength";
+    let lamp = json!({"emissiveFactor": [1.0, 0.5, 0.0], "extensions": {known: {"emissiveStrength": 6.0}}});
+    assert_eq!(read(lamp.clone(), known).unwrap(), ([1.0, 0.5, 0.0], 6.0));
+    let plain = json!({"emissiveFactor": [1.0, 0.5, 0.0]});
+    assert_eq!(read(plain, known).unwrap(), ([1.0, 0.5, 0.0], 1.0), "control: no strength is one");
+    assert!(matches!(read(lamp, "KHR_materials_sheen"), Err(GltfError::Unsupported { .. })), "control: others stay refused");
+}
+
+#[test]
 fn a_masked_material_cuts_out_what_its_alpha_covers_less_than_its_cutoff() {
     let cut = |material| {
         let model = Model::from_glb(&rig(material), "m.glb").unwrap();
