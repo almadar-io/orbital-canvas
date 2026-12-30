@@ -13,7 +13,6 @@ orbital-canvas-map = { path = "../map" }
 orbital-core-base = { git = "https://github.com/almadar-io/orbital-core", branch = "main" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-tracing = "0.1"
 # physics-canvas `particles.data` arrives as base64 bytes.
 base64 = "0.22"
 
