@@ -12,7 +12,13 @@ Every open gap this repo owns lives here. This file is the source of truth; the 
   Evidence: latent.
   Validate-preventable: no.
 
-Next code: `G-ORBITAL-GAME-RENDERER-055`
+Next code: `G-ORBITAL-GAME-RENDERER-056`
+
+- **G-ORBITAL-GAME-RENDERER-055** [mechanical] — One model with an emission picture (`emissiveTexture`) or `alphaMode: BLEND` leaves the whole scene empty: `read_material` in `crates/paint/src/scene3d/gltf/mod.rs` answers "not yet drawn by orbital-canvas" and nothing else in the scene is drawn either. Owner: orbital-canvas. Seen 2026-12-30 while a soft glow under a coat was made for Trait Wars; both are ordinary in bought glTF files. Way round: glow as small pieces with an emission colour, soft edges as MASK or painted. Wanted: draw both; until then a refused model is left out with its reason and the rest of the scene stands. Prevention: a render test per material feature of glTF.
+  Pillar: none. Severity: medium.
+  Root cause: one-off.
+  Evidence: observed.
+  Validate-preventable: no.
 
 - **G-ORBITAL-GAME-RENDERER-054** [mechanical] — Two tests of the render crate disturb each other through the process-wide pass meter. Owner: orbital-canvas (`crates/render/src/device/pass_times.rs` statics `ON` and `METER`). Symptom: in the full suite `pass_times::tests::a_measured_picture_names_its_passes_and_an_unmeasured_one_leaves_nothing` finds a gpu job of another test among its items, and `gpu::tests::steps_in_a_row_share_a_pass_and_each_sees_the_one_before_and_a_write_between_them_starts_another` counts 20 passes instead of 1 while measuring is on. Reproduction: `cargo test -p orbital-canvas-render` (2026-12-28); each passes when run alone. Prevention rung: none, a fault of the tests: every test that measures or counts passes has to hold one lock.
   Pillar: none. Severity: medium.
