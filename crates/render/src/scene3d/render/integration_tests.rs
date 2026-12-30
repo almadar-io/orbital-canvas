@@ -2194,6 +2194,32 @@ fn hair_shines_across_its_strands_and_lets_light_through() {
 }
 
 #[test]
+fn dark_hair_keeps_the_colour_of_its_picture() {
+    let Some(mut r) = renderer() else { return };
+    // lit from beside the camera and far off the shine, by a lamp that shows a plain wall in the middle of its range
+    let mut wall = |hair: f32| {
+        let mut s = scene(vec![instance(
+            geometry::plane(6.0, 6.0).unwrap(),
+            Mat4::IDENTITY,
+            Material { hair, color: [0.1, 0.03, 0.01], roughness: 1.0, ..Material::default() },
+        )]);
+        s.lights.points = vec![PointLight {
+            color: [1.0; 3],
+            intensity: 200.0,
+            position: [0.0, 4.0, 3.0],
+            distance: 0.0,
+            decay: 2.0,
+            shadow: None,
+        }];
+        pixel(&draw(&mut r, &s), SIZE / 2, SIZE / 2)
+    };
+    let (plain, hair) = (wall(0.0), wall(0.3));
+    assert!(luma(hair) <= luma(plain) + 12, "hair is not brighter than its picture: {hair:?} beside {plain:?}");
+    let red = |c: [u8; 4]| i32::from(c[0]) * 10 / i32::from(c[2]).max(1);
+    assert!(red(hair) * 3 >= red(plain) * 2, "hair keeps its hue: {hair:?} beside {plain:?}");
+}
+
+#[test]
 fn a_fold_across_a_lock_of_hair_does_not_show_in_its_shine() {
     let Some(mut r) = renderer() else { return };
     // two leaves bent back from a fold across the middle, lit as one round lock by the normals they share
