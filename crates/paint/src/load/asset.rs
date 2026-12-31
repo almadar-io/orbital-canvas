@@ -292,6 +292,12 @@ pub fn register_asset(key: &str, bytes: Arc<[u8]>, mime: Option<&str>) {
     GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
 }
 
+/// Drop everything kept for `url`; the next ask fetches it again.
+pub(crate) fn forget_asset(url: &str) {
+    cache().write().expect("asset cache poisoned").remove(url);
+    dims().write().expect("dims cache poisoned").remove(url);
+}
+
 /// Whether a theme face file is still downloading, asking for every one first: text shaped now draws in the fallback
 /// face. Like the web's `@font-face`, a theme's faces load before its text is measured, not when a text first draws.
 pub fn faces_loading() -> bool {

@@ -437,6 +437,7 @@ fn compose_kept(
     };
     let shadows = opt_bool(fields, "shadows", "canvas")?.unwrap_or(true);
     geometry_cache::with_cache(|cache| cache.begin_build());
+    orbital_canvas_paint::scene3d::gltf::begin_build();
     // made before the walk: an emitter's particles face this camera
     let camera = camera(opt_object(fields, "camera", "canvas")?, &bounds, cell)?;
     let mut walk = Walk {

@@ -1248,7 +1248,16 @@ pub enum ModelState {
 
 type Parsed = Result<Arc<Model>, GltfError>;
 
-static MODELS: OnceLock<RwLock<HashMap<String, Parsed>>> = OnceLock::new();
+static MODELS: OnceLock<RwLock<store::ModelStore>> = OnceLock::new();
+
+/// Starts a scene build on the clock that says which models are still drawn.
+pub fn begin_build() {
+    MODELS
+        .get_or_init(Default::default)
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .begin_build();
+}
 
 /// The model at `url`, fetched through [`crate::asset`] and parsed once; a file three would draw that this module
 /// does not is an error, so it is never mistaken for a broken file.
@@ -1273,10 +1282,16 @@ pub fn model_state(url: &str) -> Result<ModelState, GltfError> {
         model.register_images();
     }
     let state = state_of(&parsed);
-    cache
+    let dropped = cache
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(url.to_string(), parsed);
+        .insert(url.to_string(), parsed, bytes.len());
+    for (url, parsed) in dropped {
+        crate::asset::forget_asset(&url);
+        for image in parsed.iter().flat_map(|model| &model.images) {
+            crate::asset::forget_asset(&image.key);
+        }
+    }
     state
 }
 
@@ -1287,6 +1302,8 @@ fn state_of(parsed: &Parsed) -> Result<ModelState, GltfError> {
         Err(e) => Err(e.clone()),
     }
 }
+
+mod store;
 
 /// GLB bytes built in memory for tests here and in the crates that map 3D scenes.
 #[cfg(any(test, feature = "test-support"))]
