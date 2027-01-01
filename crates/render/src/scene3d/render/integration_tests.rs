@@ -400,11 +400,9 @@ fn linear_maps_get_a_full_mip_chain_and_nearest_ones_keep_one_level() {
     shared
         .device
         .push_error_scope(wgpu::ErrorFilter::Validation);
-    let mut encoder = shared.device.create_command_encoder(&Default::default());
     for (url, nearest) in [(checker, false), (checker, true), (dot, false)] {
-        assert!(r.map(url, nearest, &mut encoder).expect("map").is_some());
+        assert!(r.map(url, nearest).expect("map").is_some());
     }
-    shared.queue.submit([encoder.finish()]);
     let errors = pollster::block_on(shared.device.pop_error_scope());
     assert!(errors.is_none(), "{errors:?}");
     assert_eq!(r.map_levels(checker, false), Some(4), "8x4 down to 1x1");
@@ -418,6 +416,37 @@ fn linear_maps_get_a_full_mip_chain_and_nearest_ones_keep_one_level() {
         Some(1),
         "control: a 1x1 texture has one level"
     );
+}
+
+#[test]
+fn a_pictures_mips_are_sent_before_the_scene_is() {
+    let Some(mut r) = renderer() else { return };
+    let url = "test://scene3d/mips-sent-alone.png";
+    register_png(url, 256, 256);
+    let plane = scene(vec![instance(
+        geometry::plane(2.0, 2.0).unwrap(),
+        Mat4::IDENTITY,
+        Material {
+            kind: MaterialKind::Basic,
+            map: Some(url.into()),
+            ..Material::default()
+        },
+    )]);
+    let target = r.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("scene3d never sent"),
+        size: wgpu::Extent3d { width: SIZE, height: SIZE, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let mut unsent = r.device.create_command_encoder(&Default::default());
+    r.encode(&mut unsent, &plane, &target, 4).expect("render");
+    drop(unsent);
+    let [v, _, _, _] = pixel(&draw(&mut r, &plane), SIZE / 2, SIZE / 2);
+    assert!((175..=200).contains(&v), "the picture's small levels are there though its first scene was never sent: {v}");
 }
 
 #[test]

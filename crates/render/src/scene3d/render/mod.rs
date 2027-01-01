@@ -1103,16 +1103,15 @@ impl Renderer3D {
     }
 
     /// The bind group of the image at `url`, uploaded as sRGB and sampled nearest or linear; `None` until the asset
-    /// has loaded or when it fails. A linear map gets its full mip chain, generated on `encoder` (three's
+    /// has loaded or when it fails. A linear map gets its full mip chain, sent on its own (three's
     /// `generateMipmaps` with `LinearMipmapLinearFilter`); a nearest one keeps its single level, as three's
     /// `NearestFilter` does.
     fn map(
         &mut self,
         url: &str,
         nearest: bool,
-        encoder: &mut wgpu::CommandEncoder,
     ) -> Result<Option<&wgpu::BindGroup>, Render3DError> {
-        let picture = self.picture(url, PictureKind::sampled(nearest), encoder)?;
+        let picture = self.picture(url, PictureKind::sampled(nearest))?;
         Ok(picture.map(|(group, _)| group))
     }
 
@@ -1120,7 +1119,6 @@ impl Renderer3D {
     fn detailed_map(
         &mut self,
         draw: &Draw,
-        encoder: &mut wgpu::CommandEncoder,
     ) -> Result<wgpu::BindGroup, Render3DError> {
         let [normal, surface, over_color, over_normal, over_surface] = draw.detail.clone();
         let color = draw.map.as_ref().map(|(url, _)| (url.clone(), PictureKind::Color));
@@ -1129,7 +1127,7 @@ impl Renderer3D {
         let mut all_there = true;
         for (slot, wanted) in pictures.iter_mut().zip(&wanted) {
             if let Some((url, kind)) = wanted {
-                match self.picture(url, *kind, encoder)? {
+                match self.picture(url, *kind)? {
                     Some((_, texture)) => *slot = texture.clone(),
                     None => all_there = false,
                 }
@@ -1176,7 +1174,6 @@ impl Renderer3D {
         &mut self,
         url: &str,
         kind: PictureKind,
-        encoder: &mut wgpu::CommandEncoder,
     ) -> Result<Option<(&wgpu::BindGroup, &wgpu::Texture)>, Render3DError> {
         let clock = self.clock;
         let nearest = kind == PictureKind::Nearest;
@@ -1202,7 +1199,12 @@ impl Renderer3D {
             rgba.as_raw(),
             kind.format(),
         );
-        self.mips.generate(encoder, &texture)?;
+        // sent on its own: a scene's pictures in one unsent encoder fill the Metal queue, which then waits for itself
+        let mut mips = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("scene3d picture mips"),
+        });
+        self.mips.generate(&mut mips, &texture)?;
+        self.queue.submit([mips.finish()]);
         let sampler = if nearest {
             &self.nearest_sampler
         } else {
@@ -1417,7 +1419,7 @@ impl Renderer3D {
                     kept.1 = clock;
                     return Ok(Some(key));
                 }
-                let Some((_, picture)) = self.picture(map, PictureKind::Color, encoder)? else {
+                let Some((_, picture)) = self.picture(map, PictureKind::Color)? else {
                     return Ok(None);
                 };
                 let picture = picture.clone();
@@ -1884,7 +1886,7 @@ impl Renderer3D {
                 FLAG_OVER_SURFACE,
             ]) {
                 if let Some((url, kind)) = picture {
-                    if self.picture(url, *kind, encoder)?.is_some() {
+                    if self.picture(url, *kind)?.is_some() {
                         flags |= flag;
                     }
                 }
@@ -2179,9 +2181,9 @@ impl Renderer3D {
             let group = match (&draw.map, &glow_frame) {
                 (_, Some((_, _, _, glow_group))) if draw.glow => Some(glow_group.clone()),
                 _ if draw.detail.iter().any(Option::is_some) => {
-                    Some(self.detailed_map(draw, encoder)?)
+                    Some(self.detailed_map(draw)?)
                 }
-                (Some((url, nearest)), _) => self.map(url, *nearest, encoder)?.cloned(),
+                (Some((url, nearest)), _) => self.map(url, *nearest)?.cloned(),
                 _ => None,
             };
             draw.cut = group.clone().filter(|_| draw.cutout);
