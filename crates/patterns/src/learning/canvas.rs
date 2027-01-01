@@ -535,6 +535,9 @@ pub fn render(
         for (index, s) in spec.shapes.iter().enumerate() {
             if let Some(b) = shape::bounds(s) {
                 let (x, y) = xf.p(b.x, b.y);
+                let invisible = s.opacity == Some(0.0);
+                // Only a shape that names a part answers a resting pointer: grid, axes and labels do not cover the marks.
+                let names_part = !invisible && s.id.is_some();
                 hits.push(Hit {
                     rect: Rect {
                         x,
@@ -542,15 +545,45 @@ pub fn render(
                         w: b.w * xf.s,
                         h: b.h * xf.s,
                     },
-                    emits: [&spec.on_shape_hover, &spec.on_shape_click]
+                    segments: shape::hit_segments(s)
                         .into_iter()
-                        .flatten()
+                        .map(|[x1, y1, x2, y2]| {
+                            let (a, b) = (xf.p(x1, y1), xf.p(x2, y2));
+                            [a.0, a.1, b.0, b.1]
+                        })
+                        .collect(),
+                    unhovers: spec
+                        .on_shape_hover
+                        .iter()
+                        .filter(|_| names_part)
+                        .map(|event| Emit {
+                            event: event.clone(),
+                            arg: "payload".into(),
+                            payload: json!({}),
+                        })
+                        .collect(),
+                    hovers: spec
+                        .on_shape_hover
+                        .iter()
+                        .filter(|_| names_part)
                         .map(|event| Emit {
                             event: event.clone(),
                             arg: "payload".into(),
                             payload: shape_payload(s, index),
                         })
                         .collect(),
+                    emits: [
+                        spec.on_shape_hover.as_ref().filter(|_| names_part),
+                        spec.on_shape_click.as_ref(),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .map(|event| Emit {
+                        event: event.clone(),
+                        arg: "payload".into(),
+                        payload: shape_payload(s, index),
+                    })
+                    .collect(),
                 });
             }
         }

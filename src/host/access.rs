@@ -82,7 +82,12 @@ mod semantic_entry_tests {
             expanded: None,
             owner: None,
             order: None,
-            rect: crate::packet::Rect { x: 1.0, y: 2.0, w: 3.0, h: 0.1 },
+            rect: crate::packet::Rect {
+                x: 1.0,
+                y: 2.0,
+                w: 3.0,
+                h: 0.1,
+            },
             fixed: false,
         };
         let full = mappers::scene::SemanticNode {
@@ -140,23 +145,36 @@ mod drawn_tests {
         let mut host = SceneHost::new();
         host.set_clock(0.0);
         host.set_scene(page(0.0)).unwrap();
-        assert_eq!(read(&host, "board3d:hero", "board3d"), json!({"figure": [0.0, 0.0, 2.0], "camera": [0.0, 9.0, 5.0, 0.0, 0.0, 0.0]}));
+        assert_eq!(
+            read(&host, "board3d:hero", "board3d"),
+            json!({"figure": [0.0, 0.0, 2.0], "camera": [0.0, 9.0, 5.0, 0.0, 0.0, 0.0]})
+        );
         host.set_scene(page(4.0)).unwrap();
         host.set_clock(100.0);
         let half = read(&host, "board3d:hero", "board3d");
         for at in ["/figure/0", "/camera/0", "/camera/3"] {
-            let x = half.pointer(at).and_then(serde_json::Value::as_f64).unwrap();
+            let x = half
+                .pointer(at)
+                .and_then(serde_json::Value::as_f64)
+                .unwrap();
             assert!(x > 1.0 && x < 3.0, "{at} is {x}, halfway to 4");
         }
         host.set_clock(400.0);
-        assert_eq!(read(&host, "board3d:hero", "")["figure"], json!([4.0, 0.0, 2.0]), "control: it arrives");
+        assert_eq!(
+            read(&host, "board3d:hero", "")["figure"],
+            json!([4.0, 0.0, 2.0]),
+            "control: it arrives"
+        );
     }
 
     #[test]
     fn a_figure_is_told_in_page_pixels_through_its_origins_and_groups() {
         let mut host = SceneHost::new();
         host.set_scene(page(4.0)).unwrap();
-        assert_eq!(read(&host, "board:a:hero", "hat"), json!({"figure": [23.0, 27.0], "camera": [29.0, 27.0]}));
+        assert_eq!(
+            read(&host, "board:a:hero", "hat"),
+            json!({"figure": [23.0, 27.0], "camera": [29.0, 27.0]})
+        );
     }
 
     #[test]
@@ -166,23 +184,40 @@ mod drawn_tests {
         held["drawables"][1] = json!({"type": "draw-group", "id": "board3d", "position": {"x": 0, "y": 0}, "items": [scene]});
         let mut host = SceneHost::new();
         host.set_scene(held).unwrap();
-        assert_eq!(read(&host, "board3d:hero", "board3d"), json!({"figure": [4.0, 0.0, 2.0], "camera": [4.0, 9.0, 5.0, 4.0, 0.0, 0.0]}));
+        assert_eq!(
+            read(&host, "board3d:hero", "board3d"),
+            json!({"figure": [4.0, 0.0, 2.0], "camera": [4.0, 9.0, 5.0, 4.0, 0.0, 0.0]})
+        );
     }
 
     #[test]
     fn nothing_drawn_by_that_name_is_null() {
         let mut host = SceneHost::new();
-        assert_eq!(read(&host, "board:a:hero", ""), json!({"figure": null, "camera": null}), "nothing is drawn yet");
+        assert_eq!(
+            read(&host, "board:a:hero", ""),
+            json!({"figure": null, "camera": null}),
+            "nothing is drawn yet"
+        );
         host.set_scene(page(0.0)).unwrap();
-        assert_eq!(read(&host, "board:a:ghost", ""), json!({"figure": null, "camera": null}));
+        assert_eq!(
+            read(&host, "board:a:ghost", ""),
+            json!({"figure": null, "camera": null})
+        );
     }
 }
 
 impl SceneHost {
     /// Where the current frame shows a figure and a camera, springs and glides included, as JSON
     /// `{ "figure": [..] | null, "camera": [..] | null }` ([`mappers::game_canvas_2d::drawn_at`]); an empty id is null.
-    pub fn drawn(&self, figure: &str, camera: &str) -> std::result::Result<String, mappers::error::CanvasSceneError> {
-        let shown = self.scene.as_ref().map(|scene| self.springs.apply_doc_with(scene, &self.spring_parts));
+    pub fn drawn(
+        &self,
+        figure: &str,
+        camera: &str,
+    ) -> std::result::Result<String, mappers::error::CanvasSceneError> {
+        let shown = self
+            .scene
+            .as_ref()
+            .map(|scene| self.springs.apply_doc_with(scene, &self.spring_parts));
         let at = |id: &str| match &shown {
             Some(shown) if !id.is_empty() => mappers::game_canvas_2d::drawn_at(shown, id),
             _ => Ok(None),

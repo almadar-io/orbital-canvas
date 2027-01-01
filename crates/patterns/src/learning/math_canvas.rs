@@ -268,6 +268,7 @@ pub fn derive_shapes(props: &Value, width: f32, height: f32) -> Vec<Shape> {
             .fill_style("tint")
             .stroke_weight("thin");
         poly.opacity = f(region, "opacity");
+        poly.id = get_string(region, "id");
         out.push(poly);
         if let Some(label) = get_string(region, "label") {
             let mid = upper_src.len() / 2;
@@ -304,6 +305,7 @@ pub fn derive_shapes(props: &Value, width: f32, height: f32) -> Vec<Shape> {
         .fill_style("tint")
         .stroke_weight("thin");
         rect.opacity = f(bar, "opacity");
+        rect.id = get_string(bar, "id");
         out.push(rect);
     }
 
@@ -430,12 +432,14 @@ pub fn derive_shapes(props: &Value, width: f32, height: f32) -> Vec<Shape> {
         if d.is_empty() {
             continue;
         }
-        out.push(
-            Shape::path(d)
-                .color(color.clone())
-                .stroke_weight("bold")
-                .dash(dash_of(curve)),
-        );
+        let mut line = Shape::path(d)
+            .color(color.clone())
+            .stroke_weight("bold")
+            .dash(dash_of(curve));
+        line.id = get_string(curve, "id");
+        line.opacity = f(curve, "opacity");
+        line.line_width = f(curve, "lineWidth");
+        out.push(line);
         if let (true, Some(label), Some(p)) =
             (show_curve_labels, get_string(curve, "label"), last_in_range)
         {
@@ -533,17 +537,19 @@ pub fn derive_shapes(props: &Value, width: f32, height: f32) -> Vec<Shape> {
         }
         let open = p.get("style").and_then(Value::as_str) == Some("open");
         let color = get_string(p, "color").unwrap_or_else(|| "highlight".into());
-        out.push(
-            Shape::circle(
-                plot.map_x(px),
-                plot.map_y(py),
-                f(p, "radius").unwrap_or(4.0),
-            )
-            .color(color.clone())
-            .fill(color)
-            .fill_style(if open { "outline" } else { "solid" })
-            .stroke_weight("normal"),
-        );
+        let mut dot = Shape::circle(
+            plot.map_x(px),
+            plot.map_y(py),
+            f(p, "radius").unwrap_or(4.0),
+        )
+        .color(color.clone())
+        .fill(color)
+        .fill_style(if open { "outline" } else { "solid" })
+        .stroke_weight("normal");
+        dot.id = get_string(p, "id");
+        dot.opacity = f(p, "opacity");
+        dot.line_width = f(p, "lineWidth");
+        out.push(dot);
         if let Some(label) = get_string(p, "label") {
             out.push(
                 Shape::text(plot.map_x(px) + 8.0, plot.map_y(py) - 8.0, label)
@@ -606,13 +612,17 @@ pub fn map(props: &Value, viewport: Option<(f32, f32)>) -> Result<MappedScene, C
         });
         let (xf, _, _) = canvas::fit(spec.width, spec.height, viewport);
         let resolve = |c: &str| css_of(theme.mark_color(Some(c), "ink"));
-        scene.packet.draw_commands.make_mut().extend(paint_drawables(
-            drawables,
-            &projector,
-            &resolve,
-            &|x, y| xf.p(x, y),
-            xf.s,
-        )?);
+        scene
+            .packet
+            .draw_commands
+            .make_mut()
+            .extend(paint_drawables(
+                drawables,
+                &projector,
+                &resolve,
+                &|x, y| xf.p(x, y),
+                xf.s,
+            )?);
     }
     Ok(scene)
 }
@@ -937,6 +947,92 @@ mod tests {
         assert!(
             (full / half - 2.0).abs() < 0.01,
             "300px viewport halves the 600px scene: {full} vs {half}"
+        );
+    }
+
+    #[test]
+    fn curves_points_regions_and_bars_carry_their_id_opacity_and_line_width() {
+        let props = json!({"xMin": 0, "xMax": 10, "yMin": 0, "yMax": 10, "showGrid": false, "showAxes": false,
+            "curves": [{"id": "line", "opacity": 0.3, "lineWidth": 4, "samples": [{"x": 0, "y": 0}, {"x": 10, "y": 10}]}],
+            "points": [{"id": "dots", "opacity": 0.5, "x": 5, "y": 5}],
+            "regions": [{"id": "band", "samples": [{"x": 0, "y": 1}, {"x": 4, "y": 3}]}],
+            "bars": [{"id": "bars", "x": 1, "width": 1, "y1": 2}]});
+        let shapes = derive_shapes(&props, 600.0, 400.0);
+        let by = |id: &str| {
+            shapes
+                .iter()
+                .find(|s| s.id.as_deref() == Some(id))
+                .unwrap_or_else(|| panic!("no shape {id}"))
+        };
+        assert_eq!(
+            (by("line").opacity, by("line").line_width),
+            (Some(0.3), Some(4.0))
+        );
+        assert_eq!(by("dots").opacity, Some(0.5));
+        assert!(by("band").id.is_some() && by("bars").id.is_some());
+    }
+
+    #[test]
+    fn control_a_curve_without_an_id_derives_a_shape_without_one() {
+        let props = json!({"showGrid": false, "showAxes": false, "curves": [{"samples": [{"x": 0, "y": 0}, {"x": 1, "y": 1}]}]});
+        assert!(derive_shapes(&props, 600.0, 400.0)
+            .iter()
+            .all(|s| s.id.is_none()));
+    }
+
+    #[test]
+    fn a_math_canvas_curve_is_hovered_with_its_id() {
+        let props = json!({"xMin": 0, "xMax": 10, "yMin": 0, "yMax": 10, "showGrid": false, "showAxes": false,
+            "interactive": true, "onShapeHover": "PART_HOVER",
+            "curves": [{"id": "line", "samples": [{"x": 0, "y": 0}, {"x": 10, "y": 10}]}]});
+        let scene = map(&props, None).unwrap();
+        let plot = Plot::new(600.0, 400.0, (0.0, 10.0), (0.0, 10.0), false);
+        let hit = scene.emits_at(plot.map_x(5.0), plot.map_y(5.0));
+        assert_eq!(hit.len(), 1);
+        assert_eq!(hit[0].payload["id"], json!("line"));
+    }
+
+    #[test]
+    fn a_line_passing_between_dots_is_hovered_as_the_line() {
+        let dots: Vec<serde_json::Value> = (0..9)
+            .map(|i| {
+                let x = -1.0 + 0.25 * f64::from(i);
+                json!({"id": "dots", "x": x, "y": 2.0 * x + 1.0})
+            })
+            .collect();
+        let props = json!({"xMin": -1, "xMax": 1, "yMin": -2, "yMax": 4, "showGrid": true, "showAxes": true,
+            "interactive": true, "onShapeHover": "PART_HOVER",
+            "curves": [{"id": "line", "samples": [{"x": -1, "y": 0}, {"x": 0, "y": 0}, {"x": 1, "y": 0}]}],
+            "points": dots});
+        let scene = map(&props, None).unwrap();
+        let plot = Plot::new(600.0, 400.0, (-1.0, 1.0), (-2.0, 4.0), false);
+        let on_line = scene.emits_at(plot.map_x(0.9), plot.map_y(0.0));
+        let i = orbital_canvas_map::scene::hover_in(&scene.hits, plot.map_x(0.9), plot.map_y(0.0));
+        assert_eq!(on_line.len(), 1);
+        assert_eq!(on_line[0].payload["id"], json!("line"));
+        assert_eq!(
+            scene.hits[i.unwrap()].hovers[0].payload["id"],
+            json!("line")
+        );
+        let j = orbital_canvas_map::scene::hover_in(&scene.hits, plot.map_x(0.25), plot.map_y(1.5))
+            .unwrap();
+        assert_eq!(scene.hits[j].hovers[0].payload["id"], json!("dots"));
+    }
+
+    #[test]
+    fn a_sloped_line_crossing_the_axes_is_hovered_as_the_line_not_an_axis() {
+        let props = json!({"xMin": -1, "xMax": 1, "yMin": -2, "yMax": 4, "showGrid": true, "showAxes": true,
+            "showTickLabels": true, "interactive": true, "onShapeHover": "PART_HOVER",
+            "curves": [{"id": "line", "samples": [{"x": -1, "y": -1}, {"x": 1, "y": 1}]}]});
+        let scene = map(&props, None).unwrap();
+        let plot = Plot::new(600.0, 400.0, (-1.0, 1.0), (-2.0, 4.0), false);
+        let i = orbital_canvas_map::scene::hover_in(&scene.hits, plot.map_x(0.0), plot.map_y(0.0))
+            .unwrap();
+        assert_eq!(scene.hits[i].hovers[0].payload["id"], json!("line"));
+        assert!(
+            orbital_canvas_map::scene::hover_in(&scene.hits, plot.map_x(0.9), plot.map_y(-1.9))
+                .is_none(),
+            "control: on the grid, away from the line, nothing names a part"
         );
     }
 

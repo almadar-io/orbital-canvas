@@ -827,8 +827,63 @@ fn venn_region(shape: &Shape, ctx: &PaintCtx) -> Option<DrawCommand> {
 }
 
 /// `shapeBounds`: the hit box of a shape in scene units, with the web's slop.
+/// The straight pieces of a path made only of `M`/`L` moves (what `math-canvas` curves emit); `None` for any other command.
+pub fn path_polylines(d: &str) -> Option<Vec<Vec<Point>>> {
+    let mut lines: Vec<Vec<Point>> = Vec::new();
+    let mut tokens = d.split_whitespace();
+    while let Some(cmd) = tokens.next() {
+        let x: f32 = tokens.next()?.parse().ok()?;
+        let y: f32 = tokens.next()?.parse().ok()?;
+        match cmd {
+            "M" => lines.push(vec![Point { x, y }]),
+            "L" => lines.last_mut()?.push(Point { x, y }),
+            _ => return None,
+        }
+    }
+    Some(lines)
+}
+
+/// The segments a stroked mark is hit along: a line or arrow's own, a straight-move path's pieces; none otherwise.
+pub fn hit_segments(shape: &Shape) -> Vec<[f32; 4]> {
+    match shape.ty {
+        ShapeType::Line | ShapeType::Arrow => match (shape.x1, shape.y1, shape.x2, shape.y2) {
+            (Some(x1), Some(y1), Some(x2), Some(y2)) => vec![[x1, y1, x2, y2]],
+            _ => Vec::new(),
+        },
+        ShapeType::Path => shape
+            .path
+            .as_deref()
+            .and_then(path_polylines)
+            .map(|lines| {
+                lines
+                    .iter()
+                    .flat_map(|l| l.windows(2).map(|w| [w[0].x, w[0].y, w[1].x, w[1].y]))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
 pub fn bounds(shape: &Shape) -> Option<Rect> {
     match shape.ty {
+        ShapeType::Path => {
+            let lines = path_polylines(shape.path.as_deref()?)?;
+            let pts: Vec<&Point> = lines.iter().flatten().collect();
+            if pts.is_empty() {
+                return None;
+            }
+            let min_x = pts.iter().map(|p| p.x).fold(f32::INFINITY, f32::min);
+            let max_x = pts.iter().map(|p| p.x).fold(f32::NEG_INFINITY, f32::max);
+            let min_y = pts.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
+            let max_y = pts.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max);
+            Some(Rect {
+                x: min_x - 6.0,
+                y: min_y - 6.0,
+                w: max_x - min_x + 12.0,
+                h: max_y - min_y + 12.0,
+            })
+        }
         ShapeType::Line | ShapeType::Arrow => {
             let (x1, y1, x2, y2) = (shape.x1?, shape.y1?, shape.x2?, shape.y2?);
             Some(Rect {

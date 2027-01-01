@@ -159,7 +159,10 @@ impl SceneHost {
         let (Some(hold), Some(_)) = (self.hold, self.touch_down) else {
             return None;
         };
-        Some(hold.since_ms.map_or(HOLD_MS, |since| (since + HOLD_MS - now_ms).max(0.0)))
+        Some(
+            hold.since_ms
+                .map_or(HOLD_MS, |since| (since + HOLD_MS - now_ms).max(0.0)),
+        )
     }
 
     /// Forward an input event into the renderer's queue. Returns `true` always (event accepted).
@@ -199,7 +202,10 @@ impl SceneHost {
         key: Option<&str>,
         pointer_id: i64,
     ) -> bool {
-        let pointer = PointerSource { id: pointer_id, kind: PointerKind::Mouse };
+        let pointer = PointerSource {
+            id: pointer_id,
+            kind: PointerKind::Mouse,
+        };
         self.input_pointer_of(event_type, x, y, button, key, pointer)
     }
 
@@ -214,7 +220,10 @@ impl SceneHost {
         key: Option<&str>,
         pointer: PointerSource,
     ) -> bool {
-        let PointerSource { id: pointer_id, kind } = pointer;
+        let PointerSource {
+            id: pointer_id,
+            kind,
+        } = pointer;
         self.pointer_kind = kind;
         if self.view3d.is_some() {
             return self.input_3d(event_type, x, y, button);
@@ -252,7 +261,13 @@ impl SceneHost {
                     let over = self.region_at(x, y).is_some_and(|r| r.id == region);
                     if over != self.finger_presses[at].over {
                         self.finger_presses[at].over = over;
-                        self.emit_pointer(&region, x, y, if over { |e| &e.enter } else { |e| &e.leave }, false);
+                        self.emit_pointer(
+                            &region,
+                            x,
+                            y,
+                            if over { |e| &e.enter } else { |e| &e.leave },
+                            false,
+                        );
                     }
                     self.emit_pointer(&region, x, y, |e| &e.moved, true);
                 }
@@ -282,7 +297,11 @@ impl SceneHost {
         }
         if self.finger_presses.iter().all(|p| p.region != region) {
             self.emit_pointer(&region, x, y, |e| &e.down, true);
-            self.finger_presses.push(FingerPress { id, region, over: true });
+            self.finger_presses.push(FingerPress {
+                id,
+                region,
+                over: true,
+            });
         }
         true
     }
@@ -371,7 +390,10 @@ impl SceneHost {
         button: i32,
         key: Option<&str>,
     ) -> bool {
-        if matches!(event_type, "touch-up" | "touch-cancel" | "long-press" | "leave") {
+        if matches!(
+            event_type,
+            "touch-up" | "touch-cancel" | "long-press" | "leave"
+        ) {
             self.hold = None;
         }
         // the secondary button is the context gesture: the region under it hears `context`, and it never presses
@@ -541,6 +563,26 @@ impl SceneHost {
         }
     }
 
+    fn hover_hits(&mut self, x: f32, y: f32) {
+        let under = mappers::scene::hover_in(&self.hits, x, self.world_y(false, y));
+        if under != self.hovered_hit {
+            self.unhover_hit();
+            self.hovered_hit = under;
+            if let Some(i) = under {
+                self.scene_events
+                    .extend(self.hits[i].hovers.iter().cloned());
+            }
+        }
+    }
+
+    fn unhover_hit(&mut self) {
+        if let Some(i) = self.hovered_hit.take() {
+            if let Some(hit) = self.hits.get(i) {
+                self.scene_events.extend(hit.unhovers.iter().cloned());
+            }
+        }
+    }
+
     pub(super) fn pointer_moved(&mut self, x: f32, y: f32) {
         self.hover_to(x, y);
         // `pointerMoves: "captured"` (declared on the canvas) sends a move only while a press holds capture.
@@ -561,9 +603,13 @@ impl SceneHost {
             "hover" | "touch-move" => {
                 self.pointer = Some((x, y));
                 self.pointer_moved(x, y);
+                if event_type == "hover" {
+                    self.hover_hits(x, y);
+                }
             }
             "leave" => {
                 self.pointer = None;
+                self.unhover_hit();
                 if let Some(old) = self.hovered.take() {
                     self.emit_pointer(&old, x, y, |e| &e.leave, false);
                 }

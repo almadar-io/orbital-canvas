@@ -38,7 +38,9 @@ impl SceneHost {
     pub fn frame_due(&mut self) -> bool {
         let moving = self.moving();
         let owed = self.owed.frame(moving);
-        owed || self.clocked_material_periods().any(|period| self.period_due(period))
+        owed || self
+            .clocked_material_periods()
+            .any(|period| self.period_due(period))
     }
 
     /// The host drew the current frame.
@@ -59,7 +61,11 @@ impl SceneHost {
         self.clock_epoch.get_or_insert(ms);
         let elapsed = ((ms - self.clock_ms) / 1000.0).max(0.0);
         let dt = elapsed as f32;
-        self.prev_clock_ms = if first { f64::NEG_INFINITY } else { self.clock_ms };
+        self.prev_clock_ms = if first {
+            f64::NEG_INFINITY
+        } else {
+            self.clock_ms
+        };
         self.clock_ms = ms;
         let gliding = self.live_glides(&self.live_scenes3d);
         self.springs_moved = !first && self.springs.step(elapsed);
@@ -79,12 +85,18 @@ impl SceneHost {
 
     /// The 3D scenes whose cameras alone are on their way, when every one is among `live`, the scenes each frame maps by
     /// itself: such a frame needs its new camera and nothing else mapped again.
-    pub(super) fn live_glides(&self, live: &[mappers::game_canvas_2d::LiveScene3d]) -> Option<Vec<String>> {
+    pub(super) fn live_glides(
+        &self,
+        live: &[mappers::game_canvas_2d::LiveScene3d],
+    ) -> Option<Vec<String>> {
         if !self.motion || self.epoch_clock_ms <= 0.0 {
             return None;
         }
         let scenes = self.springs.cameras_alone()?;
-        scenes.iter().all(|id| live.iter().any(|scene| scene.scene_id() == id)).then_some(scenes)
+        scenes
+            .iter()
+            .all(|id| live.iter().any(|scene| scene.scene_id() == id))
+            .then_some(scenes)
     }
 
     /// Whether a clocked material declaring frames every `period` ms is due: the clock crossed into a new period since
@@ -126,7 +138,10 @@ impl SceneHost {
     /// Whether the host should keep drawing frames: the scene is animated, or assets it asked for
     /// are still arriving. A static, settled scene needs no loop; a new scene or a resize wakes it.
     pub fn wants_frames(&self) -> bool {
-        self.moving() || self.clocked_material_periods().any(|period| self.period_due(period))
+        self.moving()
+            || self
+                .clocked_material_periods()
+                .any(|period| self.period_due(period))
     }
 
     /// When a host with nothing written must call again, in ms from the clock last set: 0 the next animation frame,
@@ -136,7 +151,13 @@ impl SceneHost {
             return Some(0.0);
         }
         self.clocked_material_periods()
-            .map(|period| if period <= 0.0 { 0.0 } else { period - self.clock_ms.rem_euclid(period) })
+            .map(|period| {
+                if period <= 0.0 {
+                    0.0
+                } else {
+                    period - self.clock_ms.rem_euclid(period)
+                }
+            })
             .reduce(f64::min)
     }
 
@@ -169,11 +190,10 @@ impl SceneHost {
         let view = self
             .scroll_declared()
             .map(|_| self.packet.as_ref().map_or(0.0, |p| p.height));
-        unread.into_iter().chain(
-            self.liveness
-                .materials
-                .iter()
-                .filter_map(move |&(live, anchored, rows, period)| {
+        unread
+            .into_iter()
+            .chain(self.liveness.materials.iter().filter_map(
+                move |&(live, anchored, rows, period)| {
                     let counts = read && (live || (anchored && self.epoch_clock_ms > 0.0));
                     let shown = match (view, rows) {
                         (Some(height), Some((top, bottom, fixed))) => {
@@ -183,8 +203,8 @@ impl SceneHost {
                         _ => true,
                     };
                     (counts && shown).then_some(period)
-                }),
-        )
+                },
+            ))
     }
 
     /// The current packet as it draws at the clock's scene time.
@@ -201,20 +221,40 @@ impl SceneHost {
             && self.epoch_clock_ms > 0.0
             && self.liveness.timed
             && self.scene.as_ref().is_some_and(|scene| {
-                matches!(scene.frame.get("type").and_then(serde_json::Value::as_str), Some("canvas" | "canvas-2d"))
+                matches!(
+                    scene.frame.get("type").and_then(serde_json::Value::as_str),
+                    Some("canvas" | "canvas-2d")
+                )
             });
         let kept = self.live_scenes3d.is_empty()
             && self.page_scroll.offset == 0.0
-            && self.view3d.as_ref().and_then(scene3d::Scene3DView::camera).is_none()
+            && self
+                .view3d
+                .as_ref()
+                .and_then(scene3d::Scene3DView::camera)
+                .is_none()
             && !(timed && self.liveness.live_at(self.epoch_clock_ms));
         if !kept {
             return self.frame_packet_at(false).map(|packet| draw(&packet));
         }
         // a timed scene at rest draws the packet mapped when it settled, any other the installed packet
-        let settled = self.settled.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let settled = self
+            .settled
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (packet, key) = if timed {
-            match settled.as_ref().filter(|(mapped_under, _)| *mapped_under == asset::generation()) {
-                Some((_, packet)) => (packet, (true, self.settled_generation.load(std::sync::atomic::Ordering::Relaxed))),
+            match settled
+                .as_ref()
+                .filter(|(mapped_under, _)| *mapped_under == asset::generation())
+            {
+                Some((_, packet)) => (
+                    packet,
+                    (
+                        true,
+                        self.settled_generation
+                            .load(std::sync::atomic::Ordering::Relaxed),
+                    ),
+                ),
                 None => {
                     drop(settled);
                     return self.frame_packet_at(false).map(|packet| draw(&packet));
@@ -226,10 +266,17 @@ impl SceneHost {
                 None => return None,
             }
         };
-        let mut presented = self.presented.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut presented = self
+            .presented
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if presented.as_ref().is_none_or(|(from, _, _)| *from != key) {
             let cut = match self.scroll_declared() {
-                Some(_) => near_the_view(std::borrow::Cow::Borrowed(packet), -packet.height, 2.0 * packet.height),
+                Some(_) => near_the_view(
+                    std::borrow::Cow::Borrowed(packet),
+                    -packet.height,
+                    2.0 * packet.height,
+                ),
                 None => packet.clone(),
             };
             // the unplayed commands are kept only where animations are played over the frame
@@ -239,7 +286,13 @@ impl SceneHost {
         }
         let (_, source, frame) = presented.as_mut()?;
         if let Some(source) = source {
-            source.resolve_into(frame, self.scene_time(), self.epoch_clock_ms, self.motion, 0.0);
+            source.resolve_into(
+                frame,
+                self.scene_time(),
+                self.epoch_clock_ms,
+                self.motion,
+                0.0,
+            );
         }
         frame.scroll = 0.0;
         frame.time_ms = self.scene_time();
@@ -305,7 +358,8 @@ impl SceneHost {
                     #[cfg(test)]
                     self.timed_prepares
                         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let shown = (!self.springs.is_empty()).then(|| self.springs.apply_doc_with(scene, &self.spring_parts));
+                    let shown = (!self.springs.is_empty())
+                        .then(|| self.springs.apply_doc_with(scene, &self.spring_parts));
                     *prepared = mappers::game_canvas_2d::prepare_doc(
                         shown.as_ref().unwrap_or(scene),
                         &mut Default::default(),
@@ -319,16 +373,27 @@ impl SceneHost {
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     drawables.materials = std::sync::Arc::clone(&self.scene_text.materials);
                     if live {
-                        mappers::game_canvas_2d::from_prepared_doc_cached(props, viewport, self.epoch_clock_ms, &mut drawables)
-                            .map(|(packet, _)| packet)
+                        mappers::game_canvas_2d::from_prepared_doc_cached(
+                            props,
+                            viewport,
+                            self.epoch_clock_ms,
+                            &mut drawables,
+                        )
+                        .map(|(packet, _)| packet)
                     } else {
-                        mappers::game_canvas_2d::from_prepared_doc_settled(props, viewport, self.epoch_clock_ms, &mut drawables)
+                        mappers::game_canvas_2d::from_prepared_doc_settled(
+                            props,
+                            viewport,
+                            self.epoch_clock_ms,
+                            &mut drawables,
+                        )
                     }
                 });
                 if let Some(Ok(packet)) = remapped {
                     if !live {
                         *settled = Some((generation, packet.clone()));
-                        self.settled_generation.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        self.settled_generation
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     }
                     return Some(self.present(&packet, whole));
                 }
@@ -393,7 +458,10 @@ pub(super) fn show_cameras(
     scenes: &[String],
     live: &mut [mappers::game_canvas_2d::LiveScene3d],
 ) {
-    for scene in live.iter_mut().filter(|scene| scenes.iter().any(|id| scene.scene_id() == id)) {
+    for scene in live
+        .iter_mut()
+        .filter(|scene| scenes.iter().any(|id| scene.scene_id() == id))
+    {
         let id = scene.scene_id().to_owned();
         if let Some(camera) = scene.camera_mut() {
             springs.show_camera(&id, camera);
@@ -518,13 +586,21 @@ impl LivenessPart {
     pub(crate) fn read(drawable: &serde_json::Value) -> Self {
         let Liveness { until, timed, .. } = Liveness::scan(drawable);
         let (live, anchored, period) = clocked(drawable);
-        Self { until, timed, material: (live || anchored).then(|| (live, anchored, placed_rows(drawable), period.unwrap_or(0.0))) }
+        Self {
+            until,
+            timed,
+            material: (live || anchored)
+                .then(|| (live, anchored, placed_rows(drawable), period.unwrap_or(0.0))),
+        }
     }
 }
 
 impl SceneHost {
     /// The liveness of `doc`, reading again only the drawables that are new since the last scene.
-    pub(crate) fn read_liveness(&mut self, doc: &orbital_canvas_base::scene_doc::SceneDoc) -> Liveness {
+    pub(crate) fn read_liveness(
+        &mut self,
+        doc: &orbital_canvas_base::scene_doc::SceneDoc,
+    ) -> Liveness {
         let Some(listed) = &doc.drawables else {
             self.liveness_parts.clear();
             return Liveness::read(&doc.frame);
@@ -537,10 +613,16 @@ impl SceneHost {
             let part = self
                 .liveness_parts
                 .remove(&at)
-                .filter(|(from, _)| from.upgrade().is_some_and(|from| std::sync::Arc::ptr_eq(&from, drawable)))
+                .filter(|(from, _)| {
+                    from.upgrade()
+                        .is_some_and(|from| std::sync::Arc::ptr_eq(&from, drawable))
+                })
                 .map(|(_, part)| part)
                 .unwrap_or_else(|| LivenessPart::read(drawable));
-            out.until = [out.until, part.until].into_iter().flatten().reduce(f64::max);
+            out.until = [out.until, part.until]
+                .into_iter()
+                .flatten()
+                .reduce(f64::max);
             out.timed |= part.timed;
             materials.extend(part.material);
             parts.insert(at, (std::sync::Arc::downgrade(drawable), part));
@@ -556,7 +638,11 @@ impl Liveness {
     /// The fx, emitter, reveal and `startMs` animation clocks under `node`, its materials aside.
     fn scan(node: &serde_json::Value) -> Self {
         let (timed, until) = mappers::game_canvas_2d::clocked_span(node);
-        Self { until, timed, materials: Vec::new() }
+        Self {
+            until,
+            timed,
+            materials: Vec::new(),
+        }
     }
 
     pub(crate) fn read(scene: &serde_json::Value) -> Self {
@@ -568,7 +654,8 @@ impl Liveness {
             .flatten()
             .filter_map(|drawable| {
                 let (live, anchored, period) = clocked(drawable);
-                (live || anchored).then(|| (live, anchored, placed_rows(drawable), period.unwrap_or(0.0)))
+                (live || anchored)
+                    .then(|| (live, anchored, placed_rows(drawable), period.unwrap_or(0.0)))
             })
             .collect();
         Self {
@@ -743,7 +830,10 @@ mod landing_tests {
         assert!(host.wants_frames(), "control: midway it wants frames");
         host.set_clock(100.0);
         assert!(host.springs.settled(), "it has arrived");
-        assert!(host.wants_frames(), "the arrival itself is a movement nobody has drawn yet");
+        assert!(
+            host.wants_frames(),
+            "the arrival itself is a movement nobody has drawn yet"
+        );
         host.set_clock(116.0);
         // What another test landed meanwhile is not this scene's movement.
         host.refresh_assets();

@@ -469,6 +469,9 @@ impl<'a> Pen<'a> {
         }
         let (px, py) = self.p(x, y);
         self.hits.push(Hit {
+            segments: Vec::new(),
+            hovers: Vec::new(),
+            unhovers: Vec::new(),
             rect: Rect {
                 x: px,
                 y: py,

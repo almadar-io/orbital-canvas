@@ -35,7 +35,11 @@ impl Future for CardFree {
     type Output = ();
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        *self.card.waiting.lock().unwrap_or_else(PoisonError::into_inner) = Some(cx.waker().clone());
+        *self
+            .card
+            .waiting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(cx.waker().clone());
         if self.card.done.load(Ordering::Acquire) >= self.sent {
             return Poll::Ready(());
         }
@@ -58,7 +62,11 @@ impl PicturesUnderWay {
         let card = self.card.clone();
         move || {
             card.done.fetch_add(1, Ordering::Release);
-            let waiting = card.waiting.lock().unwrap_or_else(PoisonError::into_inner).take();
+            let waiting = card
+                .waiting
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
             if let Some(waker) = waiting {
                 waker.wake();
             }
@@ -72,7 +80,10 @@ impl PicturesUnderWay {
             return None;
         }
         self.waited = true;
-        Some(CardFree { card: self.card.clone(), sent: self.sent })
+        Some(CardFree {
+            card: self.card.clone(),
+            sent: self.sent,
+        })
     }
 
     /// Whether a picture was held back and none has been sent since.
@@ -117,16 +128,28 @@ mod tests {
         assert!(pictures.card_free().is_none(), "nothing is held back yet");
         assert!(!pictures.may_send());
         let mut free = Box::pin(pictures.card_free().expect("one is held back"));
-        assert!(pictures.card_free().is_none(), "asked once for each picture under way");
+        assert!(
+            pictures.card_free().is_none(),
+            "asked once for each picture under way"
+        );
         let woken = Arc::new(Woken::default());
         let waker = Waker::from(woken.clone());
-        assert!(free.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
+        assert!(free
+            .as_mut()
+            .poll(&mut Context::from_waker(&waker))
+            .is_pending());
         finished();
         assert_eq!(woken.0.load(Ordering::Relaxed), 1);
-        assert!(free.as_mut().poll(&mut Context::from_waker(&waker)).is_ready());
+        assert!(free
+            .as_mut()
+            .poll(&mut Context::from_waker(&waker))
+            .is_ready());
         let _finished = pictures.sent();
         assert!(!pictures.may_send());
-        assert!(pictures.card_free().is_some(), "the next picture under way is waited for anew");
+        assert!(
+            pictures.card_free().is_some(),
+            "the next picture under way is waited for anew"
+        );
     }
 
     #[test]

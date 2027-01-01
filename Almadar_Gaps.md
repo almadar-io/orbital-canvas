@@ -12,7 +12,13 @@ Every open gap this repo owns lives here. This file is the source of truth; the 
   Evidence: latent.
   Validate-preventable: no.
 
-Next code: `G-ORBITAL-GAME-RENDERER-056`
+- **G-ORBITAL-GAME-RENDERER-056** [mechanical] — A learning-canvas line, arrow, path or polygon is hit-tested by its bounding box, so hovering empty space anywhere in the box of a slanted line reports that line. Owner: `crates/patterns/src/learning/shape.rs` `bounds` and `crates/map/src/scene/scene.rs` `Hit`/`emits_in` (a hit needs segments and a distance test). Symptom: the neural course's charts explain "the line" when the pointer is near the dots but inside the line's box. Reproduction: a line from (0,0) to (300,300) with `onShapeHover`; `emits_at(250, 30)` returns it. Prevention rung: the canvas hit tests.
+  Pillar: none. Severity: medium.
+  Root cause: one-off.
+  Evidence: latent.
+  Validate-preventable: no.
+
+Next code: `G-ORBITAL-GAME-RENDERER-057`
 
 - **G-ORBITAL-GAME-RENDERER-055** [mechanical] — One model with an emission picture (`emissiveTexture`) or `alphaMode: BLEND` leaves the whole scene empty: `read_material` in `crates/paint/src/scene3d/gltf/mod.rs` answers "not yet drawn by orbital-canvas" and nothing else in the scene is drawn either. Owner: orbital-canvas. Seen 2026-12-30 while a soft glow under a coat was made for Trait Wars; both are ordinary in bought glTF files. Way round: glow as small pieces with an emission colour, soft edges as MASK or painted. Wanted: draw both; until then a refused model is left out with its reason and the rest of the scene stands. Prevention: a render test per material feature of glTF.
   Pillar: none. Severity: medium.

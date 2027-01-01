@@ -5,7 +5,10 @@ use super::*;
 /// One queued scene event as a host receives it.
 pub(crate) fn queued_event(emit: mappers::scene::Emit) -> QueuedEvent {
     let payload = emit.delivered();
-    QueuedEvent { event: emit.event, payload }
+    QueuedEvent {
+        event: emit.event,
+        payload,
+    }
 }
 
 #[cfg(test)]
@@ -19,7 +22,10 @@ mod queued_event_tests {
             arg: arg.into(),
             payload: serde_json::json!({ "id": "n" }),
         };
-        let events: Vec<QueuedEvent> = [emit(""), emit("shape")].into_iter().map(queued_event).collect();
+        let events: Vec<QueuedEvent> = [emit(""), emit("shape")]
+            .into_iter()
+            .map(queued_event)
+            .collect();
         assert_eq!(
             serde_json::to_string(&events).unwrap(),
             r#"[{"event":"TAP","payload":{"id":"n"}},{"event":"TAP","payload":{"shape":{"id":"n"}}}]"#
@@ -142,7 +148,10 @@ impl SceneHost {
         }
         if self.canvas_event("settledEvent").is_some() {
             self.settled_sent += 1;
-            self.queue_canvas_event("settledEvent", serde_json::json!({ "n": self.settled_sent }));
+            self.queue_canvas_event(
+                "settledEvent",
+                serde_json::json!({ "n": self.settled_sent }),
+            );
         }
         self.settle_due = false;
     }
@@ -152,7 +161,10 @@ impl SceneHost {
     pub(super) fn report_origins(&mut self) {
         let Some((event, current)) = self.frame().and_then(|node| {
             let props = node.get("props").unwrap_or(node);
-            let event = props.get("originsEvent").and_then(serde_json::Value::as_str)?.to_owned();
+            let event = props
+                .get("originsEvent")
+                .and_then(serde_json::Value::as_str)?
+                .to_owned();
             let current = mappers::game_canvas_2d::frame_origins(props).ok()?;
             Some((event, current))
         }) else {
@@ -163,7 +175,12 @@ impl SceneHost {
         }
         let offsets: serde_json::Map<String, serde_json::Value> = current
             .iter()
-            .map(|(id, x, y, scale)| (id.clone(), serde_json::json!({ "x": x, "y": y, "scale": scale })))
+            .map(|(id, x, y, scale)| {
+                (
+                    id.clone(),
+                    serde_json::json!({ "x": x, "y": y, "scale": scale }),
+                )
+            })
             .collect();
         self.scene_events.push(mappers::scene::Emit {
             event,

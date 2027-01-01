@@ -42,9 +42,19 @@ mod tests {
         }
         let (send, receive) = std::sync::mpsc::channel();
         super::retire(Marks(send.clone()));
-        let freed_on = receive.recv_timeout(std::time::Duration::from_secs(5)).expect("it is freed");
-        assert_ne!(freed_on, std::thread::current().id(), "the value is freed on another thread");
+        let freed_on = receive
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("it is freed");
+        assert_ne!(
+            freed_on,
+            std::thread::current().id(),
+            "the value is freed on another thread"
+        );
         drop(Marks(send));
-        assert_eq!(receive.recv().unwrap(), std::thread::current().id(), "control: a plain drop frees it here");
+        assert_eq!(
+            receive.recv().unwrap(),
+            std::thread::current().id(),
+            "control: a plain drop frees it here"
+        );
     }
 }

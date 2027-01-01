@@ -28,13 +28,17 @@ pub fn map(props: &Value, viewport: Option<(f32, f32)>) -> Result<MappedScene, C
     ) {
         let (xf, _, _) = canvas::fit(spec.width, spec.height, viewport);
         let resolve = |c: &str| css_of(theme.mark_color(Some(c), "ink"));
-        scene.packet.draw_commands.make_mut().extend(paint_drawables(
-            drawables,
-            &projector,
-            &resolve,
-            &|x, y| xf.p(x, y),
-            xf.s,
-        )?);
+        scene
+            .packet
+            .draw_commands
+            .make_mut()
+            .extend(paint_drawables(
+                drawables,
+                &projector,
+                &resolve,
+                &|x, y| xf.p(x, y),
+                xf.s,
+            )?);
     }
     Ok(scene)
 }
@@ -252,6 +256,108 @@ mod tests {
             json!({"id": "nucleus", "type": "circle", "index": 0})
         );
         assert!(scene.emits_at(20.0, 20.0).is_empty());
+    }
+
+    fn hover_scene(shapes: Value) -> Value {
+        json!({"type": "learning-canvas", "width": 300, "height": 300, "backgroundColor": "",
+               "shapes": shapes, "interactive": true, "onShapeHover": "PART_HOVER"})
+    }
+
+    #[test]
+    fn a_slanted_line_is_hovered_only_near_the_line_itself() {
+        let scene = map(
+            &hover_scene(
+                json!([{"type": "line", "id": "fit", "x1": 0, "y1": 0, "x2": 300, "y2": 300}]),
+            ),
+            None,
+        )
+        .unwrap();
+        assert_eq!(scene.emits_at(150.0, 152.0).len(), 1, "on the line");
+        assert!(
+            scene.emits_at(250.0, 30.0).is_empty(),
+            "control: inside the box, far from the line"
+        );
+    }
+
+    #[test]
+    fn a_curve_path_can_be_hovered_along_its_course() {
+        let scene = map(
+            &hover_scene(
+                json!([{"type": "path", "id": "curve", "path": "M 0 300 L 150 0 L 300 300"}]),
+            ),
+            None,
+        )
+        .unwrap();
+        let hit = scene.emits_at(75.0, 150.0);
+        assert_eq!(hit.len(), 1);
+        assert_eq!(hit[0].payload["id"], json!("curve"));
+        assert!(
+            scene.emits_at(150.0, 280.0).is_empty(),
+            "control: under the peak, away from both legs"
+        );
+    }
+
+    #[test]
+    fn an_invisible_shape_answers_clicks_but_not_hover() {
+        let mut props = hover_scene(json!([
+            {"type": "circle", "id": "dot", "x": 150, "y": 150, "radius": 6},
+            {"type": "rect", "id": "tap", "x": 0, "y": 0, "width": 300, "height": 300, "opacity": 0}
+        ]));
+        props["onShapeClick"] = json!("TAP");
+        let scene = map(&props, None).unwrap();
+        let hovered = crate::scene::hover_in(&scene.hits, 150.0, 150.0).expect("a hovered shape");
+        assert_eq!(
+            scene.hits[hovered].hovers[0].payload["id"],
+            json!("dot"),
+            "the dot under the invisible square is hovered"
+        );
+        let taps: Vec<&str> = scene
+            .emits_at(150.0, 150.0)
+            .iter()
+            .map(|e| e.event.as_str())
+            .collect();
+        assert_eq!(
+            taps,
+            vec!["TAP"],
+            "the invisible square still takes the click, and only the click"
+        );
+    }
+
+    #[test]
+    fn where_two_shapes_overlap_the_smaller_one_is_hovered() {
+        let scene = map(
+            &hover_scene(json!([
+                {"type": "circle", "id": "dot", "x": 150, "y": 150, "radius": 6},
+                {"type": "rect", "id": "band", "x": 0, "y": 100, "width": 300, "height": 100}
+            ])),
+            None,
+        )
+        .unwrap();
+        let on_dot = crate::scene::hover_in(&scene.hits, 150.0, 150.0).expect("a hovered shape");
+        assert_eq!(
+            scene.hits[on_dot].hovers[0].payload["id"],
+            json!("dot"),
+            "the dot, though the band is drawn over it"
+        );
+        let on_band = crate::scene::hover_in(&scene.hits, 30.0, 150.0).expect("a hovered shape");
+        assert_eq!(
+            scene.hits[on_band].hovers[0].payload["id"],
+            json!("band"),
+            "control: away from the dot, the band"
+        );
+    }
+
+    #[test]
+    fn a_hovered_shape_names_the_empty_hover_sent_when_it_is_left() {
+        let scene = map(
+            &hover_scene(json!([{"type": "circle", "id": "dot", "x": 150, "y": 150, "radius": 6}])),
+            None,
+        )
+        .unwrap();
+        let left = &scene.hits[0].unhovers;
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].event, "PART_HOVER");
+        assert_eq!(left[0].payload, json!({}));
     }
 
     #[test]

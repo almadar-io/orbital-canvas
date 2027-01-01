@@ -79,6 +79,28 @@ impl Emit {
 pub struct Hit {
     pub rect: Rect,
     pub emits: Vec<Emit>,
+    /// A stroked mark's segments `[x1, y1, x2, y2]` in packet coordinates: when any are given, a point inside
+    /// `rect` hits only within `HIT_SLOP` of one of them, so a slanted line does not claim its whole box.
+    pub segments: Vec<[f32; 4]>,
+    /// Sent once when a resting pointer (a mouse, not a tap) comes over this region; a tap still sends `emits`.
+    pub hovers: Vec<Emit>,
+    /// Sent once when the pointer that hovered this region moves off it or leaves the canvas.
+    pub unhovers: Vec<Emit>,
+}
+
+/// How far from a stroked mark's segment a point still hits it, in packet units.
+pub const HIT_SLOP: f32 = 6.0;
+
+fn near_segment(x: f32, y: f32, [x1, y1, x2, y2]: [f32; 4]) -> bool {
+    let (dx, dy) = (x2 - x1, y2 - y1);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 == 0.0 {
+        0.0
+    } else {
+        (((x - x1) * dx + (y - y1) * dy) / len2).clamp(0.0, 1.0)
+    };
+    let (px, py) = (x1 + t * dx, y1 + t * dy);
+    (x - px).powi(2) + (y - py).powi(2) <= HIT_SLOP * HIT_SLOP
 }
 
 /// A draggable region: a touch that starts on it and travels past the tap slop moves it, and the
@@ -279,12 +301,35 @@ impl MappedScene {
     }
 }
 
+fn hit_contains(h: &Hit, x: f32, y: f32) -> bool {
+    x >= h.rect.x
+        && x <= h.rect.x + h.rect.w
+        && y >= h.rect.y
+        && y <= h.rect.y + h.rect.h
+        && (h.segments.is_empty() || h.segments.iter().any(|&s| near_segment(x, y, s)))
+}
+
 /// The topmost (last in paint order) region's events under a point.
 pub fn emits_in(hits: &[Hit], x: f32, y: f32) -> &[Emit] {
     hits.iter()
         .rev()
-        .find(|h| {
-            x >= h.rect.x && x <= h.rect.x + h.rect.w && y >= h.rect.y && y <= h.rect.y + h.rect.h
-        })
+        .find(|h| hit_contains(h, x, y))
         .map_or(&[], |h| h.emits.as_slice())
+}
+
+/// The topmost region under a point that answers a resting pointer, by its index in `hits`.
+/// The hovered region under a point: the smallest one holding it, so a part drawn inside another wins;
+/// among equal sizes, the one drawn last.
+pub fn hover_in(hits: &[Hit], x: f32, y: f32) -> Option<usize> {
+    let mut best: Option<(usize, f32)> = None;
+    for (i, h) in hits.iter().enumerate() {
+        if h.hovers.is_empty() || !hit_contains(h, x, y) {
+            continue;
+        }
+        let area = h.rect.w.abs() * h.rect.h.abs();
+        if best.is_none_or(|(_, a)| area <= a) {
+            best = Some((i, area));
+        }
+    }
+    best.map(|(i, _)| i)
 }

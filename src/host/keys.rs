@@ -9,17 +9,28 @@ impl SceneHost {
         let node = self.frame()?;
         let map = node.get("props").unwrap_or(node).get(map)?;
         let mut chord = String::new();
-        for (held, prefix) in [(mods.ctrl || mods.meta, "Mod+"), (mods.shift, "Shift+"), (mods.alt, "Alt+")] {
+        for (held, prefix) in [
+            (mods.ctrl || mods.meta, "Mod+"),
+            (mods.shift, "Shift+"),
+            (mods.alt, "Alt+"),
+        ] {
             if held {
                 chord.push_str(prefix);
             }
         }
         chord.push_str(code);
-        map.get(&chord).or_else(|| map.get(code))?.as_str().map(str::to_owned)
+        map.get(&chord)
+            .or_else(|| map.get(code))?
+            .as_str()
+            .map(str::to_owned)
     }
 
     fn queue_key(&mut self, event: String) {
-        self.scene_events.push(mappers::scene::Emit { event, arg: String::new(), payload: serde_json::json!({}) });
+        self.scene_events.push(mappers::scene::Emit {
+            event,
+            arg: String::new(),
+            payload: serde_json::json!({}),
+        });
     }
 
     /// A key went down (`code`: the keyboard's code, such as `KeyB`). True when the canvas declares it, the host's
@@ -73,16 +84,27 @@ mod key_tests {
     }
 
     fn sent(host: &mut SceneHost) -> Vec<String> {
-        host.take_scene_events().into_iter().map(|emit| emit.event).collect()
+        host.take_scene_events()
+            .into_iter()
+            .map(|emit| emit.event)
+            .collect()
     }
 
-    const BARE: KeyMods = KeyMods { shift: false, alt: false, ctrl: false, meta: false };
+    const BARE: KeyMods = KeyMods {
+        shift: false,
+        alt: false,
+        ctrl: false,
+        meta: false,
+    };
 
     #[test]
     fn a_declared_key_sends_its_event_once_and_its_release() {
         let mut host = board();
         assert!(host.key_down("KeyW", BARE, false));
-        assert!(host.key_down("KeyW", BARE, true), "a repeat is still the canvas's");
+        assert!(
+            host.key_down("KeyW", BARE, true),
+            "a repeat is still the canvas's"
+        );
         host.key_up("KeyW");
         host.key_up("KeyW");
         assert_eq!(sent(&mut host), ["WALK", "STAND"]);
@@ -101,7 +123,14 @@ mod key_tests {
     #[test]
     fn an_entry_with_modifiers_wins_and_a_bare_one_answers_under_others() {
         let mut host = board();
-        host.key_down("Tab", KeyMods { shift: true, ..BARE }, false);
+        host.key_down(
+            "Tab",
+            KeyMods {
+                shift: true,
+                ..BARE
+            },
+            false,
+        );
         host.key_down("Tab", KeyMods { alt: true, ..BARE }, false);
         host.key_down("KeyZ", KeyMods { meta: true, ..BARE }, false);
         host.key_down("KeyZ", KeyMods { ctrl: true, ..BARE }, false);
@@ -112,7 +141,10 @@ mod key_tests {
     fn control_a_key_the_canvas_does_not_declare_is_left_to_the_page() {
         let mut host = board();
         assert!(!host.key_down("KeyQ", BARE, false));
-        assert!(!host.key_down("KeyZ", BARE, false), "declared only with Mod");
+        assert!(
+            !host.key_down("KeyZ", BARE, false),
+            "declared only with Mod"
+        );
         host.key_up("KeyQ");
         host.release_keys();
         assert!(sent(&mut host).is_empty());

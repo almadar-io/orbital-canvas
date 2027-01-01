@@ -1159,6 +1159,9 @@ fn hits(g: &Graph, xf: Xf, h: &Handlers) -> Vec<Hit> {
         let body = rect_around(xf, n.x, n.y, n.size + 4.0);
         if !emits.is_empty() {
             out.push(Hit {
+                segments: Vec::new(),
+                hovers: Vec::new(),
+                unhovers: Vec::new(),
                 rect: Rect {
                     x: body.0,
                     y: body.1,
@@ -1177,6 +1180,9 @@ fn hits(g: &Graph, xf: Xf, h: &Handlers) -> Vec<Hit> {
             let (x1, y1) = (badge.2.min(body.2), badge.3.min(body.3));
             if x1 > x0 && y1 > y0 {
                 out.push(Hit {
+                    segments: Vec::new(),
+                    hovers: Vec::new(),
+                    unhovers: Vec::new(),
                     rect: Rect {
                         x: x0,
                         y: y0,
@@ -1437,6 +1443,9 @@ pub fn map_with(
         hit_list.insert(
             0,
             Hit {
+                segments: Vec::new(),
+                hovers: Vec::new(),
+                unhovers: Vec::new(),
                 rect: Rect {
                     x: 0.0,
                     y: 0.0,
@@ -1481,6 +1490,9 @@ pub fn map_with(
             .nodes
             .iter()
             .map(|n| Hit {
+                segments: Vec::new(),
+                hovers: Vec::new(),
+                unhovers: Vec::new(),
                 rect: node_rect(n),
                 emits: vec![Emit {
                     event: event.clone(),

@@ -84,7 +84,8 @@ pub struct SceneHost {
     /// re-mapped when the viewport changes.
     pub(crate) scene: Option<orbital_canvas_base::scene_doc::SceneDoc>,
     /// Each top-level drawable's part of the scene's liveness, by the drawable it was read from.
-    pub(crate) liveness_parts: std::collections::HashMap<usize, (std::sync::Weak<serde_json::Value>, frame::LivenessPart)>,
+    pub(crate) liveness_parts:
+        std::collections::HashMap<usize, (std::sync::Weak<serde_json::Value>, frame::LivenessPart)>,
     /// Tappable regions of the current scene, in logical points.
     pub(crate) hits: Vec<mappers::scene::Hit>,
     /// The asset-cache generation the current scene was mapped at; a later one re-maps the scene
@@ -168,6 +169,8 @@ pub struct SceneHost {
     pub(crate) motion_reported: Option<bool>,
     /// The region under the pointer, the region holding a press, and the last pointer position.
     pub(crate) hovered: Option<String>,
+    /// The index in `hits` of the shape a resting pointer is over, so its hover is sent once on entry.
+    pub(crate) hovered_hit: Option<usize>,
     pub(crate) captured: Option<String>,
     /// The further fingers that press a region of their own (`fingers: "each"`).
     pub(crate) finger_presses: Vec<pointer::FingerPress>,
@@ -265,6 +268,7 @@ impl SceneHost {
             assets_reported: None,
             motion_reported: None,
             hovered: None,
+            hovered_hit: None,
             captured: None,
             finger_presses: Vec::new(),
             pointer: None,
@@ -312,7 +316,9 @@ impl SceneHost {
 
     /// The node the current scene was mapped from.
     pub fn scene(&self) -> Option<serde_json::Value> {
-        self.scene.as_ref().map(orbital_canvas_base::scene_doc::SceneDoc::node)
+        self.scene
+            .as_ref()
+            .map(orbital_canvas_base::scene_doc::SceneDoc::node)
     }
 
     /// The current scene's own fields (its drawables aside).
@@ -358,7 +364,9 @@ impl SceneHost {
     ) -> std::result::Result<(), mappers::error::CanvasSceneError> {
         let node: std::sync::Arc<serde_json::Value> = node.into();
         let doc = if mappers::scene::walks_drawables(&node) {
-            orbital_canvas_base::scene_doc::SceneDoc::split(std::sync::Arc::try_unwrap(node).unwrap_or_else(|node| (*node).clone()))
+            orbital_canvas_base::scene_doc::SceneDoc::split(
+                std::sync::Arc::try_unwrap(node).unwrap_or_else(|node| (*node).clone()),
+            )
         } else {
             orbital_canvas_base::scene_doc::SceneDoc::whole(node)
         };
@@ -376,7 +384,8 @@ impl SceneHost {
         } else {
             orbital_canvas_base::scene_doc::SceneDoc::whole(doc.node())
         };
-        self.set_scene_doc_read(doc, true).map_err(|e| e.to_string())
+        self.set_scene_doc_read(doc, true)
+            .map_err(|e| e.to_string())
     }
 
     /// [`Self::set_scene`] of the render-ui the kernel handed over in process: `pattern` with its props as kernel
@@ -388,8 +397,15 @@ impl SceneHost {
         props: &orbital_core_base::value::Value,
         canvas_theme: Option<&serde_json::Value>,
     ) -> std::result::Result<(), String> {
-        let doc = self.kernel_scene.doc(pattern, props, canvas_theme, true, &mut self.scene_text.materials);
-        self.set_scene_doc_read(doc, true).map_err(|e| e.to_string())
+        let doc = self.kernel_scene.doc(
+            pattern,
+            props,
+            canvas_theme,
+            true,
+            &mut self.scene_text.materials,
+        );
+        self.set_scene_doc_read(doc, true)
+            .map_err(|e| e.to_string())
     }
 
     /// [`Self::set_scene_text`] of a scene whose drawables the kernel kept in this process (EXEC-DIST-16): `frame_text`
@@ -403,15 +419,22 @@ impl SceneHost {
         let Some(listed) = drawables.as_boxed_list() else {
             return Err("a kept scene's drawables are not a list".to_string());
         };
-        let doc = orbital_canvas_base::scene_doc::SceneDoc::split_text(frame_text, &mut self.scene_text)
-            .map_err(|e| format!("node_json: {e}"))?;
+        let doc =
+            orbital_canvas_base::scene_doc::SceneDoc::split_text(frame_text, &mut self.scene_text)
+                .map_err(|e| format!("node_json: {e}"))?;
         if !mappers::scene::walks_drawables(&doc.frame) {
             return Err("a kept scene's pattern does not walk drawables".to_string());
         }
-        let mut all = self.kernel_scene.drawables(listed, &[], &mut self.scene_text.materials);
+        let mut all = self
+            .kernel_scene
+            .drawables(listed, &[], &mut self.scene_text.materials);
         all.extend(doc.drawables.iter().flat_map(|own| own.iter().cloned()));
-        let doc = orbital_canvas_base::scene_doc::SceneDoc { frame: doc.frame, drawables: Some(std::sync::Arc::new(all)) };
-        self.set_scene_doc_read(doc, true).map_err(|e| e.to_string())
+        let doc = orbital_canvas_base::scene_doc::SceneDoc {
+            frame: doc.frame,
+            drawables: Some(std::sync::Arc::new(all)),
+        };
+        self.set_scene_doc_read(doc, true)
+            .map_err(|e| e.to_string())
     }
 
     /// Drops the held values (EXEC-DIST-16) the page let go of; a later scene names none of them.
@@ -438,7 +461,10 @@ impl SceneHost {
         self.memory.drawables.changed_unless_shared = from_text;
         self.memory.drawables.materials = std::sync::Arc::clone(&self.scene_text.materials);
         let generation = asset::generation();
-        let undo = (!self.spring_parts.unchanged(&node)).then(|| self.springs.retarget_doc_with(&node, &mut self.spring_parts));
+        let undo = (!self.spring_parts.unchanged(&node)).then(|| {
+            self.springs
+                .retarget_doc_with(&node, &mut self.spring_parts)
+        });
         let mapped = match self.map_scene(&node) {
             Ok(mapped) => mapped,
             Err(err) => {
@@ -473,7 +499,8 @@ impl SceneHost {
                 return Ok(mapped);
             }
         }
-        let shown = (!self.springs.is_empty()).then(|| self.springs.apply_doc_with(node, &self.spring_parts));
+        let shown = (!self.springs.is_empty())
+            .then(|| self.springs.apply_doc_with(node, &self.spring_parts));
         self.map_shown(node, shown)
     }
 
@@ -484,7 +511,9 @@ impl SceneHost {
         shown: Option<orbital_canvas_base::scene_doc::SceneDoc>,
     ) -> std::result::Result<mappers::scene::MappedScene, mappers::error::CanvasSceneError> {
         let density = self.density;
-        let viewport = self.viewport.map(|(w, h)| (w as f32 / density, h as f32 / density));
+        let viewport = self
+            .viewport
+            .map(|(w, h)| (w as f32 / density, h as f32 / density));
         let memory = &mut self.memory;
         let (mapped, asked) = asset::record_asked(|| {
             mappers::scene::map_scene_doc_with(shown.as_ref().unwrap_or(node), viewport, memory)
@@ -548,7 +577,16 @@ impl SceneHost {
         }
         retire::retire(self.packet.replace(mapped.packet));
         self.packet_generation += 1;
+        let hovered = self
+            .hovered_hit
+            .and_then(|i| self.hits.get(i))
+            .map(|h| h.hovers.clone());
         self.hits = mapped.hits;
+        self.hovered_hit = hovered.and_then(|was| {
+            self.hits
+                .iter()
+                .position(|h| !h.hovers.is_empty() && h.hovers == was)
+        });
         self.drags = mapped.drags;
         self.double_hits = mapped.double_hits;
         self.pannable = mapped.pannable;
@@ -614,7 +652,12 @@ impl SceneHost {
 
     /// The host surface in physical pixels with its scale, given together: the scene is laid out once, in
     /// `size / scale` points, and that is the one size it reports.
-    pub fn set_surface(&mut self, width: u32, height: u32, scale: f32) -> std::result::Result<(), String> {
+    pub fn set_surface(
+        &mut self,
+        width: u32,
+        height: u32,
+        scale: f32,
+    ) -> std::result::Result<(), String> {
         if !scale.is_finite() || scale <= 0.0 {
             return Err(format!(
                 "scale must be a finite positive number, got {scale}"
@@ -646,12 +689,12 @@ mod scroll;
 pub use self::access::*;
 pub use self::audit::*;
 pub use self::canvas::*;
+pub(crate) use self::events::queued_event;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use self::frame::Owed;
-pub(crate) use self::events::queued_event;
-pub use orbital_core_base::canvas_wire::QueuedEvent;
 pub use self::pointer::*;
 pub(crate) use self::scroll::*;
+pub use orbital_core_base::canvas_wire::QueuedEvent;
 
 #[cfg(test)]
 mod tests;

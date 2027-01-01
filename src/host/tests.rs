@@ -589,14 +589,25 @@ fn a_set_scene_is_reported_settled_once_at_the_layout_that_changes_no_measured_s
     r.settle_due = true;
     let changed = r.report_measured();
     r.report_settled(changed);
-    assert_eq!(events(&mut r), vec!["MEASURED"], "the sizes changed: the scene that answers them owes the report");
+    assert_eq!(
+        events(&mut r),
+        vec!["MEASURED"],
+        "the sizes changed: the scene that answers them owes the report"
+    );
     assert!(r.settle_due);
     let changed = r.report_measured();
     r.report_settled(changed);
-    assert_eq!(events(&mut r), vec!["SETTLED"], "the same sizes again: settled");
+    assert_eq!(
+        events(&mut r),
+        vec!["SETTLED"],
+        "the same sizes again: settled"
+    );
     let changed = r.report_measured();
     r.report_settled(changed);
-    assert!(events(&mut r).is_empty(), "control: a layout of a scene already reported sends nothing");
+    assert!(
+        events(&mut r).is_empty(),
+        "control: a layout of a scene already reported sends nothing"
+    );
 }
 
 #[test]
@@ -700,7 +711,11 @@ fn text_scene(label: &str) -> String {
     )
 }
 
-fn kernel_scene_props(tile_x: f64, label: orbital_core_base::value::Value, shade: &orbital_core_base::value::Value) -> orbital_core_base::value::Value {
+fn kernel_scene_props(
+    tile_x: f64,
+    label: orbital_core_base::value::Value,
+    shade: &orbital_core_base::value::Value,
+) -> orbital_core_base::value::Value {
     let json = serde_json::json!({
         "mode": "2d", "projection": "free", "scale": 1.0,
         "drawables": [
@@ -710,14 +725,17 @@ fn kernel_scene_props(tile_x: f64, label: orbital_core_base::value::Value, shade
             {"type": "draw-text", "id": "label", "text": "", "position": {"x": 5, "y": 5}}
         ]
     });
-    let mut props: orbital_core_base::value::Value = orbital_core_base::json_value::from_json_value(&json).unwrap();
+    let mut props: orbital_core_base::value::Value =
+        orbital_core_base::json_value::from_json_value(&json).unwrap();
     use orbital_core_base::value::Value as K;
     if let K::Object(fields) = &mut props {
         fields.edit(|fields| {
             if let Some(K::Array(drawables)) = fields.get_mut("drawables") {
                 drawables.edit(|drawables| {
                     if let K::Object(text) = &mut drawables.boxed_mut()[1] {
-                        text.edit(|text| { text.insert("text".into(), label.clone()); });
+                        text.edit(|text| {
+                            text.insert("text".into(), label.clone());
+                        });
                     }
                     if let K::Object(group) = &mut drawables.boxed_mut()[0] {
                         group.edit(|group| {
@@ -725,8 +743,12 @@ fn kernel_scene_props(tile_x: f64, label: orbital_core_base::value::Value, shade
                                 items.edit(|items| {
                                     if let K::Object(tile) = &mut items.boxed_mut()[0] {
                                         tile.edit(|tile| {
-                                            if let Some(K::Object(material)) = tile.get_mut("material") {
-                                                material.edit(|m| { m.insert("wgsl".into(), shade.clone()); });
+                                            if let Some(K::Object(material)) =
+                                                tile.get_mut("material")
+                                            {
+                                                material.edit(|m| {
+                                                    m.insert("wgsl".into(), shade.clone());
+                                                });
                                             }
                                         });
                                     }
@@ -742,55 +764,131 @@ fn kernel_scene_props(tile_x: f64, label: orbital_core_base::value::Value, shade
 }
 
 #[test]
-fn a_scene_handed_over_as_kernel_values_converts_only_new_drawables_and_holds_the_material_as_the_kernel_string() {
+fn a_scene_handed_over_as_kernel_values_converts_only_new_drawables_and_holds_the_material_as_the_kernel_string(
+) {
     use orbital_core_base::value::{Shared, Value as K};
-    let shade = K::String(Shared::new("fn shade(px: Pixel) -> vec4<f32> { return px.color * 0.5; }".to_string()));
+    let shade = K::String(Shared::new(
+        "fn shade(px: Pixel) -> vec4<f32> { return px.color * 0.5; }".to_string(),
+    ));
     let first = kernel_scene_props(0.0, K::String(Shared::new("one".to_string())), &shade);
     let mut kernel = SceneHost::new();
     kernel.set_scene_kernel("canvas", &first, None).unwrap();
     let mut plain = SceneHost::new();
-    plain.set_scene(mappers::scene::host_node("canvas", serde_json::to_value(&first).unwrap(), None)).unwrap();
+    plain
+        .set_scene(mappers::scene::host_node(
+            "canvas",
+            serde_json::to_value(&first).unwrap(),
+            None,
+        ))
+        .unwrap();
     let packet = |r: &SceneHost| serde_json::to_value(r.frame_packet().unwrap()).unwrap();
-    assert_eq!(packet(&kernel), packet(&plain), "the same frame as the scene's JSON");
+    assert_eq!(
+        packet(&kernel),
+        packet(&plain),
+        "the same frame as the scene's JSON"
+    );
     assert_eq!(kernel.kernel_scene.converted, 2);
     let tiles = kernel.scene.as_ref().unwrap().drawables.as_ref().unwrap()[0].clone();
-    assert!(!tiles["items"][0]["material"]["wgsl"].is_string(), "the material is the kernel's string by reference: {tiles}");
+    assert!(
+        !tiles["items"][0]["material"]["wgsl"].is_string(),
+        "the material is the kernel's string by reference: {tiles}"
+    );
     let mut second = first.clone();
     if let (K::Object(fields), K::Object(old)) = (&mut second, &first) {
-        let mut drawables = match old.get("drawables") { Some(K::Array(d)) => d.as_boxed().expect("boxed drawables").to_vec(), _ => unreachable!() };
-        drawables[1] = match kernel_scene_props(0.0, K::String(Shared::new("two".to_string())), &shade) {
-            K::Object(p) => match p.get("drawables") { Some(K::Array(d)) => d.as_boxed().expect("boxed drawables")[1].clone(), _ => unreachable!() },
+        let mut drawables = match old.get("drawables") {
+            Some(K::Array(d)) => d.as_boxed().expect("boxed drawables").to_vec(),
             _ => unreachable!(),
         };
-        fields.edit(|f| { f.insert("drawables".into(), K::Array(Shared::from(drawables))); });
+        drawables[1] =
+            match kernel_scene_props(0.0, K::String(Shared::new("two".to_string())), &shade) {
+                K::Object(p) => match p.get("drawables") {
+                    Some(K::Array(d)) => d.as_boxed().expect("boxed drawables")[1].clone(),
+                    _ => unreachable!(),
+                },
+                _ => unreachable!(),
+            };
+        fields.edit(|f| {
+            f.insert("drawables".into(), K::Array(Shared::from(drawables)));
+        });
     }
     kernel.set_scene_kernel("canvas", &second, None).unwrap();
-    assert_eq!(kernel.kernel_scene.converted, 1, "the tiles the kernel did not rebuild are shared; the new label is converted");
-    plain.set_scene(mappers::scene::host_node("canvas", serde_json::to_value(&second).unwrap(), None)).unwrap();
-    assert_eq!(packet(&kernel), packet(&plain), "control: the changed label paints as from JSON");
-    let rebuilt = kernel_scene_props(3.0, K::String(Shared::new("two".to_string())), &K::String(Shared::new("fn shade(px: Pixel) -> vec4<f32> { return px.color; }".to_string())));
+    assert_eq!(
+        kernel.kernel_scene.converted, 1,
+        "the tiles the kernel did not rebuild are shared; the new label is converted"
+    );
+    plain
+        .set_scene(mappers::scene::host_node(
+            "canvas",
+            serde_json::to_value(&second).unwrap(),
+            None,
+        ))
+        .unwrap();
+    assert_eq!(
+        packet(&kernel),
+        packet(&plain),
+        "control: the changed label paints as from JSON"
+    );
+    let rebuilt = kernel_scene_props(
+        3.0,
+        K::String(Shared::new("two".to_string())),
+        &K::String(Shared::new(
+            "fn shade(px: Pixel) -> vec4<f32> { return px.color; }".to_string(),
+        )),
+    );
     kernel.set_scene_kernel("canvas", &rebuilt, None).unwrap();
-    assert_eq!(kernel.scene_text.materials.len(), 1, "edge: a material no drawable names any more is let go");
+    assert_eq!(
+        kernel.scene_text.materials.len(),
+        1,
+        "edge: a material no drawable names any more is let go"
+    );
 }
 
 /// A page whose one 3D scene shows a house, a tree and a walker at `x`; the first two are the kernel values handed in.
 /// `grouped`: the scene inside a `draw-group`, as `std-rasm-surface` paints every one.
-fn kernel_scene3d_props(still: &[orbital_core_base::value::Value], x: f64, grouped: bool) -> orbital_core_base::value::Value {
+fn kernel_scene3d_props(
+    still: &[orbital_core_base::value::Value],
+    x: f64,
+    grouped: bool,
+) -> orbital_core_base::value::Value {
     use orbital_core_base::value::{Shared, Value as K};
-    let read = |json: serde_json::Value| -> K { orbital_core_base::json_value::from_json_value(&json).unwrap() };
+    let read = |json: serde_json::Value| -> K {
+        orbital_core_base::json_value::from_json_value(&json).unwrap()
+    };
     let mut all = still.to_vec();
     all.push(read(serde_json::json!({"type": "draw-mesh", "id": "walker", "shape": "box", "position": {"x": x, "y": 1}})));
-    let mut scene = read(serde_json::json!({"pixelsPerUnit": 1, "camera": {"mode": "perspective", "pos": {"x": 1, "y": 9, "z": 12}, "target": {"x": 1, "y": 0, "z": 1}, "controls": false, "fov": 50}}));
-    if let K::Object(f) = &mut scene { f.edit(|f| { f.insert("drawables".into(), K::Array(Shared::from(all))); }); }
-    let mut board = read(serde_json::json!({"type": "draw-scene3d", "id": "board", "position": {"x": 0, "y": 0}, "width": 400, "height": 300, "hit": true}));
-    if let K::Object(f) = &mut board { f.edit(|f| { f.insert("scene".into(), scene); }); }
+    let mut scene = read(
+        serde_json::json!({"pixelsPerUnit": 1, "camera": {"mode": "perspective", "pos": {"x": 1, "y": 9, "z": 12}, "target": {"x": 1, "y": 0, "z": 1}, "controls": false, "fov": 50}}),
+    );
+    if let K::Object(f) = &mut scene {
+        f.edit(|f| {
+            f.insert("drawables".into(), K::Array(Shared::from(all)));
+        });
+    }
+    let mut board = read(
+        serde_json::json!({"type": "draw-scene3d", "id": "board", "position": {"x": 0, "y": 0}, "width": 400, "height": 300, "hit": true}),
+    );
+    if let K::Object(f) = &mut board {
+        f.edit(|f| {
+            f.insert("scene".into(), scene);
+        });
+    }
     if grouped {
-        let mut group = read(serde_json::json!({"type": "draw-group", "id": "page:z:board", "position": {"x": 0, "y": 0, "z": 2}}));
-        if let K::Object(f) = &mut group { f.edit(|f| { f.insert("items".into(), K::Array(Shared::from(vec![board]))); }); }
+        let mut group = read(
+            serde_json::json!({"type": "draw-group", "id": "page:z:board", "position": {"x": 0, "y": 0, "z": 2}}),
+        );
+        if let K::Object(f) = &mut group {
+            f.edit(|f| {
+                f.insert("items".into(), K::Array(Shared::from(vec![board])));
+            });
+        }
         board = group;
     }
     let mut props = read(serde_json::json!({"mode": "2d", "projection": "free", "scale": 1.0}));
-    if let K::Object(f) = &mut props { f.edit(|f| { f.insert("drawables".into(), K::Array(Shared::from(vec![board]))); }); }
+    if let K::Object(f) = &mut props {
+        f.edit(|f| {
+            f.insert("drawables".into(), K::Array(Shared::from(vec![board])));
+        });
+    }
     props
 }
 
@@ -814,18 +912,44 @@ fn moves_alone(grouped: bool, url: &str) {
     .collect();
     let theme = |ground: &str| serde_json::json!({"ground": ground, "tones": {"ink": "#112233"}, "scene": {"ambient": 0.4}});
     // an unreadable data url fails as it is asked for, so every scene below finds the tree failed alike
-    SceneHost::new().set_scene(mappers::scene::host_node("canvas", serde_json::to_value(kernel_scene3d_props(&still, 1.0, false)).unwrap(), None)).unwrap();
+    SceneHost::new()
+        .set_scene(mappers::scene::host_node(
+            "canvas",
+            serde_json::to_value(kernel_scene3d_props(&still, 1.0, false)).unwrap(),
+            None,
+        ))
+        .unwrap();
     let mut kernel = SceneHost::new();
     let frame = |r: &SceneHost| serde_json::to_value(r.frame_packet().unwrap()).unwrap();
-    let mut show = |still: &[orbital_core_base::value::Value], x: f64, theme: Option<&serde_json::Value>, converted: usize, what: &str| {
+    let mut show = |still: &[orbital_core_base::value::Value],
+                    x: f64,
+                    theme: Option<&serde_json::Value>,
+                    converted: usize,
+                    what: &str| {
         let props = kernel_scene3d_props(still, x, grouped);
         kernel.set_scene_kernel("canvas", &props, theme).unwrap();
         let mut plain = SceneHost::new();
-        plain.set_scene(mappers::scene::host_node("canvas", serde_json::to_value(&props).unwrap(), theme)).unwrap();
-        assert!(frame(&kernel) == frame(&plain), "{what}: the frame of the scene's JSON");
-        assert_eq!(kernel.kernel_scene.converted_inside, converted, "{what}: converted");
+        plain
+            .set_scene(mappers::scene::host_node(
+                "canvas",
+                serde_json::to_value(&props).unwrap(),
+                theme,
+            ))
+            .unwrap();
+        assert!(
+            frame(&kernel) == frame(&plain),
+            "{what}: the frame of the scene's JSON"
+        );
+        assert_eq!(
+            kernel.kernel_scene.converted_inside, converted,
+            "{what}: converted"
+        );
         if what == "the walker moved on" {
-            assert_eq!(kernel.memory.drawables.reused_in_scenes(), 2, "{what}: the house and the tree are drawn from what is kept");
+            assert_eq!(
+                kernel.memory.drawables.reused_in_scenes(),
+                2,
+                "{what}: the house and the tree are drawn from what is kept"
+            );
         }
         kernel.scene_text.materials.len()
     };
@@ -835,87 +959,183 @@ fn moves_alone(grouped: bool, url: &str) {
     show(&still, 1.6, None, 1, "the walker moved on");
     show(&still, 1.5, Some(&day), 1, "a theme came");
     show(&still, 1.75, Some(&night), 1, "the theme changed");
-    orbital_canvas_paint::asset::register_asset(url, orbital_canvas_paint::scene3d::gltf::fixtures::rig(orbital_canvas_paint::scene3d::gltf::fixtures::rig_material()).into(), Some("model/gltf-binary"));
-    show(&still, 2.0, Some(&night), 1, "the tree's model arrived late");
-    assert_eq!(show(&still[..1], 2.0, Some(&night), 1, "the tree left"), 2, "edge: a drawable no scene names any more is let go");
+    orbital_canvas_paint::asset::register_asset(
+        url,
+        orbital_canvas_paint::scene3d::gltf::fixtures::rig(
+            orbital_canvas_paint::scene3d::gltf::fixtures::rig_material(),
+        )
+        .into(),
+        Some("model/gltf-binary"),
+    );
+    show(
+        &still,
+        2.0,
+        Some(&night),
+        1,
+        "the tree's model arrived late",
+    );
+    assert_eq!(
+        show(&still[..1], 2.0, Some(&night), 1, "the tree left"),
+        2,
+        "edge: a drawable no scene names any more is let go"
+    );
 }
 
 #[test]
 fn a_kept_scene_paints_as_its_whole_text_and_converts_only_the_drawables_the_kernel_rebuilt() {
     use orbital_core_base::value::{Shared, Value as K};
-    let shade = K::String(Shared::new("fn shade(px: Pixel) -> vec4<f32> { return px.color * 0.5; }".to_string()));
+    let shade = K::String(Shared::new(
+        "fn shade(px: Pixel) -> vec4<f32> { return px.color * 0.5; }".to_string(),
+    ));
     let first = kernel_scene_props(0.0, K::String(Shared::new("one".to_string())), &shade);
-    let list = match &first { K::Object(p) => p.get("drawables").cloned().unwrap(), _ => unreachable!() };
+    let list = match &first {
+        K::Object(p) => p.get("drawables").cloned().unwrap(),
+        _ => unreachable!(),
+    };
     let frame = |props: &K| {
-        let mut node = mappers::scene::host_node("canvas", serde_json::to_value(props).unwrap(), None);
+        let mut node =
+            mappers::scene::host_node("canvas", serde_json::to_value(props).unwrap(), None);
         node.as_object_mut().unwrap().remove("drawables");
         node.to_string()
     };
-    let whole = |props: &K| mappers::scene::host_node("canvas", serde_json::to_value(props).unwrap(), None).to_string();
+    let whole = |props: &K| {
+        mappers::scene::host_node("canvas", serde_json::to_value(props).unwrap(), None).to_string()
+    };
     let packet = |r: &SceneHost| serde_json::to_value(r.frame_packet().unwrap()).unwrap();
     let mut kept = SceneHost::new();
     kept.set_scene_kept(&frame(&first), &list).unwrap();
     let mut text = SceneHost::new();
     text.set_scene_text(&whole(&first)).unwrap();
-    assert_eq!(packet(&kept), packet(&text), "the kept scene paints as its whole text");
+    assert_eq!(
+        packet(&kept),
+        packet(&text),
+        "the kept scene paints as its whole text"
+    );
     assert_eq!(kept.kernel_scene.converted, 2);
-    let mut drawables = match &list { K::Array(d) => d.as_boxed().expect("boxed drawables").to_vec(), _ => unreachable!() };
-    drawables[1] = match kernel_scene_props(0.0, K::String(Shared::new("two".to_string())), &shade) {
-        K::Object(p) => match p.get("drawables") { Some(K::Array(d)) => d.as_boxed().expect("boxed drawables")[1].clone(), _ => unreachable!() },
+    let mut drawables = match &list {
+        K::Array(d) => d.as_boxed().expect("boxed drawables").to_vec(),
+        _ => unreachable!(),
+    };
+    drawables[1] = match kernel_scene_props(0.0, K::String(Shared::new("two".to_string())), &shade)
+    {
+        K::Object(p) => match p.get("drawables") {
+            Some(K::Array(d)) => d.as_boxed().expect("boxed drawables")[1].clone(),
+            _ => unreachable!(),
+        },
         _ => unreachable!(),
     };
     let second = K::Array(Shared::from(drawables));
     kept.set_scene_kept(&frame(&first), &second).unwrap();
-    assert_eq!(kept.kernel_scene.converted, 1, "only the rebuilt label is converted");
+    assert_eq!(
+        kept.kernel_scene.converted, 1,
+        "only the rebuilt label is converted"
+    );
     let mut second_props = first.clone();
-    if let K::Object(f) = &mut second_props { f.edit(|f| { f.insert("drawables".into(), second.clone()); }); }
+    if let K::Object(f) = &mut second_props {
+        f.edit(|f| {
+            f.insert("drawables".into(), second.clone());
+        });
+    }
     text.set_scene_text(&whole(&second_props)).unwrap();
-    assert_eq!(packet(&kept), packet(&text), "control: the changed label paints as from text");
-    let mut own = orbital_core_base::json_value::from_json_str::<serde_json::Value>(&frame(&first)).unwrap();
+    assert_eq!(
+        packet(&kept),
+        packet(&text),
+        "control: the changed label paints as from text"
+    );
+    let mut own =
+        orbital_core_base::json_value::from_json_str::<serde_json::Value>(&frame(&first)).unwrap();
     own["drawables"] = serde_json::json!([{"type": "draw-text", "id": "child", "text": "c", "position": {"x": 1, "y": 1}}]);
     kept.set_scene_kept(&own.to_string(), &second).unwrap();
-    let mut joined = orbital_core_base::json_value::from_json_str::<serde_json::Value>(&whole(&second_props)).unwrap();
-    joined["drawables"].as_array_mut().unwrap().push(own["drawables"][0].clone());
+    let mut joined =
+        orbital_core_base::json_value::from_json_str::<serde_json::Value>(&whole(&second_props))
+            .unwrap();
+    joined["drawables"]
+        .as_array_mut()
+        .unwrap()
+        .push(own["drawables"][0].clone());
     text.set_scene_text(&joined.to_string()).unwrap();
-    assert_eq!(packet(&kept), packet(&text), "edge: the frame's own drawables paint after the kernel's");
-    assert!(kept.set_scene_kept(&frame(&first), &K::Null).is_err(), "edge: drawables that are not a list are refused");
+    assert_eq!(
+        packet(&kept),
+        packet(&text),
+        "edge: the frame's own drawables paint after the kernel's"
+    );
+    assert!(
+        kept.set_scene_kept(&frame(&first), &K::Null).is_err(),
+        "edge: drawables that are not a list are refused"
+    );
 }
 
 #[test]
 fn a_drawable_the_kernel_rebuilt_equal_is_shared_with_the_last_scene_and_replayed() {
     let _assets = hold_assets();
     use orbital_core_base::value::{Shared, Value as K};
-    let shade = K::String(Shared::new("fn shade(px: Pixel) -> vec4<f32> { return px.color * 0.5; }".to_string()));
+    let shade = K::String(Shared::new(
+        "fn shade(px: Pixel) -> vec4<f32> { return px.color * 0.5; }".to_string(),
+    ));
     let frame = {
-        let mut node = mappers::scene::host_node("canvas", serde_json::to_value(kernel_scene_props(0.0, K::Null, &shade)).unwrap(), None);
+        let mut node = mappers::scene::host_node(
+            "canvas",
+            serde_json::to_value(kernel_scene_props(0.0, K::Null, &shade)).unwrap(),
+            None,
+        );
         node.as_object_mut().unwrap().remove("drawables");
         node.to_string()
     };
     let list = |tiles: &K, label: &str| {
         let fresh = kernel_scene_props(0.0, K::String(Shared::new(label.to_string())), &shade);
         let K::Object(p) = fresh else { unreachable!() };
-        let Some(K::Array(d)) = p.get("drawables") else { unreachable!() };
-        K::Array(Shared::from(vec![tiles.clone(), d.as_boxed().expect("boxed drawables")[1].clone()]))
+        let Some(K::Array(d)) = p.get("drawables") else {
+            unreachable!()
+        };
+        K::Array(Shared::from(vec![
+            tiles.clone(),
+            d.as_boxed().expect("boxed drawables")[1].clone(),
+        ]))
     };
     let first = kernel_scene_props(0.0, K::String(Shared::new("one".to_string())), &shade);
-    let tiles = match &first { K::Object(p) => match p.get("drawables") { Some(K::Array(d)) => d.as_boxed().expect("boxed drawables")[0].clone(), _ => unreachable!() }, _ => unreachable!() };
+    let tiles = match &first {
+        K::Object(p) => match p.get("drawables") {
+            Some(K::Array(d)) => d.as_boxed().expect("boxed drawables")[0].clone(),
+            _ => unreachable!(),
+        },
+        _ => unreachable!(),
+    };
     let mut kept = SceneHost::new();
     kept.set_scene_kept(&frame, &list(&tiles, "one")).unwrap();
-    let label = |r: &SceneHost| std::sync::Arc::clone(&r.scene.as_ref().unwrap().drawables.as_ref().unwrap()[1]);
+    let label = |r: &SceneHost| {
+        std::sync::Arc::clone(&r.scene.as_ref().unwrap().drawables.as_ref().unwrap()[1])
+    };
     let before = label(&kept);
     kept.set_scene_kept(&frame, &list(&tiles, "one")).unwrap();
-    assert_eq!(kept.kernel_scene.converted, 1, "the rebuilt label is a new kernel value, so it is read");
-    assert!(std::sync::Arc::ptr_eq(&before, &label(&kept)), "read equal to the last one, it is that one");
-    assert_eq!(kept.memory.drawables.reused, 2, "so it is replayed, not walked");
+    assert_eq!(
+        kept.kernel_scene.converted, 1,
+        "the rebuilt label is a new kernel value, so it is read"
+    );
+    assert!(
+        std::sync::Arc::ptr_eq(&before, &label(&kept)),
+        "read equal to the last one, it is that one"
+    );
+    assert_eq!(
+        kept.memory.drawables.reused, 2,
+        "so it is replayed, not walked"
+    );
     kept.set_scene_kept(&frame, &list(&tiles, "two")).unwrap();
-    assert!(!std::sync::Arc::ptr_eq(&before, &label(&kept)), "control: a label rebuilt with new text is new");
+    assert!(
+        !std::sync::Arc::ptr_eq(&before, &label(&kept)),
+        "control: a label rebuilt with new text is new"
+    );
     assert_eq!(kept.memory.drawables.reused, 1, "control: and walked");
     let mut text = SceneHost::new();
-    let mut whole: serde_json::Value = orbital_core_base::json_value::from_json_str(&frame).unwrap();
+    let mut whole: serde_json::Value =
+        orbital_core_base::json_value::from_json_str(&frame).unwrap();
     whole["drawables"] = serde_json::to_value(list(&tiles, "two")).unwrap();
     text.set_scene_text(&whole.to_string()).unwrap();
     let packet = |r: &SceneHost| serde_json::to_value(r.frame_packet().unwrap()).unwrap();
-    assert_eq!(packet(&kept), packet(&text), "the same frame as the whole scene's text");
+    assert_eq!(
+        packet(&kept),
+        packet(&text),
+        "the same frame as the whole scene's text"
+    );
 }
 
 /// The filter: `cargo test -p orbital-canvas tw_kept_scene_fx_emitters_under_an_origin_paint_as_the_scene_text`.
@@ -944,7 +1164,9 @@ fn tw_kept_scene_fx_emitters_under_an_origin_paint_as_the_scene_text() {
     let props = |drawables: serde_json::Value| serde_json::json!({"mode": "2d", "projection": "free", "scale": 1.0, "origins": origins, "drawables": drawables});
     let kernel_list = |props: &serde_json::Value| -> K {
         let parsed: K = orbital_core_base::json_value::from_json_value(props).unwrap();
-        let K::Object(fields) = parsed else { unreachable!() };
+        let K::Object(fields) = parsed else {
+            unreachable!()
+        };
         fields.get("drawables").cloned().unwrap()
     };
     let frame = |props: &serde_json::Value| {
@@ -952,8 +1174,14 @@ fn tw_kept_scene_fx_emitters_under_an_origin_paint_as_the_scene_text() {
         node.as_object_mut().unwrap().remove("drawables");
         node.to_string()
     };
-    let whole = |props: &serde_json::Value| mappers::scene::host_node("canvas", props.clone(), None).to_string();
-    let commands = |r: &SceneHost| serde_json::to_string(&r.frame_packet().expect("a frame").draw_commands).unwrap().len();
+    let whole = |props: &serde_json::Value| {
+        mappers::scene::host_node("canvas", props.clone(), None).to_string()
+    };
+    let commands = |r: &SceneHost| {
+        serde_json::to_string(&r.frame_packet().expect("a frame").draw_commands)
+            .unwrap()
+            .len()
+    };
 
     let quiet = props(serde_json::json!([terrain.clone()]));
     let busy = props(serde_json::json!([terrain, fx]));
@@ -965,20 +1193,38 @@ fn tw_kept_scene_fx_emitters_under_an_origin_paint_as_the_scene_text() {
     let mut control = SceneHost::new();
     control.set_scene_text(&whole(&quiet)).unwrap();
     control.set_epoch_clock(at);
-    assert!(commands(&text) > commands(&control), "control: the scene text paints the particles at startMs + 100 ms");
+    assert!(
+        commands(&text) > commands(&control),
+        "control: the scene text paints the particles at startMs + 100 ms"
+    );
 
     let mut kept = SceneHost::new();
-    kept.set_scene_kept(&frame(&busy), &kernel_list(&busy)).unwrap();
+    kept.set_scene_kept(&frame(&busy), &kernel_list(&busy))
+        .unwrap();
     kept.set_epoch_clock(at);
-    assert_eq!(commands(&kept), commands(&text), "the kept scene paints the particles as its text does: {} commands kept, {} as text", commands(&kept), commands(&text));
+    assert_eq!(
+        commands(&kept),
+        commands(&text),
+        "the kept scene paints the particles as its text does: {} commands kept, {} as text",
+        commands(&kept),
+        commands(&text)
+    );
 
     let mut live = SceneHost::new();
     live.set_epoch_clock(start as f64 - 5000.0);
-    live.set_scene_kept(&frame(&quiet), &kernel_list(&quiet)).unwrap();
-    assert!(!live.wants_frames(), "edge: before the attack nothing moves");
+    live.set_scene_kept(&frame(&quiet), &kernel_list(&quiet))
+        .unwrap();
+    assert!(
+        !live.wants_frames(),
+        "edge: before the attack nothing moves"
+    );
     live.set_epoch_clock(start as f64 + 8.0);
-    live.set_scene_kept(&frame(&busy), &kernel_list(&busy)).unwrap();
-    assert!(live.wants_frames(), "the kept scene's fx keep the frame loop going");
+    live.set_scene_kept(&frame(&busy), &kernel_list(&busy))
+        .unwrap();
+    assert!(
+        live.wants_frames(),
+        "the kept scene's fx keep the frame loop going"
+    );
     live.set_epoch_clock(at);
     assert_eq!(commands(&live), commands(&text), "edge: a kept scene that gained fx after a quiet one paints the particles at the clock: {} commands, {} as text", commands(&live), commands(&text));
 }
@@ -994,46 +1240,115 @@ fn a_shapes_held_material_is_kept_by_reference_and_paints_as_its_text() {
     const SHADE: &str = "fn shade(px: Pixel) -> vec4<f32> { return px.color * 0.25; }";
     let quoted = serde_json::to_string(SHADE).unwrap();
     let mut held = SceneHost::new();
-    held.set_scene_text(&held_material_scene(&format!(r#"{{"$held":7,"value":{quoted}}}"#), 0)).unwrap();
+    held.set_scene_text(&held_material_scene(
+        &format!(r#"{{"$held":7,"value":{quoted}}}"#),
+        0,
+    ))
+    .unwrap();
     let mut plain = SceneHost::new();
-    plain.set_scene_text(&held_material_scene(&quoted, 0).replace(r#"{"$held":7}"#, &quoted).replace(r#"{"$held":8,"value":"a label"}"#, r#""a label""#)).unwrap();
+    plain
+        .set_scene_text(
+            &held_material_scene(&quoted, 0)
+                .replace(r#"{"$held":7}"#, &quoted)
+                .replace(r#"{"$held":8,"value":"a label"}"#, r#""a label""#),
+        )
+        .unwrap();
     let packet = |r: &SceneHost| serde_json::to_value(r.frame_packet().unwrap()).unwrap();
-    assert_eq!(packet(&held), packet(&plain), "the same frame as from the plain text");
+    assert_eq!(
+        packet(&held),
+        packet(&plain),
+        "the same frame as from the plain text"
+    );
     let kept = held.scene.clone().unwrap();
     let tiles = &kept.drawables.as_ref().unwrap()[0];
     for item in tiles["items"].as_array().unwrap() {
-        assert!(!item["material"]["wgsl"].is_string(), "a draw-shape's held material stays a reference: {item}");
+        assert!(
+            !item["material"]["wgsl"].is_string(),
+            "a draw-shape's held material stays a reference: {item}"
+        );
     }
-    assert_eq!(kept.drawables.as_ref().unwrap()[1]["text"], serde_json::json!("a label"), "control: other held text is read in place");
-    held.set_scene_text(&held_material_scene(r#"{"$held":7}"#, 1)).unwrap();
-    plain.set_scene_text(&held_material_scene(&quoted, 1).replace(r#"{"$held":7}"#, &quoted).replace(r#"{"$held":8,"value":"a label"}"#, r#""a label""#)).unwrap();
-    assert_eq!(packet(&held), packet(&plain), "edge: a later scene naming it by id alone paints it too");
+    assert_eq!(
+        kept.drawables.as_ref().unwrap()[1]["text"],
+        serde_json::json!("a label"),
+        "control: other held text is read in place"
+    );
+    held.set_scene_text(&held_material_scene(r#"{"$held":7}"#, 1))
+        .unwrap();
+    plain
+        .set_scene_text(
+            &held_material_scene(&quoted, 1)
+                .replace(r#"{"$held":7}"#, &quoted)
+                .replace(r#"{"$held":8,"value":"a label"}"#, r#""a label""#),
+        )
+        .unwrap();
+    assert_eq!(
+        packet(&held),
+        packet(&plain),
+        "edge: a later scene naming it by id alone paints it too"
+    );
     held.release_held(&[7]);
-    assert!(held.set_scene_text(&held_material_scene(r#"{"$held":7}"#, 2)).is_err(), "edge: a released material is refused");
+    assert!(
+        held.set_scene_text(&held_material_scene(r#"{"$held":7}"#, 2))
+            .is_err(),
+        "edge: a released material is refused"
+    );
 }
 
 #[test]
-fn a_scene_read_from_text_walks_its_changed_drawables_without_comparing_and_a_parsed_scene_still_compares() {
+fn a_scene_read_from_text_walks_its_changed_drawables_without_comparing_and_a_parsed_scene_still_compares(
+) {
     let _assets = hold_assets();
-    let reordered = text_scene("one").replace(r#""type":"draw-shape","id":"box""#, r#""id":"box","type":"draw-shape""#);
+    let reordered = text_scene("one").replace(
+        r#""type":"draw-shape","id":"box""#,
+        r#""id":"box","type":"draw-shape""#,
+    );
     let mut from_text = SceneHost::new();
     from_text.set_scene_text(&text_scene("one")).unwrap();
     from_text.set_scene_text(&reordered).unwrap();
-    assert_eq!(from_text.memory.drawables.reused, 1, "the box's text changed: walked, never compared; the label's did not: replayed");
+    assert_eq!(
+        from_text.memory.drawables.reused, 1,
+        "the box's text changed: walked, never compared; the label's did not: replayed"
+    );
     let mut from_node = SceneHost::new();
-    from_node.set_scene(orbital_core_base::json_value::from_json_str::<serde_json::Value>(&text_scene("one")).unwrap()).unwrap();
-    from_node.set_scene(orbital_core_base::json_value::from_json_str::<serde_json::Value>(&reordered).unwrap()).unwrap();
-    assert_eq!(from_node.memory.drawables.reused, 2, "control: a parsed scene shares nothing, so equal drawables are found by comparing");
-    from_text.set_scene(orbital_core_base::json_value::from_json_str::<serde_json::Value>(&text_scene("one")).unwrap()).unwrap();
-    assert_eq!(from_text.memory.drawables.reused, 2, "edge: a parsed scene after text ones compares again");
+    from_node
+        .set_scene(
+            orbital_core_base::json_value::from_json_str::<serde_json::Value>(&text_scene("one"))
+                .unwrap(),
+        )
+        .unwrap();
+    from_node
+        .set_scene(
+            orbital_core_base::json_value::from_json_str::<serde_json::Value>(&reordered).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        from_node.memory.drawables.reused, 2,
+        "control: a parsed scene shares nothing, so equal drawables are found by comparing"
+    );
+    from_text
+        .set_scene(
+            orbital_core_base::json_value::from_json_str::<serde_json::Value>(&text_scene("one"))
+                .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        from_text.memory.drawables.reused, 2,
+        "edge: a parsed scene after text ones compares again"
+    );
 }
 
 #[test]
-fn a_scene_set_from_text_draws_what_its_parsed_node_draws_and_keeps_the_drawables_that_did_not_change() {
+fn a_scene_set_from_text_draws_what_its_parsed_node_draws_and_keeps_the_drawables_that_did_not_change(
+) {
     let mut from_text = SceneHost::new();
     let mut from_node = SceneHost::new();
     from_text.set_scene_text(&text_scene("one")).unwrap();
-    from_node.set_scene(orbital_core_base::json_value::from_json_str::<serde_json::Value>(&text_scene("one")).unwrap()).unwrap();
+    from_node
+        .set_scene(
+            orbital_core_base::json_value::from_json_str::<serde_json::Value>(&text_scene("one"))
+                .unwrap(),
+        )
+        .unwrap();
     assert_eq!(
         serde_json::to_value(from_text.frame_packet().unwrap()).unwrap(),
         serde_json::to_value(from_node.frame_packet().unwrap()).unwrap(),
@@ -1041,18 +1356,35 @@ fn a_scene_set_from_text_draws_what_its_parsed_node_draws_and_keeps_the_drawable
     );
     let first = from_text.scene.clone().unwrap();
     from_text.set_scene_text(&text_scene("two")).unwrap();
-    from_node.set_scene(orbital_core_base::json_value::from_json_str::<serde_json::Value>(&text_scene("two")).unwrap()).unwrap();
+    from_node
+        .set_scene(
+            orbital_core_base::json_value::from_json_str::<serde_json::Value>(&text_scene("two"))
+                .unwrap(),
+        )
+        .unwrap();
     assert_eq!(
         serde_json::to_value(from_text.frame_packet().unwrap()).unwrap(),
         serde_json::to_value(from_node.frame_packet().unwrap()).unwrap(),
         "and after a change"
     );
     let second = from_text.scene.clone().unwrap();
-    let (before, after) = (first.drawables.as_ref().unwrap(), second.drawables.as_ref().unwrap());
-    assert!(std::sync::Arc::ptr_eq(&before[0], &after[0]), "the drawable whose text did not change is the one held");
-    assert!(!std::sync::Arc::ptr_eq(&before[1], &after[1]), "control: the changed one is read again");
+    let (before, after) = (
+        first.drawables.as_ref().unwrap(),
+        second.drawables.as_ref().unwrap(),
+    );
+    assert!(
+        std::sync::Arc::ptr_eq(&before[0], &after[0]),
+        "the drawable whose text did not change is the one held"
+    );
+    assert!(
+        !std::sync::Arc::ptr_eq(&before[1], &after[1]),
+        "control: the changed one is read again"
+    );
     assert_eq!(from_text.scene_text.parsed, 1);
-    assert!(from_text.set_scene_text("{").is_err(), "edge: text that is not a node is refused");
+    assert!(
+        from_text.set_scene_text("{").is_err(),
+        "edge: text that is not a node is refused"
+    );
     assert_eq!(
         serde_json::to_value(from_text.frame_packet().unwrap()).unwrap(),
         serde_json::to_value(from_node.frame_packet().unwrap()).unwrap(),
@@ -1073,14 +1405,21 @@ fn a_surface_given_its_size_and_scale_together_reports_one_size_in_points() {
     r.take_scene_events();
     r.set_surface(1074, 2436, 3.0).unwrap();
     let sent = r.take_scene_events();
-    assert_eq!(sent.len(), 1, "one size, never the physical one first: {sent:?}");
+    assert_eq!(
+        sent.len(),
+        1,
+        "one size, never the physical one first: {sent:?}"
+    );
     assert_eq!(
         sent[0].payload,
         serde_json::json!({"width": 358.0, "height": 812.0})
     );
     r.set_surface(1074, 2436, 3.0).unwrap();
     assert!(events(&mut r).is_empty(), "the same surface: nothing");
-    assert!(r.set_surface(10, 10, 0.0).is_err(), "edge: a scale of zero is refused");
+    assert!(
+        r.set_surface(10, 10, 0.0).is_err(),
+        "edge: a scale of zero is refused"
+    );
     let mut apart = host_with(serde_json::json!({"resizeEvent": "RESIZED"}));
     apart.take_scene_events();
     apart.set_viewport(1074, 2436);
@@ -1213,10 +1552,16 @@ fn a_spring_at_rest_takes_a_target_off_by_rounding_without_moving() {
     let mut r = SceneHost::new();
     r.set_scene(sprung(100.0, 170.0)).unwrap();
     r.set_scene(sprung(100.0 + 1e-12, 170.0)).unwrap();
-    assert!(r.springs.at_rest(), "a target off by rounding leaves the spring at rest");
+    assert!(
+        r.springs.at_rest(),
+        "a target off by rounding leaves the spring at rest"
+    );
     assert_eq!(shown_width(&r), 100.0 + 1e-12, "it shows the new target");
     r.set_scene(sprung(101.0, 170.0)).unwrap();
-    assert!(!r.springs.at_rest(), "control: a target a pixel away sets it moving");
+    assert!(
+        !r.springs.at_rest(),
+        "control: a target a pixel away sets it moving"
+    );
 }
 
 #[test]
@@ -1328,11 +1673,19 @@ fn a_live_material_at_a_declared_rate_asks_for_frames_only_at_that_rate() {
     let mut paced = SceneHost::new();
     paced.set_scene(live_at_rate(Some(15.0))).unwrap();
     paced.set_clock(1000.0);
-    assert_eq!(frames_asked(&mut paced, sixty.clone()), 15, "fifteen frames in a second of sixty ticks");
+    assert_eq!(
+        frames_asked(&mut paced, sixty.clone()),
+        15,
+        "fifteen frames in a second of sixty ticks"
+    );
     let mut every = SceneHost::new();
     every.set_scene(live_at_rate(None)).unwrap();
     every.set_clock(1000.0);
-    assert_eq!(frames_asked(&mut every, sixty), 60, "control: without a rate every tick asks");
+    assert_eq!(
+        frames_asked(&mut every, sixty),
+        60,
+        "control: without a rate every tick asks"
+    );
 }
 
 #[test]
@@ -1342,16 +1695,26 @@ fn a_paced_material_names_its_next_frame_and_a_resting_scene_needs_none() {
     paced.set_scene(live_at_rate(Some(15.0))).unwrap();
     paced.set_clock(1010.0);
     paced.set_clock(1020.0);
-    assert!(!paced.wants_frames(), "edge: between periods nothing is painted");
+    assert!(
+        !paced.wants_frames(),
+        "edge: between periods nothing is painted"
+    );
     let wait = paced.next_frame_ms().expect("and the clock must go on");
-    assert!((wait - (16.0 * 1000.0 / 15.0 - 1020.0)).abs() < 1e-6, "{wait}");
+    assert!(
+        (wait - (16.0 * 1000.0 / 15.0 - 1020.0)).abs() < 1e-6,
+        "{wait}"
+    );
     paced.set_clock(1020.0 + wait + 0.001);
     assert!(paced.wants_frames(), "on time it paints");
 
     let mut every = SceneHost::new();
     every.set_scene(live_at_rate(None)).unwrap();
     every.set_clock(1000.0);
-    assert_eq!(every.next_frame_ms(), Some(0.0), "control: without a rate, the next frame");
+    assert_eq!(
+        every.next_frame_ms(),
+        Some(0.0),
+        "control: without a rate, the next frame"
+    );
 
     let mut still = SceneHost::new();
     still.set_scene(serde_json::json!({"type": "canvas", "mode": "2d", "projection": "free", "scale": 1.0,
@@ -1360,7 +1723,10 @@ fn a_paced_material_names_its_next_frame_and_a_resting_scene_needs_none() {
     assert_eq!(still.next_frame_ms(), None, "control: nothing to wait for");
     for later in [1016.0, 2000.0, 3_600_000.0] {
         still.set_clock(later);
-        assert!(!still.wants_frames(), "a host that stopped ticking missed nothing at {later}");
+        assert!(
+            !still.wants_frames(),
+            "a host that stopped ticking missed nothing at {later}"
+        );
     }
 }
 
@@ -1371,14 +1737,19 @@ fn a_clock_that_jumps_past_the_end_still_draws_the_settled_frame_once() {
     let mut burst = SceneHost::new();
     burst.set_epoch_clock(5400.0);
     burst
-        .set_scene(serde_json::json!({"type": "canvas", "mode": "2d", "projection": "free", "scale": 1.0,
-            "drawables": [emitter(serde_json::json!({"rate": 0, "burst": 4, "startMs": 5000}))]}))
+        .set_scene(
+            serde_json::json!({"type": "canvas", "mode": "2d", "projection": "free", "scale": 1.0,
+            "drawables": [emitter(serde_json::json!({"rate": 0, "burst": 4, "startMs": 5000}))]}),
+        )
         .unwrap();
     burst.set_clock(1000.0);
     assert!(burst.frame_due(), "the burst lives");
     burst.set_clock(60_000.0);
     burst.set_epoch_clock(64_400.0);
-    assert!(burst.frame_due(), "it ended between the ticks: its settled frame");
+    assert!(
+        burst.frame_due(),
+        "it ended between the ticks: its settled frame"
+    );
     assert!(!burst.frame_due(), "once");
 
     let mut still = SceneHost::new();
@@ -1393,7 +1764,11 @@ fn a_rendered_host_asks_for_one_more_tick() {
     let _assets = hold_assets();
     let mut still = SceneHost::new();
     still.refresh_assets();
-    assert_eq!(still.again_ms(), None, "control: nothing drawn, nothing owed");
+    assert_eq!(
+        still.again_ms(),
+        None,
+        "control: nothing drawn, nothing owed"
+    );
     still.rendered();
     assert_eq!(still.again_ms(), Some(0.0));
     assert_eq!(still.again_ms(), None);
@@ -1429,7 +1804,9 @@ fn an_asset_that_lands_is_answered_once() {
 #[test]
 fn a_material_rate_that_is_not_a_positive_number_is_refused() {
     for bad in [0.0, -5.0] {
-        let err = SceneHost::new().set_scene(live_at_rate(Some(bad))).unwrap_err();
+        let err = SceneHost::new()
+            .set_scene(live_at_rate(Some(bad)))
+            .unwrap_err();
         assert!(format!("{err:?}").contains("material.fps"), "{err:?}");
     }
 }
@@ -1450,13 +1827,22 @@ fn a_refused_scene_leaves_the_springs_as_they_were() {
     r.set_scene(scene(10.0, "")).unwrap();
     r.set_scene(scene(10.0, "")).unwrap();
     assert!(r.springs.settled());
-    assert!(r.set_scene(scene(50.0, "missing")).is_err(), "a drawable naming an origin the frame lacks is refused");
-    assert!(r.springs.settled(), "the refused scene's spring target is put back");
+    assert!(
+        r.set_scene(scene(50.0, "missing")).is_err(),
+        "a drawable naming an origin the frame lacks is refused"
+    );
+    assert!(
+        r.springs.settled(),
+        "the refused scene's spring target is put back"
+    );
     let mut moved = SceneHost::new();
     moved.set_scene(scene(10.0, "")).unwrap();
     moved.set_scene(scene(10.0, "")).unwrap();
     moved.set_scene(scene(50.0, "")).unwrap();
-    assert!(!moved.springs.settled(), "control: the same move in a scene that maps sets the spring moving");
+    assert!(
+        !moved.springs.settled(),
+        "control: the same move in a scene that maps sets the spring moving"
+    );
 }
 
 #[test]
@@ -1474,7 +1860,10 @@ fn a_live_material_inside_a_group_marks_the_scene_live() {
     r.set_scene(scene(true)).unwrap();
     assert!(r.live_material && r.wants_frames());
     r.set_scene(scene(false)).unwrap();
-    assert!(!r.live_material, "control: the same group with a still material");
+    assert!(
+        !r.live_material,
+        "control: the same group with a still material"
+    );
 }
 
 #[test]
@@ -1491,7 +1880,8 @@ fn packet_roundtrips_through_json() {
         height: 600.0,
         draw_commands: vec![packet::DrawCommand::Clear {
             color: [0.0, 0.0, 0.0, 1.0],
-        }].into(),
+        }]
+        .into(),
         ..Default::default()
     };
     let json = serde_json::to_string(&packet).unwrap();
@@ -1567,7 +1957,8 @@ fn headless_rgba_golden_packet_is_non_blank() {
                 },
                 color: [1.0, 0.0, 0.0, 1.0],
             },
-        ].into(),
+        ]
+        .into(),
         ..Default::default()
     };
 
@@ -1909,7 +2300,8 @@ fn shared_device_renderer_golden_packet_is_non_blank() {
                 },
                 color: [1.0, 0.0, 0.0, 1.0],
             },
-        ].into(),
+        ]
+        .into(),
         ..Default::default()
     };
 
@@ -2042,7 +2434,8 @@ fn shared_device_renderer_draws_fetched_sprite() {
             flip_x: false,
             flip_y: false,
             tint: None,
-        }].into(),
+        }]
+        .into(),
         ..Default::default()
     };
 
@@ -2129,22 +2522,43 @@ fn a_model_that_arrives_and_cannot_be_drawn_says_so() {
     use orbital_canvas_paint::scene3d::gltf::fixtures;
     let _assets = hold_assets();
     let shown = |url: &str, model: Vec<u8>| {
-        let tree: orbital_core_base::value::Value = orbital_core_base::json_value::from_json_value(&serde_json::json!({
+        let tree: orbital_core_base::value::Value =
+            orbital_core_base::json_value::from_json_value(&serde_json::json!({
             "type": "draw-sprite", "id": "tree", "position": {"x": 3, "y": 2}, "width": 2,
             "asset": {"url": url, "role": "decoration", "category": "nature", "dimension": "3d"}}))
-        .unwrap();
+            .unwrap();
         let mut host = SceneHost::new();
         let props = kernel_scene3d_props(&[tree], 1.0, false);
-        host.set_scene(mappers::scene::host_node("canvas", serde_json::to_value(&props).unwrap(), None)).unwrap();
-        assert_eq!(host.layout_fault(), None, "control: a model still on its way is no fault");
+        host.set_scene(mappers::scene::host_node(
+            "canvas",
+            serde_json::to_value(&props).unwrap(),
+            None,
+        ))
+        .unwrap();
+        assert_eq!(
+            host.layout_fault(),
+            None,
+            "control: a model still on its way is no fault"
+        );
         asset::register_asset(url, model.into(), Some("model/gltf-binary"));
         host.refresh_assets();
         host.layout_fault().map(str::to_string)
     };
-    let refused = fixtures::glb(&serde_json::json!({"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": []}], "extensionsUsed": ["KHR_materials_ior"]}), &[]);
-    let fault = shown("data:model/gltf-binary;base64,!late-refused", refused).expect("the refusal is told");
+    let refused = fixtures::glb(
+        &serde_json::json!({"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": []}], "extensionsUsed": ["KHR_materials_ior"]}),
+        &[],
+    );
+    let fault =
+        shown("data:model/gltf-binary;base64,!late-refused", refused).expect("the refusal is told");
     assert!(fault.contains("KHR_materials_ior"), "{fault}");
-    assert_eq!(shown("data:model/gltf-binary;base64,!late-plain", fixtures::rig(fixtures::rig_material())), None, "control: one it can draw");
+    assert_eq!(
+        shown(
+            "data:model/gltf-binary;base64,!late-plain",
+            fixtures::rig(fixtures::rig_material())
+        ),
+        None,
+        "control: one it can draw"
+    );
 }
 
 #[test]
@@ -2513,7 +2927,10 @@ fn a_zoom_wheel_over_a_region_that_takes_every_wheel_says_it_is_a_zoom() {
     let mut r = SceneHost::new();
     r.set_scene(zoom_wheel_scene()).unwrap();
     assert!(r.wheel(10.0, 10.0, 0.0, -4.0, true));
-    assert_eq!(r.take_scene_events()[0].payload["zoom"], serde_json::json!(true));
+    assert_eq!(
+        r.take_scene_events()[0].payload["zoom"],
+        serde_json::json!(true)
+    );
 }
 
 #[test]
@@ -3205,7 +3622,10 @@ fn pairs(touches: &[(i64, f32, f32)]) -> serde_json::Value {
 #[test]
 fn a_touch_reports_pointer_kind_touch_and_a_mouse_reports_mouse() {
     let mut r = pointer_host(vec![region("a", 0.0, 0.0, 100.0, 100.0, 0.0)]);
-    let finger_pointer = PointerSource { id: 1, kind: PointerKind::Touch };
+    let finger_pointer = PointerSource {
+        id: 1,
+        kind: PointerKind::Touch,
+    };
     r.input_pointer_of("touch-down", 10.0, 10.0, 0, None, finger_pointer);
     let finger = r.take_scene_events();
     assert!(!finger.is_empty());
@@ -3316,25 +3736,60 @@ fn two_controls(fingers: Option<&str>) -> SceneHost {
 }
 
 fn told(emits: &[mappers::scene::Emit]) -> Vec<String> {
-    emits.iter().map(|e| format!("{} {}", e.event, e.payload["target"].as_str().unwrap_or("?"))).collect()
+    emits
+        .iter()
+        .map(|e| {
+            format!(
+                "{} {}",
+                e.event,
+                e.payload["target"].as_str().unwrap_or("?")
+            )
+        })
+        .collect()
 }
 
 #[test]
 fn with_fingers_each_a_second_finger_presses_the_region_under_it() {
     let mut r = two_controls(Some("each"));
-    assert_eq!(told(&touch(&mut r, "touch-down", 50.0, 50.0, 1)), ["DOWN walk"]);
+    assert_eq!(
+        told(&touch(&mut r, "touch-down", 50.0, 50.0, 1)),
+        ["DOWN walk"]
+    );
     let second = touch(&mut r, "touch-down", 250.0, 50.0, 2);
     assert_eq!(told(&second), ["DOWN strike"]);
-    assert!(second[0].payload.get("touches").is_none(), "each finger is a gesture of its own");
-    assert_eq!(told(&touch(&mut r, "touch-move", 270.0, 50.0, 2)), ["MOVE strike"]);
+    assert!(
+        second[0].payload.get("touches").is_none(),
+        "each finger is a gesture of its own"
+    );
+    assert_eq!(
+        told(&touch(&mut r, "touch-move", 270.0, 50.0, 2)),
+        ["MOVE strike"]
+    );
     let first = touch(&mut r, "touch-move", 60.0, 50.0, 1);
     assert_eq!(told(&first), ["MOVE walk"]);
     assert!(first[0].payload.get("touches").is_none());
-    assert_eq!(told(&touch(&mut r, "touch-move", 350.0, 50.0, 2)), ["LEAVE strike", "MOVE strike"]);
-    assert_eq!(told(&touch(&mut r, "touch-up", 60.0, 50.0, 1)), ["UP walk"], "the first may lift first");
-    assert_eq!(told(&touch(&mut r, "touch-move", 250.0, 50.0, 2)), ["MOVE strike"]);
-    assert_eq!(told(&touch(&mut r, "touch-up", 250.0, 50.0, 2)), ["UP strike"]);
-    assert_eq!(told(&touch(&mut r, "touch-down", 250.0, 50.0, 3)), ["LEAVE walk", "DOWN strike"], "an ordinary first press again");
+    assert_eq!(
+        told(&touch(&mut r, "touch-move", 350.0, 50.0, 2)),
+        ["LEAVE strike", "MOVE strike"]
+    );
+    assert_eq!(
+        told(&touch(&mut r, "touch-up", 60.0, 50.0, 1)),
+        ["UP walk"],
+        "the first may lift first"
+    );
+    assert_eq!(
+        told(&touch(&mut r, "touch-move", 250.0, 50.0, 2)),
+        ["MOVE strike"]
+    );
+    assert_eq!(
+        told(&touch(&mut r, "touch-up", 250.0, 50.0, 2)),
+        ["UP strike"]
+    );
+    assert_eq!(
+        told(&touch(&mut r, "touch-down", 250.0, 50.0, 3)),
+        ["LEAVE walk", "DOWN strike"],
+        "an ordinary first press again"
+    );
 }
 
 #[test]
@@ -3343,14 +3798,20 @@ fn with_fingers_each_two_fingers_on_one_region_are_still_one_gesture() {
     touch(&mut r, "touch-down", 20.0, 50.0, 1);
     let second = touch(&mut r, "touch-down", 80.0, 50.0, 2);
     assert_eq!(told(&second), ["DOWN walk"]);
-    assert_eq!(second[0].payload["touches"], pairs(&[(1, 20.0, 50.0), (2, 80.0, 50.0)]));
+    assert_eq!(
+        second[0].payload["touches"],
+        pairs(&[(1, 20.0, 50.0), (2, 80.0, 50.0)])
+    );
 }
 
 #[test]
 fn control_without_fingers_a_second_finger_belongs_to_the_first_ones_region() {
     let mut r = two_controls(None);
     touch(&mut r, "touch-down", 50.0, 50.0, 1);
-    assert_eq!(told(&touch(&mut r, "touch-down", 250.0, 50.0, 2)), ["DOWN walk"]);
+    assert_eq!(
+        told(&touch(&mut r, "touch-down", 250.0, 50.0, 2)),
+        ["DOWN walk"]
+    );
 }
 
 #[test]
@@ -3557,14 +4018,20 @@ mod contrast_audit {
             },
             color: WHITE,
         };
-        let Some(covered) = all(vec![ground(WHITE), text(GREY_999, 16.0, 400, None), strip.clone()])
-        else {
+        let Some(covered) = all(vec![
+            ground(WHITE),
+            text(GREY_999, 16.0, 400, None),
+            strip.clone(),
+        ]) else {
             return;
         };
         assert_eq!(covered.len(), 1);
         assert_eq!(covered[0].ratio, None, "{covered:?}");
         let uncovered = all(vec![ground(WHITE), strip, text(GREY_999, 16.0, 400, None)]).unwrap();
-        assert!(uncovered[0].ratio.unwrap() < 4.5, "control: a text above the paint is measured");
+        assert!(
+            uncovered[0].ratio.unwrap() < 4.5,
+            "control: a text above the paint is measured"
+        );
         let failing = host(vec![
             ground(WHITE),
             text(GREY_999, 16.0, 400, None),
@@ -3858,7 +4325,8 @@ mod embedded_scene3d {
             let mut tree = node(false);
             let mesh = &mut tree["drawables"][0]["scene"]["drawables"][0];
             mesh["pivot"] = serde_json::json!("center");
-            mesh["copies"] = serde_json::json!({"buffer": {"id": 7, "device": 1}, "offset": 0, "count": count});
+            mesh["copies"] =
+                serde_json::json!({"buffer": {"id": 7, "device": 1}, "offset": 0, "count": count});
             tree
         };
         let mut plain = host(false);
@@ -3866,7 +4334,10 @@ mod embedded_scene3d {
         for count in [2, 2, 3] {
             plain.set_scene(fed(count)).unwrap();
             plain.refresh_assets();
-            assert!(plain.wants_frames(), "{count} copies move while the page rests");
+            assert!(
+                plain.wants_frames(),
+                "{count} copies move while the page rests"
+            );
         }
         let mut kernel = host(false);
         kernel.set_epoch_clock(1000.0);
@@ -3876,7 +4347,10 @@ mod embedded_scene3d {
             let props = orbital_core_base::json_value::from_json_value(&props).unwrap();
             kernel.set_scene_kernel("canvas", &props, None).unwrap();
             kernel.refresh_assets();
-            assert!(kernel.wants_frames(), "{count} copies move, told as kernel values");
+            assert!(
+                kernel.wants_frames(),
+                "{count} copies move, told as kernel values"
+            );
         }
     }
 
@@ -4000,7 +4474,7 @@ mod embedded_scene3d {
 
     #[test]
     fn a_tinted_icon_paints_in_the_tint_through_the_host() {
-    let _assets = hold_assets();
+        let _assets = hold_assets();
         let Ok(mut canvas) = Canvas::new_headless() else {
             return;
         };
@@ -4245,33 +4719,66 @@ fn the_semantic_revision_moves_exactly_when_the_tree_it_names_would_answer_diffe
     let first = host.semantic_revision();
     let tree = host.semantic_tree();
     assert_eq!(tree.len(), 1);
-    assert_eq!(host.semantic_revision(), first, "asking again without a change keeps the number");
+    assert_eq!(
+        host.semantic_revision(),
+        first,
+        "asking again without a change keeps the number"
+    );
     host.scroll_by(50.0);
     let scrolled = host.semantic_revision();
-    assert_ne!(scrolled, first, "a scroll moves the nodes, so the number moves");
-    assert_ne!(host.semantic_tree()[0].rect.y, tree[0].rect.y, "control: the tree did answer differently");
+    assert_ne!(
+        scrolled, first,
+        "a scroll moves the nodes, so the number moves"
+    );
+    assert_ne!(
+        host.semantic_tree()[0].rect.y,
+        tree[0].rect.y,
+        "control: the tree did answer differently"
+    );
     host.scroll_by(0.0);
-    assert_eq!(host.semantic_revision(), scrolled, "control: a scroll by nothing changes nothing");
+    assert_eq!(
+        host.semantic_revision(),
+        scrolled,
+        "control: a scroll by nothing changes nothing"
+    );
     host.set_scene(semantic_page()).unwrap();
-    assert_ne!(host.semantic_revision(), scrolled, "a new scene replaces the nodes");
+    assert_ne!(
+        host.semantic_revision(),
+        scrolled,
+        "a new scene replaces the nodes"
+    );
 }
 
 #[test]
 fn the_semantic_tree_is_written_as_json_once_per_change_and_handed_back_until_the_next() {
-    let builds = |host: &SceneHost| host.semantic_json_builds.load(std::sync::atomic::Ordering::Relaxed);
+    let builds = |host: &SceneHost| {
+        host.semantic_json_builds
+            .load(std::sync::atomic::Ordering::Relaxed)
+    };
     let mut host = SceneHost::new();
     host.set_scene(semantic_page()).unwrap();
     let first = host.semantic_tree_json();
     let written = builds(&host);
-    assert!(first.contains("\"role\":\"button\""), "control: the tree is in the JSON: {first}");
+    assert!(
+        first.contains("\"role\":\"button\""),
+        "control: the tree is in the JSON: {first}"
+    );
     for _ in 0..3 {
         assert_eq!(host.semantic_tree_json(), first);
     }
-    assert_eq!(builds(&host), written, "an unchanged tree is handed back, not written again");
+    assert_eq!(
+        builds(&host),
+        written,
+        "an unchanged tree is handed back, not written again"
+    );
     host.scroll_by(50.0);
     let scrolled = host.semantic_tree_json();
     assert_ne!(scrolled, first, "a scroll moves the rects in the JSON");
-    assert_eq!(builds(&host), written + 1, "control: a change is written once");
+    assert_eq!(
+        builds(&host),
+        written + 1,
+        "control: a change is written once"
+    );
 }
 
 #[test]
@@ -4377,7 +4884,11 @@ fn a_press_on_a_drawable_in_an_origin_reports_that_origins_offset_and_a_page_dra
             down[0].payload["originY"].clone(),
             down[0].payload["originScale"].clone()
         ),
-        (serde_json::json!(100.0), serde_json::json!(50.0), serde_json::json!(1.0))
+        (
+            serde_json::json!(100.0),
+            serde_json::json!(50.0),
+            serde_json::json!(1.0)
+        )
     );
     r.input("touch-up", 110.0, 55.0, 0, None);
     r.take_scene_events();
@@ -4403,7 +4914,10 @@ fn a_press_in_a_scaled_origin_carries_the_origin_scale_and_lands_on_the_scaled_d
     .unwrap();
     r.input("touch-down", 150.0, 65.0, 0, None);
     let down = r.take_scene_events();
-    assert_eq!(down[0].payload["target"], "in", "the drawable covers 120..160 by 50..70 on the page");
+    assert_eq!(
+        down[0].payload["target"], "in",
+        "the drawable covers 120..160 by 50..70 on the page"
+    );
     assert_eq!(down[0].payload["originScale"], serde_json::json!(2.0));
     r.input("touch-up", 150.0, 65.0, 0, None);
     r.take_scene_events();
@@ -4719,7 +5233,9 @@ fn ground_commands(renderer: &Canvas) -> packet::Commands {
         .draw_commands
         .iter()
         .find_map(|c| match c {
-            packet::DrawCommand::Target { id, commands, .. } if id == "ground" => Some(commands.clone()),
+            packet::DrawCommand::Target { id, commands, .. } if id == "ground" => {
+                Some(commands.clone())
+            }
             _ => None,
         })
         .expect("the ground target")
@@ -4771,7 +5287,12 @@ fn selectable_text_host() -> (SceneHost, mappers::scene::TextHit) {
              "width": 100, "height": 40, "fill": "#000000", "hit": true}]
     }))
     .unwrap();
-    let hit = r.text_hits.iter().find(|h| h.id == "t").expect("caret positions").clone();
+    let hit = r
+        .text_hits
+        .iter()
+        .find(|h| h.id == "t")
+        .expect("caret positions")
+        .clone();
     (r, hit)
 }
 
@@ -4784,11 +5305,21 @@ fn a_drag_on_a_hit_text_reports_the_index_on_every_move_and_on_release() {
     r.input("touch-move", hit.lines[0].edges[5] + 0.5, y, 0, None);
     let moved = r.take_scene_events();
     let mv = moved.iter().find(|e| e.event == "MOVE").expect("a move");
-    assert_eq!(mv.payload["index"], serde_json::json!(5), "{:?}", mv.payload);
+    assert_eq!(
+        mv.payload["index"],
+        serde_json::json!(5),
+        "{:?}",
+        mv.payload
+    );
     r.input("touch-up", hit.lines[0].edges[7] + 0.5, y, 0, None);
     let up = r.take_scene_events();
     let release = up.iter().find(|e| e.event == "UP").expect("a release");
-    assert_eq!(release.payload["index"], serde_json::json!(7), "{:?}", release.payload);
+    assert_eq!(
+        release.payload["index"],
+        serde_json::json!(7),
+        "{:?}",
+        release.payload
+    );
 }
 
 #[test]
@@ -4799,8 +5330,16 @@ fn a_release_past_the_text_carries_the_nearest_index_of_the_text_that_holds_capt
     r.take_scene_events();
     r.input("touch-up", 900.0, y + 300.0, 0, None);
     let up = r.take_scene_events();
-    let release = up.iter().find(|e| e.event == "UP" && e.payload["target"] == "t").expect("released on t");
-    assert_eq!(release.payload["index"], serde_json::json!(11), "clamped to the end: {:?}", release.payload);
+    let release = up
+        .iter()
+        .find(|e| e.event == "UP" && e.payload["target"] == "t")
+        .expect("released on t");
+    assert_eq!(
+        release.payload["index"],
+        serde_json::json!(11),
+        "clamped to the end: {:?}",
+        release.payload
+    );
 }
 
 #[test]
@@ -4828,15 +5367,27 @@ fn a_long_press_on_a_hit_text_is_a_hold_with_its_index_and_a_shape_hold_has_none
     let held = r.take_scene_events();
     let hold = held.iter().find(|e| e.event == "HOLD").expect("a hold");
     assert_eq!(hold.payload["target"], serde_json::json!("t"));
-    assert_eq!(hold.payload["index"], serde_json::json!(3), "{:?}", hold.payload);
+    assert_eq!(
+        hold.payload["index"],
+        serde_json::json!(3),
+        "{:?}",
+        hold.payload
+    );
     r.input("touch-up", hit.lines[0].edges[3] + 0.5, y, 0, None);
     r.take_scene_events();
     r.input("touch-down", 10.0, 120.0, 0, None);
     r.take_scene_events();
     r.input("long-press", 10.0, 120.0, 0, None);
     let shape = r.take_scene_events();
-    let hold = shape.iter().find(|e| e.event == "HOLD").expect("a shape hold");
-    assert!(hold.payload.get("index").is_none(), "control: a shape hold carries no index: {:?}", hold.payload);
+    let hold = shape
+        .iter()
+        .find(|e| e.event == "HOLD")
+        .expect("a shape hold");
+    assert!(
+        hold.payload.get("index").is_none(),
+        "control: a shape hold carries no index: {:?}",
+        hold.payload
+    );
 }
 
 #[test]
@@ -4905,7 +5456,11 @@ fn a_press_carries_the_modifier_keys_the_host_reports() {
     r.input("touch-down", 10.0, 10.0, 0, None);
     let plain = r.take_scene_events();
     let press = plain.iter().find(|e| e.event == "DOWN").expect("a press");
-    assert_eq!(press.payload["shift"], serde_json::json!(false), "control: released keys report false");
+    assert_eq!(
+        press.payload["shift"],
+        serde_json::json!(false),
+        "control: released keys report false"
+    );
 }
 
 #[test]
@@ -4913,10 +5468,21 @@ fn a_right_button_press_is_a_context_event_on_the_region_and_never_a_press() {
     let mut r = modifier_host();
     r.input("touch-down", 10.0, 10.0, 2, None);
     let events = r.take_scene_events();
-    assert!(events.iter().any(|e| e.event == "CONTEXT" && e.payload["target"] == "b"), "{events:?}");
-    assert!(events.iter().all(|e| e.event != "DOWN"), "a right press is not a press: {events:?}");
+    assert!(
+        events
+            .iter()
+            .any(|e| e.event == "CONTEXT" && e.payload["target"] == "b"),
+        "{events:?}"
+    );
+    assert!(
+        events.iter().all(|e| e.event != "DOWN"),
+        "a right press is not a press: {events:?}"
+    );
     r.input("touch-up", 10.0, 10.0, 2, None);
-    assert!(r.take_scene_events().iter().all(|e| e.event != "UP"), "nor is its release a release");
+    assert!(
+        r.take_scene_events().iter().all(|e| e.event != "UP"),
+        "nor is its release a release"
+    );
 }
 
 #[test]
@@ -4947,7 +5513,10 @@ fn a_double_tap_on_a_region_is_its_declared_double_event() {
     r.set_modifiers(true, false, false, false);
     r.input("double-tap", 10.0, 10.0, 0, None);
     let events = r.take_scene_events();
-    let double = events.iter().find(|e| e.event == "DOUBLE").expect("a double on the region");
+    let double = events
+        .iter()
+        .find(|e| e.event == "DOUBLE")
+        .expect("a double on the region");
     assert_eq!(double.payload["target"], serde_json::json!("node"));
     assert_eq!(double.payload["shift"], serde_json::json!(true));
 }
@@ -4983,8 +5552,14 @@ fn a_press_on_a_region_that_declared_hit_text_carries_that_text() {
     let mut r = hit_text_host(Some("Learn Python for data work"));
     r.input("touch-down", 10.0, 10.0, 0, None);
     let events = r.take_scene_events();
-    let down = events.iter().find(|e| e.event == "DOWN").expect("a press on the region");
-    assert_eq!(down.payload["text"], serde_json::json!("Learn Python for data work"));
+    let down = events
+        .iter()
+        .find(|e| e.event == "DOWN")
+        .expect("a press on the region");
+    assert_eq!(
+        down.payload["text"],
+        serde_json::json!("Learn Python for data work")
+    );
 }
 
 #[test]
@@ -4992,7 +5567,10 @@ fn control_a_press_on_a_region_without_hit_text_carries_no_text() {
     let mut r = hit_text_host(None);
     r.input("touch-down", 10.0, 10.0, 0, None);
     let events = r.take_scene_events();
-    let down = events.iter().find(|e| e.event == "DOWN").expect("a press on the region");
+    let down = events
+        .iter()
+        .find(|e| e.event == "DOWN")
+        .expect("a press on the region");
     assert!(down.payload.get("text").is_none());
 }
 
@@ -5000,7 +5578,9 @@ fn control_a_press_on_a_region_without_hit_text_carries_no_text() {
 fn a_kept_frame_draws_as_a_fresh_frame_across_clocks_and_a_new_scene() {
     let mut host = SceneHost::new();
     host.set_scene(pulse_scene()).unwrap();
-    let drawn = |host: &SceneHost| serde_json::to_value(host.with_frame_packet(|p| p.clone()).unwrap()).unwrap();
+    let drawn = |host: &SceneHost| {
+        serde_json::to_value(host.with_frame_packet(|p| p.clone()).unwrap()).unwrap()
+    };
     let fresh = |host: &SceneHost| serde_json::to_value(host.frame_packet().unwrap()).unwrap();
     let mut seen = Vec::new();
     for t in [0.0, 300.0, 900.0, 1700.0, 4100.0, 250.0] {
@@ -5008,7 +5588,10 @@ fn a_kept_frame_draws_as_a_fresh_frame_across_clocks_and_a_new_scene() {
         assert_eq!(drawn(&host), fresh(&host), "at {t} ms");
         seen.push(drawn(&host));
     }
-    assert_ne!(seen[0], seen[2], "control: the kept frame moves with the clock");
+    assert_ne!(
+        seen[0], seen[2],
+        "control: the kept frame moves with the clock"
+    );
     host.set_scene(serde_json::json!({
         "type": "canvas", "mode": "2d", "projection": "free", "scale": 1,
         "drawables": [{"type": "draw-shape", "shape": "rect", "id": "a", "anchor": "top-left",
@@ -5022,7 +5605,11 @@ fn a_kept_frame_draws_as_a_fresh_frame_across_clocks_and_a_new_scene() {
         host.set_epoch_clock(epoch);
         assert_eq!(drawn(&host), fresh(&host), "a new scene, at epoch {epoch}");
     }
-    assert_ne!(drawn(&host), seen[seen.len() - 1], "control: the new scene is drawn, not the kept one");
+    assert_ne!(
+        drawn(&host),
+        seen[seen.len() - 1],
+        "control: the new scene is drawn, not the kept one"
+    );
     host.set_scene(serde_json::json!({
         "type": "canvas", "mode": "2d", "projection": "free", "scale": 1,
         "drawables": [{"type": "draw-text", "text": "hi", "color": "#000000", "font": "12px sans-serif",
@@ -5035,7 +5622,11 @@ fn a_kept_frame_draws_as_a_fresh_frame_across_clocks_and_a_new_scene() {
     .unwrap();
     for epoch in [5200.0, 5700.0, 6500.0, 8000.0, 9000.0] {
         host.set_epoch_clock(epoch);
-        assert_eq!(drawn(&host), fresh(&host), "a timed scene, at epoch {epoch}");
+        assert_eq!(
+            drawn(&host),
+            fresh(&host),
+            "a timed scene, at epoch {epoch}"
+        );
     }
     let mut page = SceneHost::new();
     page.set_viewport(200, 100);
@@ -5049,10 +5640,15 @@ fn a_kept_frame_draws_as_a_fresh_frame_across_clocks_and_a_new_scene() {
     }))
     .unwrap();
     for _ in 0..2 {
-        assert_eq!(drawn(&page), fresh(&page), "a page that scrolls keeps the commands near its view");
+        assert_eq!(
+            drawn(&page),
+            fresh(&page),
+            "a page that scrolls keeps the commands near its view"
+        );
     }
     assert!(
-        page.frame_packet().unwrap().draw_commands.len() < page.whole_frame_packet().unwrap().draw_commands.len(),
+        page.frame_packet().unwrap().draw_commands.len()
+            < page.whole_frame_packet().unwrap().draw_commands.len(),
         "control: the far command is cut"
     );
 }
@@ -5217,7 +5813,10 @@ fn an_unchanged_drawable_replayed_from_the_cache_still_counts_its_image() {
     r.take_scene_events();
     node["drawables"][1] = asset_sprite("b", ASSET_PNG);
     r.set_scene(node).unwrap();
-    assert!(r.memory.drawables.reused >= 1, "`a` was replayed, not walked");
+    assert!(
+        r.memory.drawables.reused >= 1,
+        "`a` was replayed, not walked"
+    );
     assert_eq!(
         r.take_scene_events()
             .into_iter()
@@ -5238,7 +5837,9 @@ fn control_a_scene_without_an_assets_event_reports_no_images() {
 #[test]
 fn a_wall_clock_epoch_steps_a_sheet_sprite_in_the_host() {
     let _assets = hold_assets();
-    let Ok(mut canvas) = Canvas::new_headless() else { return };
+    let Ok(mut canvas) = Canvas::new_headless() else {
+        return;
+    };
     canvas.set_motion(true);
     canvas.set_viewport(32, 32);
     canvas
@@ -5261,10 +5862,13 @@ fn a_wall_clock_epoch_steps_a_sheet_sprite_in_the_host() {
     let src_x = |canvas: &mut Canvas, epoch: f64| {
         canvas.set_epoch_clock(epoch);
         let packet = canvas.frame_packet().unwrap();
-        let x = packet.draw_commands.iter().find_map(|command| match command {
-            DrawCommand::Sprite { src, .. } => Some(src.x),
-            _ => None,
-        });
+        let x = packet
+            .draw_commands
+            .iter()
+            .find_map(|command| match command {
+                DrawCommand::Sprite { src, .. } => Some(src.x),
+                _ => None,
+            });
         (x, canvas.wants_frames())
     };
     assert_eq!(src_x(&mut canvas, 1_797_000_000_300.0), (Some(0.0), true));
@@ -5299,7 +5903,9 @@ fn sprite_src_x(commands: &[DrawCommand]) -> Option<f32> {
 fn a_kept_scene_plays_a_sheet_sprite_animation() {
     let _assets = hold_assets();
     use orbital_core_base::value::Value as K;
-    let Ok(mut canvas) = Canvas::new_headless() else { return };
+    let Ok(mut canvas) = Canvas::new_headless() else {
+        return;
+    };
     canvas.set_motion(true);
     canvas.set_viewport(32, 32);
     let node = serde_json::json!({
@@ -5347,7 +5953,9 @@ fn a_kept_scene_plays_a_sheet_sprite_animation() {
 #[test]
 fn a_lone_sprite_epoch_animation_plays_through_the_host_frame() {
     let _assets = hold_assets();
-    let Ok(mut canvas) = Canvas::new_headless() else { return };
+    let Ok(mut canvas) = Canvas::new_headless() else {
+        return;
+    };
     canvas.set_motion(true);
     canvas.set_viewport(32, 32);
     canvas
@@ -5382,7 +5990,9 @@ fn a_lone_sprite_epoch_animation_plays_through_the_host_frame() {
 #[test]
 fn a_clipped_sheet_sprite_animation_survives_the_scroll_frames_view_cut() {
     let _assets = hold_assets();
-    let Ok(mut canvas) = Canvas::new_headless() else { return };
+    let Ok(mut canvas) = Canvas::new_headless() else {
+        return;
+    };
     canvas.set_motion(true);
     canvas.set_viewport(32, 32);
     canvas
@@ -5414,7 +6024,9 @@ fn a_clipped_sheet_sprite_animation_survives_the_scroll_frames_view_cut() {
     canvas.settle_assets(std::time::Duration::from_secs(2));
     let shown = |canvas: &mut Canvas, epoch: f64| {
         canvas.set_epoch_clock(epoch);
-        canvas.with_frame_packet(|packet| sprite_src_x(&packet.draw_commands)).flatten()
+        canvas
+            .with_frame_packet(|packet| sprite_src_x(&packet.draw_commands))
+            .flatten()
     };
     assert_eq!(shown(&mut canvas, 1_797_000_000_300.0), Some(0.0));
     assert_eq!(shown(&mut canvas, 1_797_000_000_600.0), Some(16.0));
@@ -5535,7 +6147,8 @@ fn the_rigged_guard_plays_every_clip_a_new_pose_each_frame() {
     }
 }
 
-const SHADE_FILL: &str = "fn shade(px: Pixel) -> vec4<f32> { return vec4<f32>(0.2, 0.4, 0.1, 1.0); }";
+const SHADE_FILL: &str =
+    "fn shade(px: Pixel) -> vec4<f32> { return vec4<f32>(0.2, 0.4, 0.1, 1.0); }";
 
 fn terrain_fx_scene(material: Option<bool>, with_fx: bool, start: i64) -> String {
     let origins = serde_json::json!({
@@ -5543,8 +6156,10 @@ fn terrain_fx_scene(material: Option<bool>, with_fx: bool, start: i64) -> String
         "stage": {"x": 0, "y": 0, "scale": 1, "origin": "page"},
         "board:space": {"x": 640, "y": 136.1, "scale": 111.1, "origin": "stage", "clip": {"x": 0, "y": 0, "width": 1280, "height": 600}}
     });
-    let mut items = vec![serde_json::json!({"type": "draw-group", "id": "terrain:cells", "position": {"x": 0, "y": 0}, "target": {"id": "terrain:cells", "width": 8, "height": 8},
-        "items": [{"type": "draw-shape", "id": "terrain:cell", "shape": "rect", "anchor": "top-left", "position": {"x": 0, "y": 0}, "width": 8, "height": 8, "fill": "#8a6a2c"}]})];
+    let mut items = vec![
+        serde_json::json!({"type": "draw-group", "id": "terrain:cells", "position": {"x": 0, "y": 0}, "target": {"id": "terrain:cells", "width": 8, "height": 8},
+        "items": [{"type": "draw-shape", "id": "terrain:cell", "shape": "rect", "anchor": "top-left", "position": {"x": 0, "y": 0}, "width": 8, "height": 8, "fill": "#8a6a2c"}]}),
+    ];
     if let Some(live) = material {
         items.push(serde_json::json!({"type": "draw-shape", "id": "terrain:0:0:0", "shape": "rect", "anchor": "top-left", "position": {"x": -4.4, "y": -0.275, "z": 4},
             "width": 8.8, "height": 4.4, "fill": "#000000",
@@ -5567,19 +6182,29 @@ fn second_frame_len(material: Option<bool>, with_fx: bool) -> usize {
     let _assets = hold_assets();
     let start = 1_797_810_746_322_i64;
     let mut r = SceneHost::new();
-    r.set_scene_text(&terrain_fx_scene(material, with_fx, start)).unwrap();
+    r.set_scene_text(&terrain_fx_scene(material, with_fx, start))
+        .unwrap();
     r.set_epoch_clock(start as f64 - 5000.0);
     r.frame_packet().expect("frame 1");
     r.set_epoch_clock(start as f64 + 100.0);
-    serde_json::to_string(&r.frame_packet().expect("frame 2").draw_commands).unwrap().len()
+    serde_json::to_string(&r.frame_packet().expect("frame 2").draw_commands)
+        .unwrap()
+        .len()
 }
 
 #[test]
 fn fx_after_a_live_material_with_a_target_in_one_origin_still_draws() {
-    for (name, material) in [("live material", Some(true)), ("control: no material", None), ("control: static material", Some(false))] {
+    for (name, material) in [
+        ("live material", Some(true)),
+        ("control: no material", None),
+        ("control: static material", Some(false)),
+    ] {
         let with = second_frame_len(material, true);
         let without = second_frame_len(material, false);
-        assert!(with > without, "{name}: frame 2 holds the particles: {with} commands text with fx, {without} without");
+        assert!(
+            with > without,
+            "{name}: frame 2 holds the particles: {with} commands text with fx, {without} without"
+        );
     }
 }
 
@@ -5589,13 +6214,18 @@ fn fx_after_a_live_material_with_a_target_paints_on_the_kept_frame_path_too() {
     let start = 1_797_810_746_322_i64;
     let len = |fx: bool| {
         let mut r = SceneHost::new();
-        r.set_scene_text(&terrain_fx_scene(Some(true), fx, start)).unwrap();
+        r.set_scene_text(&terrain_fx_scene(Some(true), fx, start))
+            .unwrap();
         r.set_epoch_clock(start as f64 - 5000.0);
         r.with_frame_packet(|_| ()).expect("frame 1");
         r.set_epoch_clock(start as f64 + 100.0);
-        r.with_frame_packet(|p| serde_json::to_string(&p.draw_commands).unwrap().len()).expect("frame 2")
+        r.with_frame_packet(|p| serde_json::to_string(&p.draw_commands).unwrap().len())
+            .expect("frame 2")
     };
-    assert!(len(true) > len(false), "the kept frame path shows the particles");
+    assert!(
+        len(true) > len(false),
+        "the kept frame path shows the particles"
+    );
 }
 
 #[test]
@@ -5605,11 +6235,23 @@ fn a_held_material_scene_maps_its_emitters_at_the_frame_epoch() {
     let start = 1_700_000_000_000u64;
     let scene = |wgsl: &str, with_emitter: bool| {
         let emitter = r##"{"type":"draw-emitter","id":"fx:1","position":{"x":1,"y":1,"z":7},"burst":10,"gravity":0,"lifetime":0.45,"over":{"opacity":[1,1,0],"scale":[1,0.4]},"rate":0,"seed":8,"speed":[1.2,2.4],"spread":[0,6.2832],"startMs":START,"template":[{"type":"draw-shape","id":"fx:1:dot","shape":"ellipse","anchor":"center","position":{"x":0,"y":0},"radiusX":0.3,"radiusY":0.03,"fill":"#ff8a2b"}]}"##.replace("START", &start.to_string());
-        let shape = format!(r##"{{"type":"draw-shape","id":"m","shape":"rect","anchor":"top-left","position":{{"x":0,"y":0}},"width":10,"height":10,"fill":"#00000000","material":{{"wgsl":{wgsl},"params":[],"live":false}}}}"##);
-        let items = if with_emitter { format!("{shape},{emitter}") } else { shape };
-        format!(r#"{{"type":"canvas","mode":"2d","projection":"free","scale":1.0,"drawables":[{items}]}}"#)
+        let shape = format!(
+            r##"{{"type":"draw-shape","id":"m","shape":"rect","anchor":"top-left","position":{{"x":0,"y":0}},"width":10,"height":10,"fill":"#00000000","material":{{"wgsl":{wgsl},"params":[],"live":false}}}}"##
+        );
+        let items = if with_emitter {
+            format!("{shape},{emitter}")
+        } else {
+            shape
+        };
+        format!(
+            r#"{{"type":"canvas","mode":"2d","projection":"free","scale":1.0,"drawables":[{items}]}}"#
+        )
     };
-    let commands = |r: &SceneHost| serde_json::to_string(&r.frame_packet().expect("a frame").draw_commands).unwrap().len();
+    let commands = |r: &SceneHost| {
+        serde_json::to_string(&r.frame_packet().expect("a frame").draw_commands)
+            .unwrap()
+            .len()
+    };
     let at = start as f64 + 100.0;
 
     let mut inline = SceneHost::new();
@@ -5618,12 +6260,20 @@ fn a_held_material_scene_maps_its_emitters_at_the_frame_epoch() {
     let mut bare = SceneHost::new();
     bare.set_scene_text(&scene(&quoted, false)).unwrap();
     bare.set_epoch_clock(at);
-    assert!(commands(&inline) > commands(&bare), "control: inline WGSL paints the particles at startMs + 100 ms");
+    assert!(
+        commands(&inline) > commands(&bare),
+        "control: inline WGSL paints the particles at startMs + 100 ms"
+    );
 
     let mut held = SceneHost::new();
-    held.set_scene_text(&scene(&format!(r#"{{"$held":7,"value":{quoted}}}"#), true)).unwrap();
+    held.set_scene_text(&scene(&format!(r#"{{"$held":7,"value":{quoted}}}"#), true))
+        .unwrap();
     held.set_epoch_clock(at);
-    assert_eq!(commands(&held), commands(&inline), "a held material scene paints the particles as the inline one does");
+    assert_eq!(
+        commands(&held),
+        commands(&inline),
+        "a held material scene paints the particles as the inline one does"
+    );
 }
 
 /// One page 3D scene that a material plays on the clock, its camera at `x` and gliding, its walker at `walker` and
@@ -5678,23 +6328,55 @@ fn a_gliding_camera_alone_moves_what_is_drawn_and_picked_without_mapping_the_pag
     let mut r = glide_host(true);
     let first = drawn_scene(&r).camera;
     r.set_scene(gliding_scene(4.0, 3.0, true)).unwrap();
-    assert_eq!(drawn_scene(&r).camera, first, "the glide starts where the camera is shown");
+    assert_eq!(
+        drawn_scene(&r).camera,
+        first,
+        "the glide starts where the camera is shown"
+    );
     let mapped = r.packet_generation;
     tick(&mut r, 100.0);
     let half = drawn_scene(&r);
-    assert!((half.camera.eye[0] - first.eye[0] - 2.0).abs() < 1e-4, "half way: {:?}", half.camera);
+    assert!(
+        (half.camera.eye[0] - first.eye[0] - 2.0).abs() < 1e-4,
+        "half way: {:?}",
+        half.camera
+    );
     assert!((half.camera.target[0] - first.target[0] - 2.0).abs() < 1e-4);
-    assert_eq!(half.meshes.len(), 2, "the scene around the camera is still drawn");
+    assert_eq!(
+        half.meshes.len(),
+        2,
+        "the scene around the camera is still drawn"
+    );
     let picked = |r: &SceneHost| {
-        let region = r.pointer_regions.iter().find(|region| region.id == "field").expect("the scene takes a hit");
-        super::pointer::scene_pick(region, 200.0, 290.0).unwrap().ground.unwrap()[0]
+        let region = r
+            .pointer_regions
+            .iter()
+            .find(|region| region.id == "field")
+            .expect("the scene takes a hit");
+        super::pointer::scene_pick(region, 200.0, 290.0)
+            .unwrap()
+            .ground
+            .unwrap()[0]
     };
     let ground = picked(&r);
-    assert!((ground - 2.0).abs() < 1e-3, "a pick reads the camera on screen: {ground}");
-    assert_eq!(r.packet_generation, mapped, "a camera on its way maps nothing");
+    assert!(
+        (ground - 2.0).abs() < 1e-3,
+        "a pick reads the camera on screen: {ground}"
+    );
+    assert_eq!(
+        r.packet_generation, mapped,
+        "a camera on its way maps nothing"
+    );
     tick(&mut r, 250.0);
-    assert!((drawn_scene(&r).camera.eye[0] - first.eye[0] - 4.0).abs() < 1e-4, "it arrives");
-    assert_eq!(r.packet_generation, mapped + 1, "at rest the page is mapped once more");
+    assert!(
+        (drawn_scene(&r).camera.eye[0] - first.eye[0] - 4.0).abs() < 1e-4,
+        "it arrives"
+    );
+    assert_eq!(
+        r.packet_generation,
+        mapped + 1,
+        "at rest the page is mapped once more"
+    );
     assert!((picked(&r) - 4.0).abs() < 1e-3);
 }
 
@@ -5703,7 +6385,10 @@ fn control_a_glide_of_more_than_a_live_scenes_camera_maps_the_page() {
     let _assets = hold_assets();
     // a figure moves with the camera
     let mut r = glide_host(true);
-    let (eye, walker) = (drawn_scene(&r).camera.eye[0], drawn_scene(&r).meshes[1].transform[12]);
+    let (eye, walker) = (
+        drawn_scene(&r).camera.eye[0],
+        drawn_scene(&r).meshes[1].transform[12],
+    );
     r.set_scene(gliding_scene(4.0, 5.0, true)).unwrap();
     let mapped = r.packet_generation;
     tick(&mut r, 100.0);
@@ -5728,4 +6413,93 @@ fn control_a_glide_of_more_than_a_live_scenes_camera_maps_the_page() {
     tick(&mut off, 100.0);
     off.set_motion(false);
     assert!((drawn_scene(&off).camera.eye[0] - eye - 4.0).abs() < 1e-4);
+}
+
+fn hover_renderer(on_hover: bool) -> Canvas {
+    let mut scene = serde_json::json!({
+        "type": "learning-canvas", "width": 600, "height": 400, "backgroundColor": "", "interactive": true,
+        "shapes": [{"type": "circle", "id": "dot", "x": 300, "y": 200, "radius": 20}]
+    });
+    if on_hover {
+        scene["onShapeHover"] = serde_json::json!("PART_HOVER");
+    }
+    let mut r = Canvas::new_headless().unwrap();
+    r.set_viewport(600, 400);
+    r.set_scene(scene).unwrap();
+    r
+}
+
+#[test]
+fn a_resting_pointer_over_a_shape_sends_its_hover_once() {
+    let mut r = hover_renderer(true);
+    r.input("hover", 300.0, 200.0, 0, None);
+    let first = r.take_scene_events();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].event, "PART_HOVER");
+    assert_eq!(first[0].payload["id"], serde_json::json!("dot"));
+    r.input("hover", 305.0, 202.0, 0, None);
+    assert!(
+        r.take_scene_events().is_empty(),
+        "moving within the shape sends nothing more"
+    );
+    r.input("hover", 20.0, 20.0, 0, None);
+    r.take_scene_events();
+    r.input("hover", 300.0, 200.0, 0, None);
+    assert_eq!(r.take_scene_events().len(), 1, "coming back sends it again");
+}
+
+#[test]
+fn moving_off_a_shape_sends_its_hover_with_no_part_so_a_note_clears() {
+    let mut r = hover_renderer(true);
+    r.input("hover", 300.0, 200.0, 0, None);
+    r.take_scene_events();
+    r.input("hover", 20.0, 20.0, 0, None);
+    let off = r.take_scene_events();
+    assert_eq!(off.len(), 1, "moving to empty space says the part was left");
+    assert_eq!(off[0].event, "PART_HOVER");
+    assert_eq!(off[0].payload, serde_json::json!({}));
+    r.input("hover", 300.0, 200.0, 0, None);
+    r.take_scene_events();
+    r.input("leave", 0.0, 0.0, 0, None);
+    let out = r.take_scene_events();
+    assert_eq!(out.len(), 1, "leaving the canvas from a shape says so too");
+    assert_eq!(out[0].payload, serde_json::json!({}));
+    r.input("leave", 0.0, 0.0, 0, None);
+    assert!(
+        r.take_scene_events().is_empty(),
+        "control: leaving again from nothing sends nothing"
+    );
+}
+
+#[test]
+fn a_redrawn_scene_keeps_the_hovered_shape_so_moving_off_still_clears_it() {
+    let mut r = hover_renderer(true);
+    r.input("hover", 300.0, 200.0, 0, None);
+    r.take_scene_events();
+    let again = serde_json::json!({
+        "type": "learning-canvas", "width": 600, "height": 400, "backgroundColor": "", "interactive": true,
+        "onShapeHover": "PART_HOVER",
+        "shapes": [{"type": "circle", "id": "dot", "x": 300, "y": 200, "radius": 20, "lineWidth": 4}]
+    });
+    r.set_scene(again).unwrap();
+    r.input("hover", 305.0, 202.0, 0, None);
+    assert!(
+        r.take_scene_events().is_empty(),
+        "the redraw that lit the dot does not make it hovered anew"
+    );
+    r.input("hover", 20.0, 20.0, 0, None);
+    let off = r.take_scene_events();
+    assert_eq!(
+        off.len(),
+        1,
+        "moving off after the redraw still says the part was left"
+    );
+    assert_eq!(off[0].payload, serde_json::json!({}));
+}
+
+#[test]
+fn control_without_on_shape_hover_a_resting_pointer_sends_nothing() {
+    let mut r = hover_renderer(false);
+    r.input("hover", 300.0, 200.0, 0, None);
+    assert!(r.take_scene_events().is_empty());
 }

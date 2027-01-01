@@ -235,6 +235,9 @@ pub fn map(props: &Value, viewport: Option<(f32, f32)>) -> Result<MappedScene, C
     };
     if !select_emits(None).is_empty() {
         pen.hits.push(Hit {
+            segments: Vec::new(),
+            hovers: Vec::new(),
+            unhovers: Vec::new(),
             rect: Rect {
                 x: pen.xf.ox,
                 y: pen.xf.oy,
@@ -365,7 +368,13 @@ pub fn map(props: &Value, viewport: Option<(f32, f32)>) -> Result<MappedScene, C
         } else {
             Vec::new()
         };
-        pen.hits.push(Hit { rect, emits });
+        pen.hits.push(Hit {
+            rect,
+            emits,
+            segments: Vec::new(),
+            hovers: Vec::new(),
+            unhovers: Vec::new(),
+        });
         if editable && (move_event.is_some() || on_move.is_some()) {
             drags.push(Drag {
                 rect,
@@ -402,14 +411,14 @@ fn badge(pen: &mut Pen, status: Status, right: f32, top: f32) {
     } else {
         tint(tone, 10.0)
     };
-    let badge = Rect { x, y: top, w: bw, h: bh };
+    let badge = Rect {
+        x,
+        y: top,
+        w: bw,
+        h: bh,
+    };
     pen.rrect(badge, bh / 2.0, Some(ground), None);
-    pen.rrect(
-        badge,
-        bh / 2.0,
-        Some(base),
-        Some(&Ink::new(tone, 1.0)),
-    );
+    pen.rrect(badge, bh / 2.0, Some(base), Some(&Ink::new(tone, 1.0)));
     pen.text_middle(
         x + bw / 2.0,
         top + bh / 2.0,
