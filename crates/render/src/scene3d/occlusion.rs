@@ -23,6 +23,20 @@ struct Targets {
     even: wgpu::TextureView,
 }
 
+impl Drop for Targets {
+    fn drop(&mut self) {
+        for view in [&self.depth, &self.raw, &self.even] {
+            crate::render_target::retire_view(view);
+        }
+    }
+}
+
+impl Drop for Occlusion {
+    fn drop(&mut self) {
+        crate::render_target::retire_buffer(&self.eye);
+    }
+}
+
 pub struct Occlusion {
     layout: wgpu::BindGroupLayout,
     open: wgpu::RenderPipeline,
@@ -104,6 +118,10 @@ impl Occlusion {
             layout,
             targets: None,
         }
+    }
+
+    pub(super) fn release(&mut self) {
+        self.targets = None;
     }
 
     /// The depth the opaque meshes are drawn into for a view of `width` by `height`.

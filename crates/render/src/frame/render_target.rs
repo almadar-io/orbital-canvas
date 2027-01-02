@@ -80,14 +80,79 @@ impl Entry {
     }
 }
 
+/// A device texture or buffer whose owner let it go. The web backend frees nothing on drop (it waits for the
+/// garbage collector), so every owner hands its handles here and [`destroy_retired`] destroys them.
+enum Retired {
+    Texture(wgpu::Texture),
+    Buffer(wgpu::Buffer),
+}
+
+struct RetiredList(Vec<Retired>);
+
+// Only reached when a thread ends with handles no renderer swept. wgpu's own thread state may already be gone then,
+// and dropping a handle without it aborts the process.
+impl Drop for RetiredList {
+    fn drop(&mut self) {
+        self.0.drain(..).for_each(std::mem::forget);
+    }
+}
+
+thread_local! {
+    // One list for the thread: a picture is built and sent inside one synchronous call, so when the next one
+    // begins (on this canvas or another) nothing unsent still names what is here.
+    static RETIRED: std::cell::RefCell<RetiredList> = const { std::cell::RefCell::new(RetiredList(Vec::new())) };
+}
+
+fn retire(handle: Retired) {
+    // a thread that is ending has no list left; its handles drop with it
+    let _ = RETIRED.try_with(|list| list.borrow_mut().0.push(handle));
+}
+
+pub(crate) fn retire_texture(texture: &wgpu::Texture) {
+    retire(Retired::Texture(texture.clone()));
+}
+
+pub(crate) fn retire_view(view: &wgpu::TextureView) {
+    retire_texture(view.texture());
+}
+
+pub(crate) fn retire_buffer(buffer: &wgpu::Buffer) {
+    retire(Retired::Buffer(buffer.clone()));
+}
+
+/// Call only where every picture built so far has been sent: before a new one, or when a renderer is gone.
+pub(crate) fn destroy_retired() {
+    let _ = RETIRED.try_with(|list| {
+        for handle in list.borrow_mut().0.drain(..) {
+            match handle {
+                Retired::Texture(texture) => texture.destroy(),
+                Retired::Buffer(buffer) => buffer.destroy(),
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn retired_len() -> usize {
+    RETIRED.with(|list| list.borrow().0.len())
+}
+
+/// The last field of a renderer: destroys what the fields before it retired as they dropped.
+#[derive(Default)]
+pub(crate) struct Sweep;
+
+impl Drop for Sweep {
+    fn drop(&mut self) {
+        destroy_retired();
+    }
+}
+
 /// The targets of one renderer: two textures each, so a reader that resolves before its writer keeps last frame's.
 #[derive(Default)]
 pub(crate) struct TargetStore {
     entries: HashMap<String, Entry>,
     frame: u64,
     serial: u64,
-    /// Textures a resize replaced, destroyed when the next frame begins (this one may still draw them).
-    retired: Vec<wgpu::Texture>,
     /// Textures made so far.
     created: u64,
 }
@@ -97,9 +162,7 @@ impl TargetStore {
     pub(crate) fn begin_frame(&mut self) {
         self.frame += 1;
         let frame = self.frame;
-        for texture in self.retired.drain(..) {
-            texture.destroy();
-        }
+        destroy_retired();
         self.entries.retain(|_, e| {
             let kept = e.painted_frame + 1 >= frame;
             if !kept {
@@ -165,7 +228,7 @@ impl TargetStore {
                 self.serial += 1;
                 self.created += 1;
                 if let Some(old) = stale {
-                    self.retired.push(old.texture);
+                    retire_texture(&old.texture);
                 }
                 let texture = device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("render target"),
@@ -220,7 +283,6 @@ impl TargetStore {
 // The web backend frees nothing on drop.
 impl Drop for TargetStore {
     fn drop(&mut self) {
-        self.retired.iter().for_each(wgpu::Texture::destroy);
         self.entries
             .values()
             .flat_map(Entry::textures)

@@ -747,3 +747,76 @@ fn a_mapped_outline_shows_a_rim_around_its_mesh_and_control_none_without_it() {
         "control: no outline, no rim"
     );
 }
+
+/// A textured quad under a shadowing sun: a map, a mesh, targets and a shadow map.
+fn textured(url: &str) -> Scene3D {
+    let image = image::RgbaImage::from_pixel(2, 2, image::Rgba([200, 40, 40, 255]));
+    orbital_canvas_paint::asset::register_asset(url, png(&image).into(), Some("image/png"));
+    let quad = orbital_canvas_base::scene3d::tessellate::quad(4.0, 4.0, [0.0, 0.0, 1.0, 1.0]).unwrap();
+    let material = Material {
+        map: Some(url.into()),
+        ..flat_white(Flat::default())
+    };
+    let mut s = scene(vec![instance(quad, Mat4::IDENTITY, material)], sun(true), true);
+    s.camera = camera([0.0, 0.0, 8.0], [0.0, 0.0, 0.0]);
+    s
+}
+
+fn pictures_without_a_scene(r: &mut Renderer3D) {
+    (0..=super::render::KEEP_PICTURES).for_each(|_| r.next_picture());
+}
+
+#[test]
+fn pictures_without_the_scene_let_its_textures_go_and_it_draws_the_same_when_it_returns() {
+    let Some(mut r) = renderer() else { return };
+    let s = textured("test://scene3d/release.png");
+    let first = draw(&mut r, &s, 4);
+    let held = r.held();
+    assert!(held >= 4, "control: a map, a mesh, targets and a shadow map, got {held}");
+    (0..super::render::KEEP_PICTURES).for_each(|_| r.next_picture());
+    assert_eq!(r.held(), held, "control: still kept at the limit");
+    r.next_picture();
+    assert_eq!(r.held(), 0);
+    assert!(crate::render_target::retired_len() > 0);
+    crate::render_target::destroy_retired();
+    assert_eq!(draw(&mut r, &s, 4), first);
+}
+
+#[test]
+fn one_renderer_letting_go_or_dropping_leaves_the_other_on_the_device_its_textures() {
+    let (Some(mut a), Some(mut b)) = (renderer(), renderer()) else { return };
+    let s = textured("test://scene3d/two.png");
+    let first = draw(&mut a, &s, 4);
+    assert_eq!(draw(&mut b, &s, 4), first);
+    pictures_without_a_scene(&mut a);
+    crate::render_target::destroy_retired();
+    assert_eq!(draw(&mut b, &s, 4), first);
+    drop(a);
+    assert_eq!(crate::render_target::retired_len(), 0, "teardown destroys what it retired");
+    assert_eq!(draw(&mut b, &s, 4), first);
+}
+
+#[test]
+fn a_new_size_retires_the_old_targets() {
+    let Some(mut r) = renderer() else { return };
+    let s = textured("test://scene3d/resize.png");
+    let shared = crate::device::shared_device().expect("device");
+    let target = |side: u32| {
+        shared.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("scene3d resize target"),
+            size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        })
+    };
+    r.render(&s, &target(64), 4).expect("render");
+    crate::render_target::destroy_retired();
+    r.render(&s, &target(64), 4).expect("render");
+    assert_eq!(crate::render_target::retired_len(), 0, "control: one size retires nothing");
+    r.render(&s, &target(32), 4).expect("render");
+    assert!(crate::render_target::retired_len() >= 2, "the old colour and depth targets");
+}

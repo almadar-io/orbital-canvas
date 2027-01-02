@@ -128,6 +128,8 @@ pub struct SharedDeviceRenderer {
     materials_pending: bool,
     #[cfg(test)]
     vertex_buffers_made: usize,
+    // last: the fields above retire their textures as they drop
+    _sweep: crate::render_target::Sweep,
     /// The working format every pipeline and internal texture uses: the host's format without its sRGB view, since
     /// packet colours are already sRGB-encoded. A frame for an sRGB target is painted here and presented once.
     format: wgpu::TextureFormat,
@@ -250,6 +252,7 @@ impl SharedDeviceRenderer {
             #[cfg(test)]
             vertex_buffers_made: 0,
             scene3d: None,
+            _sweep: Default::default(),
             format,
             present: None,
             present_frame: None,
@@ -492,6 +495,10 @@ impl SharedDeviceRenderer {
             if let Some(glyphs) = self.glyphs.as_mut() {
                 glyphs.begin_frame();
             }
+            if let Some(scene3d) = self.scene3d.as_mut() {
+                scene3d.next_picture();
+            }
+            // also destroys what was retired since the last picture was sent
             self.targets.begin_frame();
             if let Some(sdf) = self.sdf.as_mut() {
                 sdf.begin_frame();
@@ -1154,3 +1161,18 @@ mod sdf_tests;
 
 #[cfg(test)]
 mod layer_tests;
+
+// The device is shared and outlives this renderer: only what it uploaded itself goes.
+impl Drop for SharedDeviceRenderer {
+    fn drop(&mut self) {
+        for sprite in self.sprites.values() {
+            crate::render_target::retire_texture(&sprite.texture);
+        }
+        if let Some(frame) = &self.present_frame {
+            crate::render_target::retire_texture(frame);
+        }
+        if let Some(arena) = &self.vertex_arena {
+            crate::render_target::retire_buffer(arena);
+        }
+    }
+}

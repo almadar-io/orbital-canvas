@@ -45,6 +45,18 @@ fn halton(mut i: u32, base: u32) -> f32 {
     sum
 }
 
+impl Drop for Kept {
+    fn drop(&mut self) {
+        self.pictures.iter().for_each(crate::render_target::retire_view);
+    }
+}
+
+impl Drop for Steady {
+    fn drop(&mut self) {
+        crate::render_target::retire_buffer(&self.uniform);
+    }
+}
+
 impl Steady {
     pub fn new(device: &wgpu::Device) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {

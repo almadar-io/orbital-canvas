@@ -48,6 +48,20 @@ pub fn point_at(grid: &Bounce, i: u32) -> Vec3 {
     }))
 }
 
+impl Drop for Kept {
+    fn drop(&mut self) {
+        for view in [&self.seen, &self.depth, &self.light] {
+            crate::render_target::retire_view(view);
+        }
+    }
+}
+
+impl Drop for Bounced {
+    fn drop(&mut self) {
+        crate::render_target::retire_buffer(&self.ways);
+    }
+}
+
 impl Bounced {
     /// `views` are the six views of a point at the origin.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, views: [Mat4; 6]) -> Self {

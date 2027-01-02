@@ -273,6 +273,18 @@ pub struct Environment {
     pub sampler: wgpu::Sampler,
 }
 
+impl Drop for Environment {
+    fn drop(&mut self) {
+        crate::render_target::retire_texture(&self.texture);
+    }
+}
+
+impl Drop for Slots {
+    fn drop(&mut self) {
+        crate::render_target::retire_buffer(&self.buffer);
+    }
+}
+
 fn uniform_layout_entry(binding: u32, size: usize) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
@@ -400,6 +412,8 @@ impl Environment {
             "scene3d environment ping-pong",
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         );
+        // used by this picture only
+        crate::render_target::retire_texture(&ping_pong);
         let target_view = target.create_view(&Default::default());
         let ping_pong_view = ping_pong.create_view(&Default::default());
         let sampler = linear_clamp(device);
@@ -686,6 +700,8 @@ impl Environment {
             contents: bytemuck::cast_slice(&cube.indices),
             usage: wgpu::BufferUsages::INDEX,
         });
+        crate::render_target::retire_buffer(&vertex_buffer);
+        crate::render_target::retire_buffer(&index_buffer);
         let faces: Vec<FaceUniform> = (0..6)
             .map(|i| FaceUniform {
                 view_proj: face_view_proj(i).to_cols_array_2d(),
@@ -816,6 +832,7 @@ impl Environment {
                 view_formats: &[],
             })
             .create_view(&Default::default());
+        crate::render_target::retire_view(&depth);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("scene3d pmrem scene"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {

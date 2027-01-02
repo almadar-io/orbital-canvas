@@ -43,6 +43,21 @@ struct Targets {
     back: wgpu::Texture,
 }
 
+impl Drop for Targets {
+    fn drop(&mut self) {
+        crate::render_target::retire_view(&self.msaa);
+        crate::render_target::retire_view(&self.depth);
+        crate::render_target::retire_texture(&self.opaque);
+        crate::render_target::retire_texture(&self.back);
+    }
+}
+
+impl Drop for Transmission {
+    fn drop(&mut self) {
+        crate::render_target::retire_view(&self.placeholder);
+    }
+}
+
 pub struct Transmission {
     device: Arc<wgpu::Device>,
     mips: MipmapGenerator,
@@ -110,6 +125,10 @@ impl Transmission {
             b: (b * a) as f64,
             a: a as f64,
         }
+    }
+
+    pub(super) fn release(&mut self) {
+        self.targets = None;
     }
 
     fn ensure(&mut self, width: u32, height: u32) {

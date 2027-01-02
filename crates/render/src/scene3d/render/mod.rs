@@ -15,6 +15,7 @@ use orbital_canvas_base::scene3d::model::{
 };
 use orbital_canvas_base::scene3d::view_projection;
 use orbital_canvas_base::scene3d::SharedMesh;
+use crate::render_target::{destroy_retired, retire_buffer, retire_texture, retire_view};
 use orbital_canvas_base::shaders::{lit_source, surface_source};
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -22,7 +23,10 @@ use std::sync::Arc;
 
 const OBJECT_STRIDE: u64 = 512;
 const MAX_POINTS: usize = 8;
-const KEEP_FRAMES: u64 = 120;
+
+/// Pictures shown without a thing being drawn before it is let go: 10 s of a canvas animating at 60 Hz, so a short
+/// visit to a screen without the scene uploads nothing again.
+pub(crate) const KEEP_PICTURES: u64 = 600;
 
 /// The color, relief and surface pictures of a material and of the layer over it.
 type SurfacePictures = [Option<(String, PictureKind)>; 6];
@@ -370,7 +374,10 @@ pub struct Renderer3D {
     post: Option<PostStack>,
     meshes: HashMap<u64, GpuMesh>,
     targets: Option<Targets>,
+    /// Pictures shown by the renderer that holds this one, with or without a scene.
     clock: u64,
+    /// The picture that last drew a scene.
+    scene_drawn: u64,
     glow: super::glow::GlowPass,
     /// How many meshes the last frame's shadow and lit passes drew.
     #[cfg(test)]
@@ -378,6 +385,8 @@ pub struct Renderer3D {
     /// The meshes of the last picture in the order they were drawn, by their place in the scene.
     #[cfg(test)]
     painted: Vec<usize>,
+    // last: the fields above retire their textures as they drop
+    _sweep: crate::render_target::Sweep,
 }
 
 fn uniform_entry(
@@ -814,6 +823,8 @@ impl Renderer3D {
             meshes: HashMap::new(),
             targets: None,
             clock: 0,
+            scene_drawn: 0,
+            _sweep: Default::default(),
             glow,
             #[cfg(test)]
             drawn: (0, 0),
@@ -1088,6 +1099,9 @@ impl Renderer3D {
         if self.rigid_bends.as_ref().is_some_and(|b| b.size() >= size) {
             return;
         }
+        if let Some(old) = &self.rigid_bends {
+            retire_buffer(old);
+        }
         use wgpu::util::DeviceExt;
         let bend = Bend {
             joints: [0; 4],
@@ -1288,6 +1302,8 @@ impl Renderer3D {
         target: &wgpu::Texture,
         samples: u32,
     ) -> Result<(), Render3DError> {
+        self.next_picture();
+        destroy_retired();
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1296,6 +1312,79 @@ impl Renderer3D {
         self.encode(&mut encoder, scene, target, samples)?;
         self.queue.submit([encoder.finish()]);
         Ok(())
+    }
+
+    /// A picture is being made, with a scene in it or not: lets go of what the last [`KEEP_PICTURES`] pictures did
+    /// not draw. Everything let go comes back from the bytes of its asset.
+    pub fn next_picture(&mut self) {
+        self.clock += 1;
+        let clock = self.clock;
+        let oldest = clock.saturating_sub(KEEP_PICTURES);
+        if let Some(steady) = &mut self.steady {
+            steady.prune(oldest);
+        }
+        if let Some(bounced) = &mut self.bounced {
+            bounced.prune(oldest);
+        }
+        self.meshes
+            .retain(|_, mesh| clock - mesh.last_used <= KEEP_PICTURES);
+        self.maps.retain(|_, entry| {
+            let kept = clock - entry.2 <= KEEP_PICTURES;
+            if !kept {
+                retire_texture(&entry.1);
+            }
+            kept
+        });
+        self.surface_groups
+            .retain(|_, kept| clock - kept.1 <= KEEP_PICTURES);
+        self.given.retain(|_, kept| {
+            let keep = clock - kept.1 <= KEEP_PICTURES;
+            if !keep {
+                retire_buffer(&kept.0);
+            }
+            keep
+        });
+        self.surroundings
+            .retain(|_, kept| clock - kept.1 <= KEEP_PICTURES);
+        if clock - self.scene_drawn > KEEP_PICTURES {
+            self.release_screen();
+        }
+    }
+
+    /// What is as large as the picture or the shadows of a scene, not one thing in it.
+    fn release_screen(&mut self) {
+        self.targets = None;
+        if let Some(map) = self.shadow_map.take() {
+            retire_view(&map);
+        }
+        if let Some(map) = self.lamp_map.take() {
+            retire_view(&map);
+        }
+        self.lamp_frames.drain(..).for_each(|b| retire_buffer(&b));
+        if let Some(lens) = &mut self.lens {
+            lens.release();
+        }
+        if let Some(occlusion) = &mut self.occlusion {
+            occlusion.release();
+        }
+        if let Some(post) = &mut self.post {
+            post.release();
+        }
+        self.transmission.release();
+        self.glow.release();
+    }
+
+    /// How many textures and buffers of scenes are held; the fixed stand-ins and uniforms are not counted.
+    #[cfg(test)]
+    pub(crate) fn held(&self) -> usize {
+        self.maps.len()
+            + self.meshes.len()
+            + self.given.len()
+            + self.surroundings.len()
+            + self.lamp_frames.len()
+            + usize::from(self.targets.is_some())
+            + usize::from(self.shadow_map.is_some())
+            + usize::from(self.lamp_map.is_some())
     }
 
     /// The points of a bounce box that are due each draw the scene in six small pictures, which are then gathered.
@@ -1335,6 +1424,7 @@ impl Renderer3D {
             mapped_at_creation: false,
         });
         self.queue.write_buffer(&frames, 0, &bytes);
+        retire_buffer(&frames);
         let groups = (0..u64::from(due.count) * 6)
             .map(|i| {
                 let one = wgpu::BufferBinding {
@@ -1607,7 +1697,7 @@ impl Renderer3D {
         target: &wgpu::Texture,
         samples: u32,
     ) -> Result<(), Render3DError> {
-        self.clock += 1;
+        self.scene_drawn = self.clock;
         let (width, height, format) = (target.width(), target.height(), target.format());
         let samples = if samples > 1 { 4 } else { 1 };
         if scene.lights.points.len() > MAX_POINTS {
@@ -1768,6 +1858,7 @@ impl Renderer3D {
         let needed = scene.meshes.len().max(1) as u64;
         if needed > self.object_capacity {
             self.object_capacity = needed.next_power_of_two();
+            retire_buffer(&self.object_buffer);
             self.object_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("scene3d objects"),
                 size: OBJECT_STRIDE * self.object_capacity,
@@ -2155,6 +2246,7 @@ impl Renderer3D {
 
         let bones_size = std::mem::size_of_val(&bones[..]) as u64 + BONES_WINDOW;
         if bones_size > self.bones_buffer.size() {
+            retire_buffer(&self.bones_buffer);
             self.bones_buffer = bones_buffer(&self.device, bones_size.next_power_of_two());
         }
         self.queue
@@ -2474,6 +2566,7 @@ impl Renderer3D {
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
+            retire_buffer(&buffer);
             self.sky_group(&buffer, sky, false)
         });
 
@@ -2698,22 +2791,6 @@ impl Renderer3D {
                 vignette,
             )?;
         }
-
-        let clock = self.clock;
-        if let Some(steady) = &mut self.steady {
-            steady.prune(clock.saturating_sub(KEEP_FRAMES));
-        }
-        if let Some(bounced) = &mut self.bounced {
-            bounced.prune(clock.saturating_sub(KEEP_FRAMES));
-        }
-        self.meshes
-            .retain(|_, mesh| clock - mesh.last_used <= KEEP_FRAMES);
-        self.maps.retain(|_, entry| clock - entry.2 <= KEEP_FRAMES);
-        self.surface_groups
-            .retain(|_, kept| clock - kept.1 <= KEEP_FRAMES);
-        self.given.retain(|_, kept| clock - kept.1 <= KEEP_FRAMES);
-        self.surroundings
-            .retain(|_, kept| clock - kept.1 <= KEEP_FRAMES);
         Ok(())
     }
 
@@ -2905,6 +2982,9 @@ fn kept_depth(
     {
         return view.clone();
     }
+    if let Some(old) = kept.as_ref() {
+        retire_view(old);
+    }
     let view = depth_texture(device, width, height, 1, true, label);
     *kept = Some(view.clone());
     view
@@ -2985,3 +3065,47 @@ fn map_bind_group(
 
 #[cfg(test)]
 mod integration_tests;
+
+impl Drop for GpuMesh {
+    fn drop(&mut self) {
+        retire_buffer(&self.vertices);
+        retire_buffer(&self.indices);
+        if let Some(bends) = &self.bends {
+            retire_buffer(bends);
+        }
+    }
+}
+
+impl Drop for Targets {
+    fn drop(&mut self) {
+        if let Some(color) = &self.color {
+            retire_view(color);
+        }
+        retire_view(&self.depth);
+    }
+}
+
+// The fields that are not their own owner: maps, places and the buffers this renderer made for itself.
+impl Drop for Renderer3D {
+    fn drop(&mut self) {
+        self.release_screen();
+        self.maps.values().for_each(|entry| retire_texture(&entry.1));
+        self.given.values().for_each(|kept| retire_buffer(&kept.0));
+        retire_texture(&self.white);
+        retire_view(&self.placeholder_shadow);
+        for buffer in [
+            &self.bones_buffer,
+            &self.object_buffer,
+            &self.grid_buffer,
+            &self.sky_buffer,
+            &self.frame_buffer,
+            &self.linear_frame_buffer,
+            &self.eye_frame_buffer,
+        ] {
+            retire_buffer(buffer);
+        }
+        if let Some(bends) = &self.rigid_bends {
+            retire_buffer(bends);
+        }
+    }
+}

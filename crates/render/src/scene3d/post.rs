@@ -98,6 +98,22 @@ struct Chain {
     up_groups: Vec<wgpu::BindGroup>,
 }
 
+impl Drop for Chain {
+    fn drop(&mut self) {
+        use crate::render_target::retire_view;
+        retire_view(&self.luminance);
+        self.down.iter().for_each(|level| retire_view(&level.view));
+        self.up.iter().for_each(retire_view);
+    }
+}
+
+impl Drop for PostStack {
+    fn drop(&mut self) {
+        self.release();
+        crate::render_target::retire_buffer(&self.params);
+    }
+}
+
 pub struct PostStack {
     device: Arc<wgpu::Device>,
     queue: Arc<wgpu::Queue>,
@@ -253,6 +269,14 @@ impl PostStack {
         self.format
     }
 
+    /// Lets go of the screen-sized textures; the pipelines stay.
+    pub(super) fn release(&mut self) {
+        self.chain = None;
+        if let Some((_, view)) = self.scene.take() {
+            crate::render_target::retire_view(&view);
+        }
+    }
+
     /// The half-float view the lit pass resolves into for a `width` x `height` frame (kept until the size changes).
     pub fn scene_target(&mut self, width: u32, height: u32) -> wgpu::TextureView {
         let size = (width, height);
@@ -262,7 +286,9 @@ impl PostStack {
             }
         }
         let view = hdr_texture(&self.device, size, "scene3d post scene");
-        self.scene = Some((size, view.clone()));
+        if let Some((_, old)) = self.scene.replace((size, view.clone())) {
+            crate::render_target::retire_view(&old);
+        }
         view
     }
 

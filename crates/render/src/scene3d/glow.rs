@@ -117,6 +117,19 @@ struct Atlas {
     across: wgpu::Texture,
 }
 
+impl Drop for Atlas {
+    fn drop(&mut self) {
+        crate::render_target::retire_texture(&self.result);
+        crate::render_target::retire_texture(&self.across);
+    }
+}
+
+impl Drop for GlowPass {
+    fn drop(&mut self) {
+        crate::render_target::retire_buffer(&self.uniforms);
+    }
+}
+
 /// The coverage and blur pipelines and the atlas they draw into, kept across frames.
 pub struct GlowPass {
     coverage: wgpu::RenderPipeline,
@@ -229,6 +242,10 @@ impl GlowPass {
         }
     }
 
+    pub(super) fn release(&mut self) {
+        self.atlas = None;
+    }
+
     /// Draw each tile's coverage (its mesh's vertex buffer, index buffer and index count, in `tiles` order) and blur
     /// it in place. The returned texture holds every tile's glow in its alpha.
     pub fn encode(
@@ -276,6 +293,7 @@ impl GlowPass {
         let slots = tiles.len() as u64 * 3;
         if slots > self.capacity * 3 {
             self.capacity = (tiles.len() as u64).next_power_of_two();
+            crate::render_target::retire_buffer(&self.uniforms);
             self.uniforms = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("scene3d glow tiles"),
                 size: UNIFORM_STRIDE * self.capacity * 3,

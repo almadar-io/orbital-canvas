@@ -50,6 +50,24 @@ struct Targets {
     taken: Option<(wgpu::TextureView, wgpu::TextureView)>,
 }
 
+impl Drop for Targets {
+    fn drop(&mut self) {
+        for view in [&self.behind, &self.far, &self.air, &self.out] {
+            crate::render_target::retire_view(view);
+        }
+        if let Some((seen, far)) = &self.taken {
+            crate::render_target::retire_view(seen);
+            crate::render_target::retire_view(far);
+        }
+    }
+}
+
+impl Drop for Lens {
+    fn drop(&mut self) {
+        crate::render_target::retire_buffer(&self.uniform);
+    }
+}
+
 pub struct Lens {
     layout: wgpu::BindGroupLayout,
     pipeline_layout: wgpu::PipelineLayout,
@@ -201,6 +219,10 @@ impl Lens {
         })
     }
 
+    pub(super) fn release(&mut self) {
+        self.targets = None;
+    }
+
     /// The depth the scene without its mirrors is drawn into, for a view of `size`.
     pub fn behind(&mut self, device: &wgpu::Device, size: (u32, u32)) -> wgpu::TextureView {
         self.targets(device, size).behind.clone()
@@ -223,9 +245,13 @@ impl Lens {
     pub fn see(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, sight: Sight, post: &PostSettings) {
         if let Some(t) = &mut self.targets {
             let size = (t.size.0.max(1), t.size.1.max(1));
-            t.taken = post.focus.filter(|f| f.blur > 0.0).map(|_| {
-                t.taken.take().unwrap_or_else(|| (texture(device, size, FORMAT), texture(device, size, FAR_FORMAT)))
-            });
+            let held = t.taken.take();
+            if post.focus.is_some_and(|f| f.blur > 0.0) {
+                t.taken = Some(held.unwrap_or_else(|| (texture(device, size, FORMAT), texture(device, size, FAR_FORMAT))));
+            } else if let Some((seen, far)) = held {
+                crate::render_target::retire_view(&seen);
+                crate::render_target::retire_view(&far);
+            }
         }
         let air = post.air;
         let grade = post.grade;
