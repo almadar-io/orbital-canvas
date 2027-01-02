@@ -908,6 +908,30 @@ fn a_model_is_drawn_at_every_place_a_program_gives_it() {
 }
 
 #[test]
+fn a_model_asks_for_all_its_textures_at_once_and_waits_for_the_last() {
+    use orbital_canvas_paint::asset::{record_asked, register_asset};
+    use orbital_canvas_paint::scene3d::gltf::fixtures::{glb, png, rig_material, rig_parts};
+    let url = "test://canvas-scene3d/textured.glb";
+    let mut material = rig_material();
+    material["normalTexture"] = json!({"index": 1});
+    material["pbrMetallicRoughness"]["metallicRoughnessTexture"] = json!({"index": 2});
+    let (mut json, bin) = rig_parts(material);
+    json["textures"] = json!([{"source": 0}, {"source": 1}, {"source": 2}]);
+    json["images"] = json!([{"uri": "textured-c.png"}, {"uri": "textured-n.png"}, {"uri": "textured-s.png"}]);
+    register_model(url, glb(&json, &bin));
+    let maps = ["c", "n", "s"].map(|m| format!("test://canvas-scene3d/textured-{m}.png"));
+    let (first, asked) = record_asked(|| scene(model_sprite(url, json!({}))).unwrap());
+    assert!(first.meshes.is_empty(), "nothing stands before its textures are there");
+    for map in &maps {
+        assert!(asked.contains(map), "{map} waits for another texture: {asked:?}");
+    }
+    for map in &maps {
+        register_asset(map, png().into(), Some("image/png"));
+    }
+    assert_eq!(scene(model_sprite(url, json!({}))).unwrap().meshes.len(), 1);
+}
+
+#[test]
 fn a_3d_sprite_draws_its_model_posed_by_the_named_clip_on_the_canvas_clock() {
     use orbital_canvas_paint::scene3d::gltf::fixtures::{rig, rig_material};
     let url = "test://canvas-scene3d/knight.glb";

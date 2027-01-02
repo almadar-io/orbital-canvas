@@ -333,6 +333,8 @@ impl Walk<'_> {
         };
         // GLTFLoader resolves only once every texture settled; a texture that failed leaves its material unmapped.
         let mut dropped = Vec::new();
+        let mut waiting = false;
+        // every map is asked each pass, so they load side by side
         for map in model.map_urls() {
             if asset::image_info(&map).is_some() {
                 continue;
@@ -341,6 +343,9 @@ impl Walk<'_> {
                 dropped.push(map);
                 continue;
             }
+            waiting = true;
+        }
+        if waiting {
             return Ok(());
         }
         let clip = animation.and_then(|name| model.clip_index(name));
