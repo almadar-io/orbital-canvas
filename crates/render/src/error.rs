@@ -9,6 +9,8 @@ pub enum RendererError {
     NoAdapter,
     #[error("failed to request device: {0}")]
     DeviceRequestFailed(String),
+    #[error("{0}")]
+    Unsupported(String),
     #[error("surface error: {0}")]
     Surface(String),
     #[error("invalid packet: {0}")]

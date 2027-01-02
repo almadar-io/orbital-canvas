@@ -18,7 +18,7 @@ Every open gap this repo owns lives here. This file is the source of truth; the 
   Evidence: latent.
   Validate-preventable: no.
 
-Next code: `G-ORBITAL-GAME-RENDERER-057`
+Next code: `G-ORBITAL-GAME-RENDERER-061`
 
 - **G-ORBITAL-GAME-RENDERER-055** [mechanical] — One model with an emission picture (`emissiveTexture`) or `alphaMode: BLEND` leaves the whole scene empty: `read_material` in `crates/paint/src/scene3d/gltf/mod.rs` answers "not yet drawn by orbital-canvas" and nothing else in the scene is drawn either. Owner: orbital-canvas. Seen 2026-12-30 while a soft glow under a coat was made for Trait Wars; both are ordinary in bought glTF files. Way round: glow as small pieces with an emission colour, soft edges as MASK or painted. Wanted: draw both; until then a refused model is left out with its reason and the rest of the scene stands. Prevention: a render test per material feature of glTF.
   Pillar: none. Severity: medium.
@@ -133,4 +133,27 @@ Next code: `G-ORBITAL-GAME-RENDERER-057`
   Severity: low.
   Root cause: one-off.
   Evidence: observed.
+  Validate-preventable: no.
+- **G-ORBITAL-GAME-RENDERER-057** [mechanical] — A 3D scene with more than eight point lamps draws nothing at all and the person is told nothing: the renderer holds `MAX_POINTS = 8` (`crates/render/src/scene3d/render/mod.rs:24`) and refuses more with "N point lights; a scene holds at most 8" (~1613), but that refusal was not seen in the page, the server log or the e2e report; the scene is painted as the plain background. Owner: orbital-canvas (`crates/render`). Symptom: texts are drawn, every 3D part is missing, no error or warning. Seen 2027-01-02 on `machines-film-today.lolo`, twice, with nine lamps in `RasmContraption.light.lamps`; with three the same scene draws. Reproduction: any `draw-scene` lighting with nine `points`. Fix: state the limit in the `.lolo` declaration of `points` and refuse more there, and show the refusal where the scene is drawn. Prevention rung: (2) orb validate, a std lint on the length of a literal `points` list. Pillar: none.
+  Severity: medium.
+  Root cause: one-off.
+  Evidence: observed.
+  Validate-preventable: yes (`orb validate` rule).
+
+- **G-ORBITAL-GAME-RENDERER-058** [mechanical] — The desktop window's GPU device opens with WebGPU default limits and canvas's own features only, so a program whose `gpu/device-open` states `subgroups`, `shader-f16` or higher limits is refused there with `unsupported` even when the hardware has them (EXEC-GPU-1 as amended 2027-01-02). Owner: orbital-canvas (device sharing), with orbital-shell-rust (`renderers/dioxus/src/game.rs`, which requests the device and registers it into the shared slot). Symptom: the same program runs on another host and is refused on the desktop. Reproduction: by reading; a `[client]` trait on the desktop window whose `gpu/device-open` states `shader-f16`. Prevention rung: (3) verifiers, a host test opening the shared device with a program's stated needs.
+  Pillar: none. Severity: medium.
+  Root cause: one-off.
+  Evidence: latent.
+  Validate-preventable: no.
+
+- **G-ORBITAL-GAME-RENDERER-059** [architectural] — A browser refuses the `gpu/device-open` features `subgroups` and `timestamp-query` even where WebGPU itself exposes them: under wgpu 26 they map to native-only wgpu features (`SUBGROUP`; `TIMESTAMP_QUERY_INSIDE_ENCODERS` beside `TIMESTAMP_QUERY`). Owner: orbital-canvas (`crates/render/src/gpu/names.rs`), with orbital-wasm (the browser host). Reproduction: by reading; open a device in a browser with either feature. Prevention rung: (3) verifiers, a browser check of each declared feature name.
+  Pillar: none. Severity: medium.
+  Root cause: one-off.
+  Evidence: latent.
+  Validate-preventable: no.
+
+- **G-ORBITAL-GAME-RENDERER-060** [mechanical] — `gpu/submit` has no command that resolves a query set: the `timestamp-query` feature, query sets and the `timestamp` command exist, but no resolve-query-set command, so a `.lolo` program can time its GPU kernels only by wall clock. Owner: orbital-canvas (`crates/render/src/gpu/submit.rs`). Reproduction: by reading `parse_command` (`write, compute, render, copy, clear, timestamp, read`). Prevention rung: none (missing command).
+  Pillar: none. Severity: low.
+  Root cause: one-off.
+  Evidence: finding.
   Validate-preventable: no.

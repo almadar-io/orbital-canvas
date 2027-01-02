@@ -6,8 +6,10 @@ use super::{
     arg, as_id, as_u32, as_u64, field, id_value, invalid, list, object, record, required, text,
     unsupported, GpuHost, Object, Pipe, Reply,
 };
+use crate::device::DeviceNeeds;
+use orbital_core_base::gpu::DEVICE_LIMITS;
 use orbital_core_base::os::OsError;
-use orbital_core_base::value::Value;
+use orbital_core_base::value::{Value, ValueMap};
 use std::borrow::Cow;
 use std::num::NonZeroU64;
 
@@ -92,6 +94,33 @@ fn limits_record(limits: &wgpu::Limits) -> Result<Value, OsError> {
     ]))
 }
 
+/// The features and limits a `gpu/device-open` description states.
+pub(super) fn device_needs(desc: &ValueMap) -> Result<DeviceNeeds, OsError> {
+    let mut needs = DeviceNeeds::default();
+    if let Some(requested) = field(desc, "features") {
+        for item in list(requested, "features")?.iter() {
+            let name = text(&item, "feature")?;
+            let (_, features) = FEATURES
+                .iter()
+                .find(|(known, _)| *known == name)
+                .ok_or_else(|| invalid(format!("unknown feature `{name}`")))?;
+            needs.features.push((name.to_string(), features()));
+        }
+    }
+    if let Some(stated) = field(desc, "limits") {
+        for (key, value) in object(stated, "limits")?.iter() {
+            let name = key.as_str();
+            if !DEVICE_LIMITS.contains(&name) {
+                return Err(invalid(format!("unknown limit `{name}`")));
+            }
+            if !value.is_null() {
+                needs.limits.push((name.to_string(), as_u64(value, name)?));
+            }
+        }
+    }
+    Ok(needs)
+}
+
 impl GpuHost {
     /// `powerPreference` is validated but not applied: the process holds one device, opened by whoever came first.
     pub(super) async fn device_open(&self, args: &[Value]) -> Reply {
@@ -102,19 +131,7 @@ impl GpuHost {
                 other => return Err(invalid(format!("unknown powerPreference `{other}`"))),
             }
         }
-        let shared = self.open_shared().await?;
-        if let Some(requested) = field(desc, "features") {
-            for item in list(requested, "features")?.iter() {
-                let name = text(&item, "feature")?;
-                let (_, needs) = FEATURES
-                    .iter()
-                    .find(|(known, _)| *known == name)
-                    .ok_or_else(|| invalid(format!("unknown feature `{name}`")))?;
-                if !shared.features.contains(needs()) {
-                    return Err(unsupported(format!("this device has no `{name}`")));
-                }
-            }
-        }
+        let shared = self.open_shared(&device_needs(desc)?).await?;
         let features: Vec<Value> = FEATURES
             .iter()
             .filter(|(_, needs)| shared.features.contains(needs()))

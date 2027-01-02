@@ -656,6 +656,31 @@ fn device_open_reports_compute_limits() {
 }
 
 #[test]
+fn device_open_parses_the_stated_limits_and_refuses_an_unknown_or_unmet_one() {
+    let stated = record([
+        ("maxBufferSize", Value::Int(1024)),
+        ("maxComputeWorkgroupSizeX", Value::Null),
+    ]);
+    let desc = record([("limits", stated), ("features", names(&["shader-f16"]))]);
+    let needs = super::create::device_needs(desc.as_object().expect("a record")).expect("parses");
+    assert_eq!(needs.limits, vec![("maxBufferSize".to_string(), 1024)]);
+    assert_eq!(needs.features.len(), 1);
+    let bogus = record([("limits", record([("maxWarp", Value::Int(1))]))]);
+    assert_eq!(
+        kind_of(super::create::device_needs(bogus.as_object().expect("a record"))),
+        OsErrorKind::Invalid
+    );
+    let Some((host, _)) = open() else { return };
+    let too_much = record([(
+        "limits",
+        record([("maxBufferSize", Value::Int(i64::MAX))]),
+    )]);
+    let refused = call(&host, OsOp::GpuDeviceOpen, &[too_much]).expect_err("no device has that");
+    assert_eq!(refused.kind, OsErrorKind::Unsupported);
+    assert!(refused.message.contains("maxBufferSize"), "{}", refused.message);
+}
+
+#[test]
 fn reads_reuse_one_staging_buffer_and_return_only_their_own_bytes() {
     let Some((host, device)) = open() else { return };
     let buf = buffer(&host, &device, 32, &["copy-dst", "copy-src"]).unwrap();

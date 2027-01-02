@@ -5,7 +5,7 @@
 //! ([`GpuHost::answer_async`]); the native [`GpuAnswerer`] drives the same code with `pollster`.
 //!
 //! Vocabularies (see `names.rs`): buffer usages `copy-src copy-dst storage uniform vertex index map-read`;
-//! texture usages `copy-src copy-dst sampled storage render-target`; features `timestamp-query float32-filterable`.
+//! texture usages `copy-src copy-dst sampled storage render-target`; features `timestamp-query shader-f16 float32-filterable subgroups`.
 //! A texture with `depth > 1` is 3D. Texture<->buffer copies cover the whole texture (mip 0) and need a row of
 //! `width * texel bytes` that is a multiple of 256.
 
@@ -18,7 +18,7 @@ mod submit;
 #[cfg(test)]
 mod tests;
 
-use crate::device::{shared_device_async, SharedDevice};
+use crate::device::{shared_device_meeting, DeviceNeeds, SharedDevice};
 #[cfg(not(target_arch = "wasm32"))]
 use orbital_core_base::gpu::GpuAnswerer;
 use orbital_core_base::os::{OsError, OsErrorKind, OsOp};
@@ -276,16 +276,9 @@ impl GpuHost {
             .ok_or_else(|| io_error("device handle without a device"))
     }
 
-    pub(super) async fn open_shared(&self) -> Result<SharedDevice, OsError> {
-        let held = self
-            .shared
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
-        if let Some(existing) = held {
-            return Ok(existing);
-        }
-        let opened = shared_device_async()
+    pub(super) async fn open_shared(&self, needs: &DeviceNeeds) -> Result<SharedDevice, OsError> {
+        // asked on every open: the slot refuses what its device lacks
+        let opened = shared_device_meeting(needs)
             .await
             .map_err(|e| unsupported(e.to_string()))?;
         let mut shared = self.shared.lock().unwrap_or_else(|p| p.into_inner());

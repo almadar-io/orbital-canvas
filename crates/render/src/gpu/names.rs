@@ -53,6 +53,7 @@ pub(super) const FEATURES: &[FeatureNeed] = &[
     }),
     ("shader-f16", || wgpu::Features::SHADER_F16),
     ("float32-filterable", || wgpu::Features::FLOAT32_FILTERABLE),
+    ("subgroups", || wgpu::Features::SUBGROUP),
 ];
 
 pub(super) fn buffer_usage(name: &str) -> Option<wgpu::BufferUsages> {
